@@ -186,6 +186,10 @@ type ScanStockInfo = {
   deducted: number
   packet_count_after: number
   negative: boolean
+  /** Set when the operator counted the bag after placing. */
+  expected_count?: number
+  correction?: number
+  correction_type?: "adjust" | null
 }
 
 type ScanMode = "FIND" | "SOURCED" | "PLACED"
@@ -196,6 +200,8 @@ type ScanRequestPayload = {
   decision?: string
   line_id?: string
   qty?: number
+  /** PLACED only: pieces counted in the bag after placing; the difference is booked. */
+  bag_count_after?: number
 }
 
 type ScanResponse = {
@@ -440,7 +446,13 @@ const reportScanStock = (stock: ScanStockInfo | undefined, fallback = "Scan save
     return
   }
   const bag = stock.packet_serial || "bag"
-  const message = `Placed ${formatQty(stock.deducted)} pcs — deducted from ${bag}, ${formatQty(stock.packet_count_after)} left`
+  let message = `Placed ${formatQty(stock.deducted)} pcs — deducted from ${bag}, ${formatQty(stock.packet_count_after)} left`
+  if (stock.correction) {
+    message +=
+      stock.correction < 0
+        ? ` (counted: ${formatQty(-stock.correction)} fewer than expected, stock adjusted)`
+        : ` (counted: ${formatQty(stock.correction)} more than expected, stock adjusted)`
+  }
   if (stock.negative) {
     toast.error(`${message} (bag is now negative)`)
   } else {
@@ -2804,7 +2816,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
   )
 
   const handleScanActionCommit = useCallback(
-    async (operation: "SOURCED" | "PLACED", qty: number, barcode: string) => {
+    async (operation: "SOURCED" | "PLACED", qty: number, barcode: string, bagCountAfter?: number | null) => {
       if (!scanActionTarget) return
       try {
         const response = await scanCommitMutation.mutateAsync({
@@ -2812,6 +2824,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
           barcode,
           line_id: scanActionTarget.lineId,
           qty,
+          ...(operation === "PLACED" && bagCountAfter != null ? { bag_count_after: bagCountAfter } : {}),
         })
         setScanActionTarget(null)
         if (response.result === "unknown_barcode") {
@@ -5244,7 +5257,9 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
         defaultOperation={scannerMode}
         homePath={availabilityData?.home_location_full_path || null}
         isPending={scanCommitMutation.isPending}
-        onCommit={(operation, qty, barcode) => void handleScanActionCommit(operation, qty, barcode)}
+        onCommit={(operation, qty, barcode, bagCountAfter) =>
+          void handleScanActionCommit(operation, qty, barcode, bagCountAfter)
+        }
         onFind={() => {
           setScanActionTarget(null)
           toast.success("Found in BOM.")
