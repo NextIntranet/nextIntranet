@@ -288,6 +288,100 @@
   var syncInProgress = false;
   var highlightInProgress = false;
 
+  // ---------------------------------------------------------------------------
+  // 3.5 Pin — keep iBOM on the part that was just scanned in NextIntranet
+  //
+  // iBOM highlights a BOM row on every mousemove over the list, and each
+  // populateBomTable() (sync, grouping refresh, checkbox edits) drops the
+  // highlight. Both used to make the board jump to some other part while the
+  // operator was still placing the scanned one. A pinned ref ignores mouse
+  // hover over the BOM list and foreign highlight requests, and is restored
+  // after every redraw. A click on the BOM list or the board, the badge, or
+  // ibom.unpin from NextIntranet releases it.
+  // ---------------------------------------------------------------------------
+
+  var pinnedRef = null;
+  var pinBadge = null;
+
+  function renderPinBadge() {
+    if (!document.body) return;
+    if (!pinBadge) {
+      pinBadge = document.createElement("div");
+      pinBadge.id = "ni-bridge-pin";
+      pinBadge.style.cssText =
+        "position:fixed;top:4px;right:28px;z-index:99999;padding:2px 8px;border-radius:9999px;" +
+        "background:#0369a1;color:#fff;font:600 12px/18px sans-serif;cursor:pointer;" +
+        "box-shadow:0 1px 3px rgba(0,0,0,.35);display:none;";
+      pinBadge.title = "iBOM is locked to the scanned part. Click to unlock.";
+      pinBadge.addEventListener("click", function () {
+        setPinned(null, "badge click");
+        send("ibom.unpin", { templateId: templateId });
+      });
+      document.body.appendChild(pinBadge);
+    }
+    pinBadge.style.display = pinnedRef ? "block" : "none";
+    pinBadge.textContent = pinnedRef ? "\uD83D\uDD12 " + pinnedRef : "";
+  }
+
+  function setPinned(ref, reason) {
+    if ((ref || null) === pinnedRef) return;
+    pinnedRef = ref || null;
+    log(pinnedRef ? "Pinned to " + pinnedRef : "Unpinned", reason ? "(" + reason + ")" : "");
+    renderPinBadge();
+  }
+
+  function isInBomList(target) {
+    var body = document.getElementById("bombody");
+    return !!(body && target && body.contains(target));
+  }
+
+  // Row highlight in iBOM runs on mousemove (or mousedown) of the row itself; a
+  // capture-phase stop on document keeps it from firing while pinned.
+  document.addEventListener("mousemove", function (e) {
+    if (pinnedRef && isInBomList(e.target)) e.stopPropagation();
+  }, true);
+  // A deliberate click on the list or the board hands control back to the operator.
+  document.addEventListener("mousedown", function (e) {
+    if (!pinnedRef) return;
+    if (isInBomList(e.target) || (e.target && e.target.tagName === "CANVAS")) {
+      setPinned(null, "operator clicked in iBOM");
+      send("ibom.unpin", { templateId: templateId });
+    }
+  }, true);
+
+  /** Footprint index whose row should stay highlighted across a redraw. */
+  function rememberHighlight() {
+    if (pinnedRef) {
+      var pinnedIdx = refToIndex(pinnedRef);
+      if (pinnedIdx >= 0) return pinnedIdx;
+    }
+    if (typeof highlightedFootprints !== "undefined" && highlightedFootprints && highlightedFootprints.length) {
+      return highlightedFootprints[0];
+    }
+    return null;
+  }
+
+  function restoreHighlight(idx) {
+    if (idx === null || idx === undefined) return;
+    if (typeof footprintIndexToHandler === "undefined" || !footprintIndexToHandler[idx]) return;
+    highlightInProgress = true;
+    try {
+      footprintIndexToHandler[idx]();
+    } catch (e) {
+      log("Could not restore highlight for footprint", idx);
+    } finally {
+      highlightInProgress = false;
+    }
+  }
+
+  /** populateBomTable() wipes the row highlight — put back the one that was there. */
+  function repopulateBomTable() {
+    if (typeof populateBomTable !== "function") return;
+    var keep = rememberHighlight();
+    populateBomTable();
+    restoreHighlight(keep);
+  }
+
   function normalizeCheckboxName(name) {
     return String(name || "").trim().toLowerCase();
   }
@@ -377,7 +471,7 @@
     ibomCheckboxEditingLocked = !!locked;
     log("iBOM checkbox editing", ibomCheckboxEditingLocked ? "LOCKED" : "UNLOCKED", reason ? "(" + reason + ")" : "");
     if (typeof populateBomTable === "function") {
-      populateBomTable();
+      repopulateBomTable();
       if (typeof drawHighlights === "function") {
         drawHighlights();
       }
@@ -604,6 +698,9 @@
         // Progress moved, so stock most likely did too.
         scheduleRefetch();
         break;
+      case "ibom.unpin":
+        setPinned(null, "NextIntranet");
+        break;
       case "ibom.grouping":
         log("Handling ibom.grouping,", (payload.items || []).length, "items");
         handleGrouping(payload);
@@ -621,6 +718,12 @@
   function handleHighlight(payload) {
     var ref = payload.ref;
     if (!ref) return;
+    if (payload.pin) {
+      setPinned(ref, "scan in NextIntranet");
+    } else if (pinnedRef && ref !== pinnedRef) {
+      log("Ignoring highlight of " + ref + " — pinned to " + pinnedRef);
+      return;
+    }
     var idx = refToIndex(ref);
     if (idx < 0) {
       warn("handleHighlight: ref '" + ref + "' not found in pcbdata");
@@ -659,7 +762,7 @@
     settings.checkboxStoredRefs[checkbox] = Array.from(refsSet).join(",");
     writeStorage("checkbox_" + checkbox, settings.checkboxStoredRefs[checkbox]);
     updateCheckboxStats(checkbox);
-    populateBomTable();
+    repopulateBomTable();
     refreshMarkedFootprintsFromSettings();
     drawHighlights();
   }
@@ -704,7 +807,7 @@
     updateCheckboxStats(checkbox);
     syncInProgress = true;
     try {
-      populateBomTable();
+      repopulateBomTable();
       refreshMarkedFootprintsFromSettings();
       drawHighlights();
     } finally {
@@ -931,26 +1034,16 @@
 
   function redrawTable() {
     if (typeof populateBomTable !== "function") return;
-    // Keep the user's context: remember the highlighted footprint and re-apply it.
-    var keep = (typeof lastClicked !== "undefined") ? lastClicked : null;
+    // Keep the operator's context: the pinned part, else the row highlighted right now
+    // (not iBOM's lastClicked, which is the last footprint clicked on the board and made
+    // the highlight jump to an older part on every refresh).
     syncInProgress = true;
     try {
-      populateBomTable();
+      repopulateBomTable();
       refreshMarkedFootprintsFromSettings();
       if (typeof drawHighlights === "function") drawHighlights();
     } finally {
       syncInProgress = false;
-    }
-    if (keep !== null && keep !== undefined && typeof footprintsClicked === "function") {
-      highlightInProgress = true;
-      try {
-        footprintsClicked([keep]);
-      } catch (e) {
-        // The row may have been filtered out — not worth failing the redraw over.
-        log("Could not restore highlight for footprint", keep);
-      } finally {
-        highlightInProgress = false;
-      }
     }
   }
 
@@ -1173,6 +1266,7 @@
   window.NIBridgeDebug = {
     connect: connect,
     wsUrl: sanitizeWsUrl(wsUrl),
+    pin: function (ref) { setPinned(ref || null, "debug"); },
     getState: function () {
       return {
         hasSocket: !!ws,
@@ -1180,6 +1274,7 @@
         connectAttempt: connectAttempt,
         reconnectScheduled: !!reconnectTimer,
         checkboxEditLocked: ibomCheckboxEditingLocked,
+        pinnedRef: pinnedRef,
         online: navigator.onLine,
         visibility: document.visibilityState
       };

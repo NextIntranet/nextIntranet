@@ -114,7 +114,17 @@ board doesn't have are counted and warned about once, never fatal.
   visible right away even while the first fetch is still failing.
 - **Checkbox state survives regrouping**: `settings.checkboxStoredRefs` is keyed by footprint
   index, not row index.
-- **Redraw** is debounced 120 ms and restores the highlighted footprint (`lastClicked`) afterwards.
+- **Redraw** is debounced 120 ms. Every `populateBomTable()` the bridge triggers (sync, sourced,
+  grouping, checkbox lock) goes through `repopulateBomTable()`, which re-applies the pinned ref, else
+  the row highlighted just before (`highlightedFootprints[0]`). iBOM's `lastClicked` is *not* used:
+  it is the last footprint clicked on the board and made the highlight jump to an older part.
+- **Pin**: `ibom.highlight` / `ibom.barcode` with `pin: true` (sent by a production scan while
+  "Lock iBOM to scanned part" is on) lock iBOM on that ref. While pinned, a capture-phase
+  `mousemove` stop keeps hover over `#bombody` from re-highlighting rows (iBOM highlights on
+  mousemove, and Chrome fires a synthetic mousemove after the list scrolls under a resting
+  cursor), and highlights without `pin` are ignored. A mousedown on the list or the board, a click
+  on the 🔒 badge, or `ibom.unpin` releases it; the bridge sends `ibom.unpin` when the operator
+  releases it so NextIntranet's toggle follows.
 - **Row order** is deterministic: known BOM lines first, then the leftovers, each by first
   designator in natural order (R2 before R10).
 - **Unsupported layouts**: if the generator kept extra fields inline in the BOM rows instead of in
@@ -128,7 +138,8 @@ NIBridgeDebug.grouping.loadFromApi()    // force a REST refresh
 NIBridgeDebug.grouping.applyItems([{ ref: "R1", line_id: "x", part: "test" }])
 NIBridgeDebug.grouping.patchItems([...]) // merge instead of replace
 NIBridgeDebug.grouping.clear()          // back to the generated grouping
-NIBridgeDebug.getState()                // WebSocket side
+NIBridgeDebug.getState()                // WebSocket side (incl. pinnedRef)
+NIBridgeDebug.pin("R12") / pin(null)    // pin / unpin by hand
 ```
 
 The status dot in the top-right corner carries both states in its tooltip:
