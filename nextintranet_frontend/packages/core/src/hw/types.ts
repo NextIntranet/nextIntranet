@@ -8,6 +8,24 @@ export interface HwEvent<TPayload = unknown> {
   ts?: number
   payload?: TPayload
   agentId: string
+  /**
+   * scanner.data only: set (synchronously, inside the handler) by a page that will send its own
+   * good/bad reply to the scanner via `nextIO.scannerFeedback`. Unclaimed scans get an automatic
+   * "good" reply so scanners in Host ACK mode never wait for a timeout.
+   */
+  feedbackClaimed?: boolean
+}
+
+/** Whether a scan was accepted; serial scanners can be told so they sound their good/bad tone. */
+export type ScannerFeedbackResult = "good" | "bad"
+
+/**
+ * Bytes written back to a serial scanner after a scan. Many scanners wait for a host reply and
+ * pick their tone/LED from it. Strings accept escapes: \xHH, \r, \n, \t, \e (ESC), \0 and \\.
+ */
+export interface ScannerFeedbackConfig {
+  good?: string
+  bad?: string
 }
 
 export type AgentConfig = {
@@ -23,6 +41,7 @@ export type AgentConfig = {
   scanner?: {
     defaultPort?: string
     baudrate?: number
+    feedback?: ScannerFeedbackConfig
   }
   [key: string]: unknown
 }
@@ -42,6 +61,7 @@ export interface BrowserSerialDeviceParams {
   [key: string]: unknown
   mode?: "scanner" | "serial"
   baudrate?: number
+  feedback?: ScannerFeedbackConfig
   portInfo?: {
     usbVendorId?: number
     usbProductId?: number

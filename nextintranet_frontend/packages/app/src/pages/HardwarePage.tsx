@@ -64,10 +64,15 @@ type AgentDraft = {
 }
 
 type BrowserScannerDraft = {
+  /** Set when editing an existing device; port and baudrate are then fixed. */
+  editingId: string | null
   label: string
   baudrate: string
   port: BrowserSerialPort | null
   portInfo: BrowserSerialPortInfo | null
+  /** Bytes sent back after an accepted / rejected scan (escapes like \x07, \r allowed). */
+  feedbackGood: string
+  feedbackBad: string
 }
 
 const createDraftFromAgent = (agent: AgentProfile): AgentDraft => ({
@@ -89,11 +94,34 @@ const createEmptyDraft = (): AgentDraft => ({
 })
 
 const createScannerDraft = (): BrowserScannerDraft => ({
+  editingId: null,
   label: "",
   baudrate: "115200",
   port: null,
   portInfo: null,
+  feedbackGood: "",
+  feedbackBad: "",
 })
+
+/**
+ * Known scanner replies. Honeywell Host ACK (Voyager 1470g/1472g user guide, "Host ACK Responses"):
+ * ESC 1 = green LED 135 ms, ESC 7 = good-read beep, ESC 8 twice = error tone; each command ends
+ * with a comma. The scanner needs Host ACK On (menu HSTACK1) and an RS232 / USB COM interface.
+ */
+const SCANNER_FEEDBACK_PRESETS = [
+  {
+    label: "Honeywell Host ACK",
+    good: "\\e1,\\e7,",
+    bad: "\\e8,\\e8,",
+    hint: "Honeywell Voyager/Xenon/Granit in Host ACK mode: green LED + good beep, or error tone",
+  },
+] as const
+
+const scannerFeedbackFromDraft = (draft: BrowserScannerDraft) => {
+  const good = draft.feedbackGood.trim() ? draft.feedbackGood : undefined
+  const bad = draft.feedbackBad.trim() ? draft.feedbackBad : undefined
+  return good || bad ? { good, bad } : undefined
+}
 
 export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) {
   const [profile, setProfile] = useState<StationProfile>(() => loadStationProfile())
@@ -132,11 +160,33 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
     setBrowserConnectedIds(nextIO.browserSerial.getConnectedDeviceIds())
   }, [profile])
 
-  useEffect(() => {
-    if (scannerDialogOpen) {
-      setScannerDraft(createScannerDraft())
+  const openAddScannerDialog = () => {
+    setScannerDraft(createScannerDraft())
+    setScannerDialogOpen(true)
+  }
+
+  const openEditScannerDialog = (device: BrowserDeviceProfile) => {
+    const params = (device.params ?? {}) as BrowserSerialDeviceParams
+    setScannerDraft({
+      ...createScannerDraft(),
+      editingId: device.id,
+      label: device.label ?? "",
+      baudrate: String(params.baudrate ?? 115200),
+      portInfo: params.portInfo ?? null,
+      feedbackGood: params.feedback?.good ?? "",
+      feedbackBad: params.feedback?.bad ?? "",
+    })
+    setScannerDialogOpen(true)
+  }
+
+  const handleTestScannerFeedback = async (deviceId: string, kind: "good" | "bad") => {
+    const sent = await nextIO.scannerFeedback({ agentId: `browser:${deviceId}`, deviceId }, kind)
+    if (sent) {
+      toast.success(`Sent the ${kind === "good" ? "good-read" : "bad-read"} reply to the scanner.`)
+    } else {
+      toast.error("Nothing sent — connect the scanner and set its reply first.")
     }
-  }, [scannerDialogOpen])
+  }
 
   const refreshBrowserConnections = () => {
     setBrowserConnectedIds(nextIO.browserSerial.getConnectedDeviceIds())
@@ -284,6 +334,26 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
   }
 
   const handleSaveScanner = async () => {
+    if (scannerDraft.editingId) {
+      const editingId = scannerDraft.editingId
+      const nextProfile = {
+        ...profile,
+        browserDevices: (profile.browserDevices ?? []).map((device) =>
+          device.id === editingId
+            ? {
+                ...device,
+                label: scannerDraft.label.trim() || undefined,
+                params: { ...(device.params ?? {}), feedback: scannerFeedbackFromDraft(scannerDraft) },
+              }
+            : device,
+        ),
+      }
+      setProfile(nextProfile)
+      nextIO.setProfile(nextProfile)
+      setScannerDialogOpen(false)
+      toast.success("Scanner saved.")
+      return
+    }
     if (!scannerDraft.port) {
       toast.error("Select a serial port before saving.")
       return
@@ -299,6 +369,7 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
       mode: "scanner",
       baudrate,
       portInfo: scannerDraft.portInfo ?? undefined,
+      feedback: scannerFeedbackFromDraft(scannerDraft),
     }
     const device: BrowserDeviceProfile = {
       id: deviceId,
@@ -552,7 +623,7 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
           <div className="flex items-center gap-2">
             <Button
               size="sm"
-              onClick={() => setScannerDialogOpen(true)}
+              onClick={openAddScannerDialog}
               disabled={!browserSupported}
             >
               Add scanner
@@ -599,6 +670,11 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
                           {device.label || "Barcode scanner"}
                         </div>
                         <div className="text-xs text-muted-foreground">{device.id}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {params?.feedback?.good || params?.feedback?.bad
+                            ? `Scan reply: good ${params.feedback.good ? `"${params.feedback.good}"` : "—"}, bad ${params.feedback.bad ? `"${params.feedback.bad}"` : "—"}`
+                            : "No scan reply configured"}
+                        </div>
                       </TableCell>
                       <TableCell className="px-4 py-3 text-sm text-muted-foreground">
                         {formatPortInfo(portInfo)}
@@ -638,6 +714,34 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
                               Connect
                             </Button>
                           )}
+                          {isConnected && (params?.feedback?.good || params?.feedback?.bad) ? (
+                            <>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                title="Send the good-read reply to the scanner"
+                                onClick={() => void handleTestScannerFeedback(device.id, "good")}
+                              >
+                                Test good
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                title="Send the bad-read reply to the scanner"
+                                onClick={() => void handleTestScannerFeedback(device.id, "bad")}
+                              >
+                                Test bad
+                              </Button>
+                            </>
+                          ) : null}
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => openEditScannerDialog(device)}
+                            disabled={isBusy}
+                          >
+                            Edit
+                          </Button>
                           <Button
                             variant="ghost"
                             size="sm"
@@ -727,7 +831,8 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
                 className="flex min-h-[120px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
               />
               <p className="text-xs text-muted-foreground">
-                Stored locally and synced later. Use JSON for defaults like printer, port, or options.
+                Stored locally and synced later. Use JSON for defaults like printer, port, or options. Scanner
+                replies after a production scan: {"{"}&quot;scanner&quot;:{"{"}&quot;feedback&quot;:{"{"}&quot;good&quot;:&quot;\\x06&quot;,&quot;bad&quot;:&quot;\\x15&quot;{"}}}"}.
               </p>
             </div>
           </div>
@@ -743,7 +848,7 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
       <Dialog open={scannerDialogOpen} onOpenChange={setScannerDialogOpen}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>Add browser scanner</DialogTitle>
+            <DialogTitle>{scannerDraft.editingId ? "Edit browser scanner" : "Add browser scanner"}</DialogTitle>
           </DialogHeader>
           <div className="grid gap-4">
             <div className="grid gap-2">
@@ -759,6 +864,8 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
                 }
               />
             </div>
+            {scannerDraft.editingId ? null : (
+            <>
             <div className="grid gap-2">
               <label className="text-sm font-medium text-foreground" htmlFor="scanner-baudrate">
                 Baudrate
@@ -788,13 +895,68 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
                 The browser will ask for permission to access the scanner.
               </p>
             </div>
+            </>
+            )}
+            <div className="grid gap-2 sm:grid-cols-2">
+              <div className="grid gap-2">
+                <label className="text-sm font-medium text-foreground" htmlFor="scanner-feedback-good">
+                  Good-read reply
+                </label>
+                <Input
+                  id="scanner-feedback-good"
+                  className="font-mono"
+                  placeholder="e.g. \x06"
+                  value={scannerDraft.feedbackGood}
+                  onChange={(event) =>
+                    setScannerDraft((prev) => ({ ...prev, feedbackGood: event.target.value }))
+                  }
+                />
+              </div>
+              <div className="grid gap-2">
+                <label className="text-sm font-medium text-foreground" htmlFor="scanner-feedback-bad">
+                  Bad-read reply
+                </label>
+                <Input
+                  id="scanner-feedback-bad"
+                  className="font-mono"
+                  placeholder="e.g. \x15"
+                  value={scannerDraft.feedbackBad}
+                  onChange={(event) =>
+                    setScannerDraft((prev) => ({ ...prev, feedbackBad: event.target.value }))
+                  }
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+                <span className="text-xs text-muted-foreground">Preset:</span>
+                {SCANNER_FEEDBACK_PRESETS.map((preset) => (
+                  <Button
+                    key={preset.label}
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 text-xs"
+                    title={preset.hint}
+                    onClick={() =>
+                      setScannerDraft((prev) => ({ ...prev, feedbackGood: preset.good, feedbackBad: preset.bad }))
+                    }
+                  >
+                    {preset.label}
+                  </Button>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground sm:col-span-2">
+                Sent back to the scanner after each scan in production, so it can sound its good or bad
+                tone (the scanner must be set to wait for a host reply). Escapes: \xHH, \r, \n, \t, \e, \0.
+                Leave empty to send nothing.
+              </p>
+            </div>
           </div>
           <DialogFooter className="gap-2">
             <Button variant="outline" onClick={() => setScannerDialogOpen(false)}>
               Cancel
             </Button>
             <Button onClick={handleSaveScanner} disabled={scannerSaving}>
-              {scannerSaving ? "Connecting..." : "Save & connect"}
+              {scannerDraft.editingId ? "Save" : scannerSaving ? "Connecting..." : "Save & connect"}
             </Button>
           </DialogFooter>
         </DialogContent>

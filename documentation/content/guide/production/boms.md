@@ -121,6 +121,27 @@ two modes:
 
 Scans can be undone (`undo-last-scan`) or removed individually.
 
+### Production tab
+
+- **Scanner mode** — **Find** only locates the line, **Source** books parts as sourced,
+  **Place** books them as placed.
+- **Source: Packets / Count** — in Source mode, choose how a scanned bag is booked:
+  - **Packets** — you carry whole bags to a work bin. Each scanned bag is booked as
+    sourced right away (its content, at most what the line still needs), with no
+    quantity popup.
+  - **Count** — you take an exact number of pieces out; a popup asks for the quantity.
+- **Finished lines** — the **Sourced/Placed** filter (*In place*, *At end*, *Hidden*)
+  follows the scanner mode: in Source mode a line is finished once it is fully sourced,
+  in Find and Place mode once it is fully placed.
+- **Scan feedback** — every scan plays a short tone (good or bad; mute with the speaker
+  button) and shows a banner that disappears after a few seconds. In Source mode a
+  wrong part, an already sourced bag or a fully sourced line is only reported — you can
+  scan the next bag straight away, even while a quantity popup is open. Serial scanners
+  can also get a reply to sound their own tone, see
+  [Hardware](../settings/hardware.md#scan-replies).
+- **Tick boxes** — each row has a checkbox for your own notes. Ticks are stored only in
+  this browser and are never sent to the server.
+
 ## Lock and finalize
 
 - **Lock** freezes the BOM (`status = locked`) without touching stock — use it to
