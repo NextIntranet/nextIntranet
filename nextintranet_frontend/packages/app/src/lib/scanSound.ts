@@ -5,8 +5,6 @@
 
 export type ScanSoundKind = "good" | "bad"
 
-const MUTED_STORAGE_KEY = "ni.scanSound.muted"
-
 let audioContext: AudioContext | null = null
 
 const getContext = (): AudioContext | null => {
@@ -44,20 +42,13 @@ const tone = (
   osc.stop(start + duration + 0.02)
 }
 
-export const isScanSoundMuted = () => {
-  try {
-    return window.localStorage.getItem(MUTED_STORAGE_KEY) === "1"
-  } catch {
-    return false
-  }
-}
+/** Muted for this page session only — deliberately not stored anywhere. */
+let muted = false
 
-export const setScanSoundMuted = (muted: boolean) => {
-  try {
-    window.localStorage.setItem(MUTED_STORAGE_KEY, muted ? "1" : "0")
-  } catch {
-    // Not persisted; fine.
-  }
+export const isScanSoundMuted = () => muted
+
+export const setScanSoundMuted = (value: boolean) => {
+  muted = value
 }
 
 /** Rising double beep for success, low buzz twice for an error. */

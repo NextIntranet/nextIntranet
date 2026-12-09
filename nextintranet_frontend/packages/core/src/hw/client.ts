@@ -287,6 +287,11 @@ export class NextIOClient {
     for (const handler of wildcardHandlers) {
       handler(event)
     }
+
+    // A scanner waiting for a host reply (e.g. Honeywell Host ACK) must always get one.
+    if (event.type === "scanner.data" && !event.feedbackClaimed) {
+      void this.scannerFeedback(event, "good")
+    }
   }
 
   private getConnection(agentId: string): AgentConnection {

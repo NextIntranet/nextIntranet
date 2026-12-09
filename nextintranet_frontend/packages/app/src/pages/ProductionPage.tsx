@@ -613,18 +613,6 @@ function LineActionButtons({
 /** How lines that are already done (in the current scanner mode) are shown in the production views. */
 type PlacedRowsMode = "inline" | "end" | "hidden"
 
-const PLACED_ROWS_MODE_STORAGE_KEY = "ni.production.placedRowsMode"
-
-const readPlacedRowsMode = (): PlacedRowsMode => {
-  try {
-    const stored = window.localStorage.getItem(PLACED_ROWS_MODE_STORAGE_KEY)
-    if (stored === "inline" || stored === "end" || stored === "hidden") return stored
-  } catch {
-    // Storage unavailable (private mode etc.) — fall back to the default.
-  }
-  return "end"
-}
-
 /**
  * A line counts as done once everything it needs has been handled in the current scanner mode:
  * sourced in Source mode, placed in Find and Place mode.
@@ -638,18 +626,6 @@ const isLineDone = (row: Pick<ScannerRow, "needed" | "sourced" | "placed"> | und
 
 /** In Source mode: take whole bags out to a work bin, or count out exact pieces. */
 type SourceKind = "packets" | "count"
-
-const SOURCE_KIND_STORAGE_KEY = "ni.production.sourceKind"
-
-const readSourceKind = (): SourceKind => {
-  try {
-    const stored = window.localStorage.getItem(SOURCE_KIND_STORAGE_KEY)
-    if (stored === "packets" || stored === "count") return stored
-  } catch {
-    // Storage unavailable — use the default.
-  }
-  return "count"
-}
 
 /** Lines ticked off by hand. Kept only in this browser (localStorage), never sent to the server. */
 const checkedLinesStorageKey = (bomId: string) => `ni.production.checkedLines.${bomId}`
@@ -1139,16 +1115,8 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
   const [ibomUrlInput, setIbomUrlInput] = useState("")
   const [scannerMode, setScannerMode] = useState<ScanMode>("FIND")
   /** Source mode only: whole bags to a work bin ("packets") or exact pieces ("count"). */
-  const [sourceKind, setSourceKindState] = useState<SourceKind>(readSourceKind)
-  const setSourceKind = useCallback((kind: SourceKind) => {
-    setSourceKindState(kind)
-    try {
-      window.localStorage.setItem(SOURCE_KIND_STORAGE_KEY, kind)
-    } catch {
-      // Not persisted — still applies for this session.
-    }
-  }, [])
-  const [soundMuted, setSoundMutedState] = useState<boolean>(isScanSoundMuted)
+  const [sourceKind, setSourceKind] = useState<SourceKind>("count")
+  const [soundMuted, setSoundMuted] = useState(isScanSoundMuted)
   /** Last scan outcome, shown as a banner by the scan input and cleared after a few seconds. */
   const [scanNotice, setScanNotice] = useState<{ kind: "good" | "bad"; message: string; id: number } | null>(null)
   const [scanInput, setScanInput] = useState("")
@@ -2330,15 +2298,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
    * scan resolution actually uses. */
   const [productionViewMode, setProductionViewMode] = useState<"component" | "line" | "tree">("component")
   /** Where finished lines go (sourced in Source mode, placed otherwise): left in BOM order, moved to the end, or hidden. */
-  const [placedRowsMode, setPlacedRowsModeState] = useState<PlacedRowsMode>(readPlacedRowsMode)
-  const setPlacedRowsMode = useCallback((mode: PlacedRowsMode) => {
-    setPlacedRowsModeState(mode)
-    try {
-      window.localStorage.setItem(PLACED_ROWS_MODE_STORAGE_KEY, mode)
-    } catch {
-      // Not persisted — the choice still applies for this session.
-    }
-  }, [])
+  const [placedRowsMode, setPlacedRowsMode] = useState<PlacedRowsMode>("end")
   const baseAssemblyRows = productionViewMode === "line" ? assemblyRowsByLine : assemblyRows
   const displayAssemblyRows = useMemo(() => {
     if (placedRowsMode === "inline") return baseAssemblyRows
@@ -2869,6 +2829,8 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
         return
       }
       lastScannerEventRef.current = { text, ts: now }
+      // This page answers the scanner itself (good/bad) once the scan is resolved.
+      event.feedbackClaimed = true
       const source: ScanSourceContext = {
         stationId: event.stationId ?? null,
         agentId: event.agentId ?? null,
@@ -4550,7 +4512,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                                 onClick={() => {
                                   const next = !soundMuted
                                   setScanSoundMuted(next)
-                                  setSoundMutedState(next)
+                                  setSoundMuted(next)
                                   if (!next) playScanSound("good")
                                 }}
                               >

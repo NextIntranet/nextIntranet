@@ -103,6 +103,20 @@ const createScannerDraft = (): BrowserScannerDraft => ({
   feedbackBad: "",
 })
 
+/**
+ * Known scanner replies. Honeywell Host ACK (Voyager 1470g/1472g user guide, "Host ACK Responses"):
+ * ESC 1 = green LED 135 ms, ESC 7 = good-read beep, ESC 8 twice = error tone; each command ends
+ * with a comma. The scanner needs Host ACK On (menu HSTACK1) and an RS232 / USB COM interface.
+ */
+const SCANNER_FEEDBACK_PRESETS = [
+  {
+    label: "Honeywell Host ACK",
+    good: "\\e1,\\e7,",
+    bad: "\\e8,\\e8,",
+    hint: "Honeywell Voyager/Xenon/Granit in Host ACK mode: green LED + good beep, or error tone",
+  },
+] as const
+
 const scannerFeedbackFromDraft = (draft: BrowserScannerDraft) => {
   const good = draft.feedbackGood.trim() ? draft.feedbackGood : undefined
   const bad = draft.feedbackBad.trim() ? draft.feedbackBad : undefined
@@ -911,6 +925,24 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
                     setScannerDraft((prev) => ({ ...prev, feedbackBad: event.target.value }))
                   }
                 />
+              </div>
+              <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+                <span className="text-xs text-muted-foreground">Preset:</span>
+                {SCANNER_FEEDBACK_PRESETS.map((preset) => (
+                  <Button
+                    key={preset.label}
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 text-xs"
+                    title={preset.hint}
+                    onClick={() =>
+                      setScannerDraft((prev) => ({ ...prev, feedbackGood: preset.good, feedbackBad: preset.bad }))
+                    }
+                  >
+                    {preset.label}
+                  </Button>
+                ))}
               </div>
               <p className="text-xs text-muted-foreground sm:col-span-2">
                 Sent back to the scanner after each scan in production, so it can sound its good or bad

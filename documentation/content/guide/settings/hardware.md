@@ -74,6 +74,24 @@ Replies are text with escapes: `\xHH` (any byte), `\r`, `\n`, `\t`, `\e` (ESC),
 `\0`, `\\`. Which bytes your scanner expects depends on its model and setup —
 check its manual for the host-acknowledgement (ACK/NAK) settings. Empty means no reply.
 
+Scans that no page answers itself (everything outside the production scanner) get an
+automatic good-read reply, so a scanner waiting for the host never runs into its timeout.
+
+### Honeywell Voyager 1472g (Host ACK)
+
+Use the **Honeywell Host ACK** preset in the scanner dialog — good `\e1,\e7,` (green
+LED, good-read beep), bad `\e8,\e8,` (error tone). On the scanner:
+
+1. The cordless base must be in **RS232** (terminal ID 000) or **USB COM Emulation**
+   (terminal ID 130) mode — USB keyboard mode cannot receive replies.
+2. Scan **Host ACK On** (menu command `HSTACK1`, user guide page 71).
+3. Optionally shorten the wait with **Host ACK Timeout** (`HSTATO`, 1–90 s, default 10).
+
+With Host ACK on, the scanner stays silent after a read and is blocked until the reply
+arrives; if none comes before the timeout it sounds an error tone. Use at least 9600 baud.
+For an agent-connected scanner put the same values in the agent config:
+`{"scanner": {"feedback": {"good": "\\e1,\\e7,", "bad": "\\e8,\\e8,"}}}`.
+
 ## Related topics
 
 - [Print queues](../printing/print-queues.md) — queueing and rendering the labels a
