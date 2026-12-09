@@ -1,5 +1,8 @@
 """
 Utilities for injecting the NextIntranet WebSocket bridge into iBOM HTML files.
+
+Stored iBOM files are kept without the bridge; it is injected when the page is opened
+(`TemplateViewSet.ibom_view`), so every board always runs the current bridge.
 """
 import re
 from io import BytesIO
@@ -61,15 +64,14 @@ def inject_ni_bridge(html: str) -> str:
     return html + block
 
 
-def inject_ni_bridge_into_upload(upload_file) -> InMemoryUploadedFile:
-    """Read an UploadedFile, inject the NI bridge, return an InMemoryUploadedFile.
+def strip_ni_bridge_from_upload(upload_file) -> InMemoryUploadedFile:
+    """Read an UploadedFile and return it without any NI bridge, ready to store.
 
-    Any existing bridge is replaced with the latest version.
+    The bridge is added when the page is served, so a stored copy never pins an old version.
     The caller is responsible for assigning the result to the model field.
     """
     raw = upload_file.read().decode("utf-8", errors="replace")
-    patched = inject_ni_bridge(raw)
-    data = patched.encode("utf-8")
+    data = strip_ni_bridge(raw).encode("utf-8")
     return InMemoryUploadedFile(
         file=BytesIO(data),
         field_name="ibom_file",

@@ -13,7 +13,8 @@ live data from the warehouse layered on top.
 
 On a BOM's page, upload an iBOM HTML file or point it at a URL (HTTPS only). The
 file is stored and re-served through NextIntranet (not linked directly to the
-original host), which is what makes the live overlay possible.
+original host), which is what makes the live overlay possible. The overlay is added
+each time the viewer is opened, so every board always gets the current version.
 
 ## What the overlay adds
 

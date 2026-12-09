@@ -7,12 +7,13 @@ from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 import xml.etree.ElementTree as ET
 
-from ..ibom_bridge import inject_ni_bridge, inject_ni_bridge_into_upload
+from ..ibom_bridge import inject_ni_bridge, strip_ni_bridge, strip_ni_bridge_from_upload
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.files.base import ContentFile
 from django.db import transaction
 from django.db.models import Max
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from fpdf import FPDF
@@ -22,6 +23,9 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework_simplejwt.authentication import JWTAuthentication
+
+from nextintranet_backend.authentication import QueryParamJWTAuthentication
 
 from nextintranet_production.models import (
     ProductionFolder,
@@ -978,20 +982,51 @@ class TemplateViewSet(viewsets.ModelViewSet):
                     {"error": "iBOM URL did not return an HTML document."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            patched = inject_ni_bridge(html_bytes.decode("utf-8", errors="replace")).encode("utf-8")
+            # Stored without the bridge — it is injected when the page is opened (ibom_view).
+            patched = strip_ni_bridge(html_bytes.decode("utf-8", errors="replace")).encode("utf-8")
             filename = (urlparse(ibom_url).path.rsplit("/", 1)[-1] or "ibom.html").strip() or "ibom.html"
             if not filename.lower().endswith((".html", ".htm")):
                 filename = f"{filename}.html"
             template.ibom_url = ibom_url
             template.ibom_file.save(filename, ContentFile(patched), save=False)
         if ibom_file:
-            template.ibom_file = inject_ni_bridge_into_upload(ibom_file)
+            template.ibom_file = strip_ni_bridge_from_upload(ibom_file)
 
         template.ibom_updated_at = timezone.now()
         template.save()
 
         serializer = self.get_serializer(template)
         return Response(serializer.data)
+
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="ibom-view",
+        authentication_classes=[JWTAuthentication, QueryParamJWTAuthentication],
+    )
+    def ibom_view(self, request, pk=None):
+        """The stored iBOM page with the current NI bridge injected on the fly.
+
+        Opened directly by the browser (iframe / new tab), hence the `?token=` JWT. Any bridge
+        baked into the stored file (older uploads) is replaced, so every board runs the
+        bridge of the deployed version without rewriting stored files.
+        """
+        template = self.get_object()
+        if not template.ibom_file:
+            return Response({"error": "No iBOM uploaded for this series."}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            with template.ibom_file.open("rb") as fh:
+                raw = fh.read().decode("utf-8", errors="replace")
+        except Exception:
+            return Response({"error": "Stored iBOM file could not be read."}, status=status.HTTP_404_NOT_FOUND)
+
+        response = HttpResponse(inject_ni_bridge(raw), content_type="text/html; charset=utf-8")
+        # Shown in NextIntranet's own iframe.
+        response["X-Frame-Options"] = "SAMEORIGIN"
+        # The URL carries a token: never cache it, never send it on as a referrer.
+        response["Cache-Control"] = "no-store"
+        response["Referrer-Policy"] = "no-referrer"
+        return response
 
     @action(detail=True, methods=["get"], url_path="ibom-state")
     def ibom_state(self, request, pk=None):

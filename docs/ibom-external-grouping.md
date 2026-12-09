@@ -19,22 +19,21 @@ Upstream iBOM is not patched. The bridge only rewrites the data `ibom.js` reads
 | File | Role |
 |---|---|
 | `nextintranet_production/ibom_bridge_js/ni_bridge.js` | the injected script — single source of truth |
-| `nextintranet_production/ibom_bridge.py` | reads that file and injects it before `</body>` |
+| `nextintranet_production/ibom_bridge.py` | reads that file, strips it from uploads, injects it before `</body>` when served |
+| `TemplateViewSet.ibom_view` (`views/production.py`) | `GET templates/<id>/ibom-view/?token=` — the stored page with the current bridge |
 | `nextintranet_production/ibom_bridge_js/harness.html` | offline test page, no server, no build |
 | `assets/kibot/ibom_user.js` | **symlink** to `ni_bridge.js` for KiBot-side generation |
-| `nextintranet_production/management/commands/reinject_ibom_bridge.py` | updates already-stored HTML |
+Uploads (file or URL) are stored **without** the bridge. It is injected on every open by
+`ibom-view`, which also strips a bridge baked into files stored by older versions. A change to
+`ni_bridge.js` therefore reaches every board with the next deploy — there is nothing to rewrite.
 
-The script is baked into each HTML file at upload time, so after changing `ni_bridge.js` existing
-boards keep the old copy until:
-
-```bash
-docker compose run --rm --entrypoint "" web python manage.py reinject_ibom_bridge --dry-run
-docker compose run --rm --entrypoint "" web python manage.py reinject_ibom_bridge
-```
+`ibom-view` is opened directly by the browser (iframe, new tab), so it takes the access token as
+`?token=` (`QueryParamJWTAuthentication`, enabled on this action only) and answers with
+`X-Frame-Options: SAMEORIGIN`, `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
 
 ## Activation
 
-The iframe URL is built in `ProductionPage.tsx` and carries `station_id`, `token`, `api_host` and
+The page URL (`ibom-view`) is built in `ProductionPage.tsx` when it is opened and carries `station_id`, `token`, `api_host` and
 `template_id`. Grouping needs only `template_id` (plus `token` for the REST call), so it also works
 in a tab opened without a station. Add `ni_grouping=0` to the URL to switch it off.
 

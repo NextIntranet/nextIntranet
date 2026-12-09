@@ -125,8 +125,9 @@ Provides KiCad symbol library integration from the warehouse. Config file served
 
 ## iBOM bridge (production)
 
-Uploaded InteractiveHtmlBom files get a vanilla-JS bridge injected before `</body>` at upload
-(`nextintranet_production/ibom_bridge.py`). The script's single source of truth is
+InteractiveHtmlBom files are stored without any bridge; a vanilla-JS bridge is injected before
+`</body>` when the page is opened (`GET /api/v1/production/templates/<id>/ibom-view/?token=…`,
+`ibom_bridge.py`), so every board always runs the deployed bridge. The script's single source of truth is
 `nextintranet_production/ibom_bridge_js/ni_bridge.js`; `assets/kibot/ibom_user.js` is a
 **symlink** to it (for KiBot-side generation) — edit the source, never the symlink.
 
@@ -136,5 +137,6 @@ Uploaded InteractiveHtmlBom files get a vanilla-JS bridge injected before `</bod
 - Contract, behaviour and console debugging: `docs/ibom-external-grouping.md`.
 - Offline test page: `ibom_bridge_js/harness.html` — open directly in a browser, needs
   `?template_id=harness`; the failing REST call there is intentional (degradation case).
-- The bridge is baked into stored HTML, so existing boards keep their copy until
-  `python manage.py reinject_ibom_bridge` rewrites them.
+- `ibom-view` authenticates the JWT from `?token=` (`QueryParamJWTAuthentication`, enabled on
+  that action only; `LoginRequiredMiddleware` exempts the path). Bridges baked into older stored
+  files are stripped and replaced when served — nothing to rewrite after a deploy.
