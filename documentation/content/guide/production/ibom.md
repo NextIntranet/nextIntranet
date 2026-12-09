@@ -45,6 +45,20 @@ connection is up and when the data was last refreshed. If the underlying access
 token expires, the overlay falls back to WebSocket-only updates rather than
 disappearing.
 
+## Lock to the scanned part
+
+With **Lock iBOM to scanned part** on (production tab, on by default), a scan keeps
+the viewer on the scanned component until the next scan: moving the mouse over the
+BOM list, refreshes of the progress and stock data, and hovering rows in
+NextIntranet no longer move the highlight elsewhere. A lock badge (🔒 and the
+reference) shows in the viewer's top-right corner.
+
+Other boards don't interfere: when several tabs or computers share a station, each
+viewer only reacts to scans, highlights and progress of its own BOM.
+
+To release it, click the badge, click a BOM row or the board in the viewer, or use
+**Unlock** next to the toggle in NextIntranet.
+
 ## Opening without a station
 
 The viewer works both from a scanning station and from a plain browser tab — the

@@ -1245,8 +1245,25 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
     return toSameOriginS3Url(selectedBom?.ibom_file_url || selectedBom?.ibom_url || null)
   }, [selectedBom?.ibom_file_url, selectedBom?.ibom_url])
 
-  const { highlightInIbom, sendBarcodeScan, syncIbomState, ibomConnected, highlightedRefs, sideByRef } = useIbomBridge(
-    isBomView && bomId ? bomId : null,
+  const {
+    highlightInIbom,
+    sendBarcodeScan,
+    syncIbomState,
+    ibomConnected,
+    highlightedRefs,
+    sideByRef,
+    unpinIbom,
+    pinnedRef: ibomPinnedRef,
+  } = useIbomBridge(isBomView && bomId ? bomId : null)
+  /**
+   * Lock iBOM on the scanned part: until the next scan (or an unlock) mouse hover here or in
+   * iBOM, data refreshes and other highlights no longer move it to another component.
+   */
+  const [lockIbomToScan, setLockIbomToScan] = useState(true)
+  /** Deliberate "show this in iBOM" (click on a ref, crosshair) — re-pins when the lock is on. */
+  const pointIbomTo = useCallback(
+    (ref: string) => highlightInIbom(ref, { pin: lockIbomToScan }),
+    [highlightInIbom, lockIbomToScan],
   )
 
   const ibomIframeSrc = useMemo(() => {
@@ -2505,6 +2522,8 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
       return
     }
     if (!highlightedRefs || highlightedRefs.length === 0) return
+    // Locked on a scanned part: stay on its row.
+    if (ibomPinnedRef) return
 
     const refsSet = new Set(highlightedRefs)
     const matchedRow = scannerRows.find((row) => (row.refs || []).some((ref) => refsSet.has(ref)))
@@ -2519,7 +2538,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
       element.scrollIntoView({ behavior: "smooth", block: "center" })
       element.focus({ preventScroll: true })
     }
-  }, [followIbomHover, highlightedRefs, scannerRows])
+  }, [followIbomHover, highlightedRefs, ibomPinnedRef, scannerRows])
 
   useEffect(() => {
     if (!autoSyncIbomCompletion || !ibomConnected || !bomId) return
@@ -2537,11 +2556,13 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
   }, [autoSyncIbomCompletion, ibomConnected, bomId, ibomCompletionRefs, syncIbomState])
 
   const sendIbomHover = useCallback((refs: [string, number][] | null, rowid: string) => {
+    // While iBOM is locked on a scanned part, moving the mouse over this table must not move it.
+    if (ibomPinnedRef) return
     getRealtimeClient().emit({
       type: IBOM_EVENT_TYPES.HOVER,
-      payload: { refs, rowid, net: null },
+      payload: bomId ? { refs, rowid, net: null, templateId: bomId } : { refs, rowid, net: null },
     })
-  }, [])
+  }, [bomId, ibomPinnedRef])
 
   const refreshScannerData = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ["production-bom", bomId] })
@@ -2593,9 +2614,11 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
       const rowId = matchedRow?.id || lineId
       setHighlightedLineId(rowId)
       const firstRef = matchedRow?.refs?.[0]
-      if (firstRef && ibomConnected) {
-        highlightInIbom(firstRef)
-        sendBarcodeScan(firstRef, false)
+      // Sent even when the ibom.ready handshake was missed (ibomConnected can be stale-false);
+      // harmless if no iBOM listens.
+      if (firstRef) {
+        highlightInIbom(firstRef, { pin: lockIbomToScan })
+        sendBarcodeScan(firstRef, false, { pin: lockIbomToScan })
       }
 
       const element = scannerRowRefs.current[rowId]
@@ -2604,7 +2627,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
         element.focus({ preventScroll: true })
       }
     },
-    [findScannerRow, highlightInIbom, ibomConnected, sendBarcodeScan],
+    [findScannerRow, highlightInIbom, lockIbomToScan, sendBarcodeScan],
   )
 
 
@@ -4621,6 +4644,37 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                               </label>
                               <label className="flex items-center justify-between gap-3 rounded-md border border-border/60 bg-background px-2 py-1.5">
                                 <span className="leading-tight">
+                                  <span className="block font-medium text-foreground">Lock iBOM to scanned part</span>
+                                  <span className="block text-muted-foreground">
+                                    {ibomPinnedRef ? (
+                                      <>
+                                        Locked on <span className="font-mono font-medium text-foreground">{ibomPinnedRef}</span> ·{" "}
+                                        <button
+                                          type="button"
+                                          className="text-primary hover:underline"
+                                          onClick={(event) => {
+                                            event.preventDefault()
+                                            unpinIbom()
+                                          }}
+                                        >
+                                          Unlock
+                                        </button>
+                                      </>
+                                    ) : (
+                                      "A scan keeps iBOM on its part until the next scan."
+                                    )}
+                                  </span>
+                                </span>
+                                <Switch
+                                  checked={lockIbomToScan}
+                                  onCheckedChange={(checked) => {
+                                    setLockIbomToScan(checked)
+                                    if (!checked && ibomPinnedRef) unpinIbom()
+                                  }}
+                                />
+                              </label>
+                              <label className="flex items-center justify-between gap-3 rounded-md border border-border/60 bg-background px-2 py-1.5">
+                                <span className="leading-tight">
                                   <span className="block font-medium text-foreground">Sync 100% to iBOM</span>
                                   <span className="block text-muted-foreground">Auto-check refs only when row reaches full sourced/placed.</span>
                                 </span>
@@ -4643,7 +4697,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                                 locations={locationsTree || []}
                                 availabilityByLineId={availabilityByLineId}
                                 findScannerRow={findScannerRow}
-                                highlightInIbom={highlightInIbom}
+                                highlightInIbom={pointIbomTo}
                                 openScanAction={openScanAction}
                                 onChangeComponent={openLinkSheet}
                                 disabled={isBomClosed(selectedBom.status)}
@@ -4733,7 +4787,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                                               // Emit unconditionally: ibom.ready handshake may have been
                                               // missed (iBOM in another tab / connected before NI), so
                                               // ibomConnected can be stale-false. Harmless if no iBOM listens.
-                                              if (row.refs[0]) highlightInIbom(row.refs[0])
+                                              if (row.refs[0] && !ibomPinnedRef) highlightInIbom(row.refs[0])
                                             }
                                           }}
                                           onMouseLeave={() => sendIbomHover(null, row.id)}
@@ -4750,7 +4804,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                                             className={ibomConnected ? "cursor-pointer hover:text-primary" : undefined}
                                             onClick={() => {
                                               const firstRef = row.refs?.[0]
-                                              if (firstRef) highlightInIbom(firstRef)
+                                              if (firstRef) pointIbomTo(firstRef)
                                             }}
                                           >
                                             {row.refs && row.refs.length > 0 ? (

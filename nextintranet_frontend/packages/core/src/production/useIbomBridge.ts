@@ -21,9 +21,14 @@ export interface IbomCompletionRefs {
 export type IbomLayerSide = 'top' | 'bottom';
 
 export interface UseIbomBridgeReturn {
-  highlightInIbom: (ref: string) => void;
+  /** Highlight a ref in iBOM; `pin` locks iBOM on it (see `pinnedRef`). A pinned iBOM ignores unpinned highlights. */
+  highlightInIbom: (ref: string, options?: { pin?: boolean }) => void;
   markSourced: (ref: string, state: boolean) => void;
-  sendBarcodeScan: (ref: string, autoCheck: boolean) => void;
+  sendBarcodeScan: (ref: string, autoCheck: boolean, options?: { pin?: boolean }) => void;
+  /** Release the iBOM pin. */
+  unpinIbom: () => void;
+  /** Ref iBOM is locked on, or null. Cleared when the operator unlocks it in iBOM too. */
+  pinnedRef: string | null;
   syncIbomState: (refs?: IbomCompletionRefs) => Promise<void>;
   ibomConnected: boolean;
   highlightedRefs: string[] | null;
@@ -57,15 +62,29 @@ function buildCompletionRefsFromState(state: IbomStateResponse): IbomCompletionR
   return { sourced, placed };
 }
 
-function emitIbomSync(refs: IbomCompletionRefs): void {
+/**
+ * Every station member gets every ibom.* event, whatever board it has open — so each event
+ * names its BOM and the receivers drop events for another one.
+ */
+function withTemplate<T extends object>(payload: T, templateId: string | null): T & { templateId?: string } {
+  return templateId ? { ...payload, templateId } : payload;
+}
+
+/** True when the event names a different BOM than ours (events without a BOM are old clients: accepted). */
+function isForeignTemplate(payload: Record<string, unknown> | undefined, templateId: string | null): boolean {
+  const eventTemplateId = payload?.templateId;
+  return Boolean(templateId && typeof eventTemplateId === 'string' && eventTemplateId && eventTemplateId !== templateId);
+}
+
+function emitIbomSync(refs: IbomCompletionRefs, templateId: string): void {
   const client = getRealtimeClient();
   client.emit({
     type: IBOM_EVENT_TYPES.SYNC,
-    payload: { checkbox: 'Sourced', refs: refs.sourced },
+    payload: withTemplate({ checkbox: 'Sourced', refs: refs.sourced }, templateId),
   });
   client.emit({
     type: IBOM_EVENT_TYPES.SYNC,
-    payload: { checkbox: 'Placed', refs: refs.placed },
+    payload: withTemplate({ checkbox: 'Placed', refs: refs.placed }, templateId),
   });
 }
 
@@ -104,6 +123,7 @@ export function useIbomBridge(templateId: string | null): UseIbomBridgeReturn {
   const [ibomConnected, setIbomConnected] = useState(false);
   const [highlightedRefs, setHighlightedRefs] = useState<string[] | null>(null);
   const [sideByRef, setSideByRef] = useState<Record<string, IbomLayerSide> | null>(null);
+  const [pinnedRef, setPinnedRef] = useState<string | null>(null);
   const templateIdRef = useRef(templateId);
   templateIdRef.current = templateId;
   const syncInFlightRef = useRef(false);
@@ -126,7 +146,7 @@ export function useIbomBridge(templateId: string | null): UseIbomBridgeReturn {
         completionRefs = buildCompletionRefsFromState(state);
         emitIbomGrouping(tid, state);
       }
-      emitIbomSync(completionRefs);
+      emitIbomSync(completionRefs, tid);
     } catch (err) {
       console.error('[ibom-bridge] sync error:', err);
     } finally {
@@ -153,6 +173,7 @@ export function useIbomBridge(templateId: string | null): UseIbomBridgeReturn {
     if (senderId && senderId === getRealtimeClient().getSenderId()) return;
 
     const payload = event.payload as Record<string, unknown>;
+    if (isForeignTemplate(payload, templateIdRef.current)) return;
 
     switch (event.type) {
       case IBOM_EVENT_TYPES.HOVER: {
@@ -202,6 +223,14 @@ export function useIbomBridge(templateId: string | null): UseIbomBridgeReturn {
         break;
       }
 
+      case IBOM_EVENT_TYPES.UNPIN: {
+        const unpinTemplateId = payload.templateId as string | undefined;
+        const currentTemplateId = templateIdRef.current;
+        if (currentTemplateId && unpinTemplateId && unpinTemplateId !== currentTemplateId) break;
+        setPinnedRef(null);
+        break;
+      }
+
       case IBOM_EVENT_TYPES.REQUEST_STATE: {
         const requestedTemplateId = payload.templateId as string | undefined;
         const currentTemplateId = templateIdRef.current;
@@ -221,27 +250,38 @@ export function useIbomBridge(templateId: string | null): UseIbomBridgeReturn {
       setIbomConnected(false);
       setHighlightedRefs(null);
       setSideByRef(null);
+      setPinnedRef(null);
     };
   }, [templateId]);
 
   const highlightInIbom = useCallback(
-    (ref: string) => {
+    (ref: string, options?: { pin?: boolean }) => {
       suppressHoverUntilRef.current = Date.now() + 300;
+      const pin = Boolean(options?.pin);
+      if (pin) setPinnedRef(ref);
       const client = getRealtimeClient();
       client.emit({
         type: IBOM_EVENT_TYPES.HIGHLIGHT,
-        payload: { ref },
+        payload: withTemplate(pin ? { ref, pin } : { ref }, templateIdRef.current),
       });
     },
     [],
   );
+
+  const unpinIbom = useCallback(() => {
+    setPinnedRef(null);
+    getRealtimeClient().emit({
+      type: IBOM_EVENT_TYPES.UNPIN,
+      payload: { templateId: templateIdRef.current },
+    });
+  }, []);
 
   const markSourced = useCallback(
     (ref: string, state: boolean) => {
       const client = getRealtimeClient();
       client.emit({
         type: IBOM_EVENT_TYPES.SOURCED,
-        payload: { checkbox: 'Sourced', ref, state },
+        payload: withTemplate({ checkbox: 'Sourced', ref, state }, templateIdRef.current),
       });
 
       const tid = templateIdRef.current;
@@ -260,11 +300,16 @@ export function useIbomBridge(templateId: string | null): UseIbomBridgeReturn {
   );
 
   const sendBarcodeScan = useCallback(
-    (ref: string, autoCheck: boolean) => {
+    (ref: string, autoCheck: boolean, options?: { pin?: boolean }) => {
       const client = getRealtimeClient();
+      const pin = Boolean(options?.pin);
+      if (pin) setPinnedRef(ref);
       client.emit({
         type: IBOM_EVENT_TYPES.BARCODE,
-        payload: { ref, autoCheck, checkbox: 'Placed' },
+        payload: withTemplate(
+          pin ? { ref, autoCheck, checkbox: 'Placed', pin } : { ref, autoCheck, checkbox: 'Placed' },
+          templateIdRef.current,
+        ),
       });
 
       if (autoCheck) {
@@ -288,6 +333,8 @@ export function useIbomBridge(templateId: string | null): UseIbomBridgeReturn {
     highlightInIbom,
     markSourced,
     sendBarcodeScan,
+    unpinIbom,
+    pinnedRef,
     syncIbomState,
     ibomConnected,
     highlightedRefs,
