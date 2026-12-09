@@ -278,7 +278,7 @@ class SupplierType(DjangoObjectType):
     class Meta:
         """Meta information for the SupplierType."""
         model = Supplier
-        fields = "__all__"
+        exclude = ("api_config", "api_mapping", "purchase_export_config")
 
 class SupplierRelationType(DjangoObjectType):
     """GraphQL type for the SupplierRelation model."""

@@ -967,10 +967,10 @@ export function PurchasesPage() {
         <Table className="w-full table-fixed">
           <TableHeader className="bg-muted/40">
             <TableRow className="border-border/50">
-              <TableHead className="h-9 w-[16%] px-3 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
+              <TableHead className="h-9 w-[12%] px-3 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
                 Order
               </TableHead>
-              <TableHead className="h-9 w-[22%] px-3 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
+              <TableHead className="h-9 w-[26%] px-3 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
                 Supplier
               </TableHead>
               <TableHead className="h-9 w-[14%] px-3 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
@@ -1011,8 +1011,15 @@ export function PurchasesPage() {
                       #{shortId(purchase.id)}
                     </Button>
                   </TableCell>
-                  <TableCell className="h-9 px-3 text-sm text-foreground">
-                    {purchase.supplier?.name || "-"}
+                  <TableCell className="h-11 px-3">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenPurchase(purchase.id)}
+                      className="block max-w-full truncate text-left text-base font-semibold tracking-tight text-foreground hover:text-primary"
+                      title={purchase.supplier?.name || undefined}
+                    >
+                      {purchase.supplier?.name || "-"}
+                    </button>
                   </TableCell>
                   <TableCell className="h-9 px-3">
                     <span
