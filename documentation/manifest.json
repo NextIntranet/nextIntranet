@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-04T11:26:59.364Z",
+  "generatedAt": "2026-12-09T18:03:00.538Z",
   "pages": [
     {
       "path": "",
@@ -403,6 +403,11 @@
           "id": "sourcing-and-placing"
         },
         {
+          "level": 3,
+          "text": "Production tab",
+          "id": "production-tab"
+        },
+        {
           "level": 2,
           "text": "Lock and finalize",
           "id": "lock-and-finalize"
@@ -508,6 +513,110 @@
       ]
     },
     {
+      "path": "guide/sales/orders",
+      "file": "guide/sales/orders.md",
+      "title": "Orders & documents",
+      "description": "Customer orders with items, expenses and the quotes and invoices issued from them.",
+      "draft": false,
+      "headings": [
+        {
+          "level": 1,
+          "text": "Orders & documents",
+          "id": "orders--documents"
+        },
+        {
+          "level": 2,
+          "text": "Setup",
+          "id": "setup"
+        },
+        {
+          "level": 2,
+          "text": "Responsible user",
+          "id": "responsible-user"
+        },
+        {
+          "level": 2,
+          "text": "Lifecycle",
+          "id": "lifecycle"
+        },
+        {
+          "level": 3,
+          "text": "What the order page shows",
+          "id": "what-the-order-page-shows"
+        },
+        {
+          "level": 2,
+          "text": "Items",
+          "id": "items"
+        },
+        {
+          "level": 3,
+          "text": "Currencies",
+          "id": "currencies"
+        },
+        {
+          "level": 2,
+          "text": "Expenses and profit",
+          "id": "expenses-and-profit"
+        },
+        {
+          "level": 2,
+          "text": "Files and notes",
+          "id": "files-and-notes"
+        },
+        {
+          "level": 2,
+          "text": "Documents",
+          "id": "documents"
+        },
+        {
+          "level": 3,
+          "text": "Quote versions",
+          "id": "quote-versions"
+        },
+        {
+          "level": 3,
+          "text": "Payments in parts",
+          "id": "payments-in-parts"
+        },
+        {
+          "level": 3,
+          "text": "Payment methods",
+          "id": "payment-methods"
+        },
+        {
+          "level": 3,
+          "text": "Languages",
+          "id": "languages"
+        },
+        {
+          "level": 3,
+          "text": "Bank accounts and the payment QR code",
+          "id": "bank-accounts-and-the-payment-qr-code"
+        },
+        {
+          "level": 3,
+          "text": "Numbering",
+          "id": "numbering"
+        },
+        {
+          "level": 3,
+          "text": "VAT and advances",
+          "id": "vat-and-advances"
+        },
+        {
+          "level": 2,
+          "text": "Access",
+          "id": "access"
+        },
+        {
+          "level": 2,
+          "text": "MCP",
+          "id": "mcp"
+        }
+      ]
+    },
+    {
       "path": "guide/search",
       "file": "guide/search.md",
       "title": "Search",
@@ -592,6 +701,16 @@
           "level": 2,
           "text": "Browser scanners (Web Serial)",
           "id": "browser-scanners-web-serial"
+        },
+        {
+          "level": 2,
+          "text": "Scan replies",
+          "id": "scan-replies"
+        },
+        {
+          "level": 3,
+          "text": "Honeywell Voyager 1472g (Host ACK)",
+          "id": "honeywell-voyager-1472g-host-ack"
         },
         {
           "level": 2,
@@ -680,6 +799,11 @@
           "level": 2,
           "text": "Purchases",
           "id": "purchases"
+        },
+        {
+          "level": 2,
+          "text": "Sales orders",
+          "id": "sales-orders"
         },
         {
           "level": 2,

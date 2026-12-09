@@ -6,6 +6,7 @@ import {
   Factory,
   Info,
   LayoutDashboard,
+  ReceiptText,
   Search,
   Settings2,
   UserCog,
@@ -35,6 +36,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { SearchModal } from "@/components/SearchModal"
+import { useSalesSettings } from "@/components/sales/useSalesSettings"
 import { useRealtimeConnectionState } from "@nextintranet/core"
 import { useHotkeys } from "@/lib/hotkeys"
 import { cn } from "@/lib/utils"
@@ -118,6 +120,10 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
 
   const canReadWarehouse = hasPermission("warehouse", "read")
   const canAccessOperations = hasPermission("warehouse-operations", "read")
+  const { data: salesSettings } = useSalesSettings()
+  const canAccessSales = hasPermission("sales", "read")
+  // The module can be switched off for the whole installation in Settings → Sales.
+  const showSales = canAccessSales && salesSettings?.enabled === true
 
   const navMain = [
     {
@@ -153,6 +159,20 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         { title: "Products", url: "/production" },
       ],
     },
+    ...(showSales
+      ? [
+          {
+            title: "Sales",
+            url: "/sales/order",
+            icon: ReceiptText,
+            items: [
+              { title: "Orders", url: "/sales/order" },
+              { title: "Customers", url: "/sales/customer" },
+              { title: "Price list", url: "/sales/price-list" },
+            ],
+          },
+        ]
+      : []),
     {
       title: "Settings",
       url: "/settings",
@@ -164,6 +184,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         { title: "Service tokens", url: "/settings/service-token" },
         { title: "Software", url: "/settings/software" },
         { title: "Label templates", url: "/settings/label-template" },
+        ...(canAccessSales ? [{ title: "Sales", url: "/settings#sales" }] : []),
         { title: "Branding", url: "/settings#branding" },
       ],
     },

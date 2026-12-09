@@ -1,0 +1,845 @@
+"""Order and document workflow: numbering, snapshots, issuing, payments."""
+import datetime
+import re
+from decimal import Decimal
+
+from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.utils import timezone
+
+from nextintranet_warehouse.models.currency import Currency
+
+from .calc import compute_totals, line_net, money, to_decimal
+from .models import (
+    DocumentPayment,
+    CatalogItem,
+    Customer,
+    DocumentStatus,
+    DocumentType,
+    NumberSeries,
+    Order,
+    OrderDocument,
+    OrderItem,
+    OrderStatus,
+    PaymentMethod,
+    Seller,
+    SellerBankAccount,
+)
+from .pdf import fmt_money
+
+NUMBER_TOKEN = re.compile(r"\{(year|yy|mm|order|seq(?::0?\d+d)?)\}")
+QUOTE_VALIDITY_DAYS = 30
+PAYABLE_TYPES = (DocumentType.PROFORMA, DocumentType.INVOICE)
+
+SELLER_SNAPSHOT_FIELDS = (
+    "name", "street", "city", "zip_code", "country", "company_id", "vat_id", "is_vat_payer",
+    "register_note", "email", "phone", "website", "document_footer",
+)
+CUSTOMER_SNAPSHOT_FIELDS = (
+    "name", "contact_person", "street", "city", "zip_code", "country", "company_id", "vat_id",
+    "email", "phone",
+)
+
+
+def validate_number_format(value: str, *, document: bool = False) -> str:
+    """A number format is text with {year}, {yy}, {mm} and {seq} / {seq:02d} tokens.
+
+    Document formats may use {order} (the order's number) instead of a sequence of their own.
+    """
+    value = (value or "").strip()
+    if not value:
+        raise ValidationError("Number format cannot be empty.")
+    leftover = NUMBER_TOKEN.sub("", value)
+    if "{" in leftover or "}" in leftover:
+        raise ValidationError("Use only {year}, {yy}, {mm}, {seq} or {seq:02d}, and {order} for documents.")
+    tokens = NUMBER_TOKEN.findall(value)
+    has_seq = any(token.startswith("seq") for token in tokens)
+    if "order" in tokens and not document:
+        raise ValidationError("{order} can be used only in document formats.")
+    if not has_seq and "order" not in tokens:
+        raise ValidationError(
+            "Number format must contain {seq}" + (" or {order}." if document else " (e.g. AM-{yy}{mm}{seq:02d}).")
+        )
+    return value
+
+
+# -- numbering ----------------------------------------------------------
+
+def _format_parts(number_format: str):
+    """(literal text, token after it or None) pairs covering the whole format."""
+    position = 0
+    for match in NUMBER_TOKEN.finditer(number_format):
+        yield number_format[position:match.start()], match.group(1)
+        position = match.end()
+    yield number_format[position:], None
+
+
+def _date_values(day: datetime.date, order_number: str = "") -> dict:
+    return {
+        "year": str(day.year),
+        "yy": f"{day.year % 100:02d}",
+        "mm": f"{day.month:02d}",
+        "order": order_number,
+    }
+
+
+def number_prefix(number_format: str, day: datetime.date, order_number: str = "") -> str:
+    """The fixed start of every number the format gives on that day (up to the sequence)."""
+    values = _date_values(day, order_number)
+    prefix = ""
+    for literal, token in _format_parts(number_format):
+        prefix += literal
+        if token is None or token.startswith("seq"):
+            break
+        prefix += values[token]
+    return prefix
+
+
+def next_number(number_format: str, day: datetime.date, taken, order_number: str = "") -> str:
+    """The next free number of a format, given the numbers already in use.
+
+    The sequence continues from the highest number that differs only in its sequence, so
+    it restarts by itself with a new year or month when the format contains them. A format
+    without a sequence ("{order}P") gives one number; a repeat gets "-2", "-3", ...
+    """
+    values = _date_values(day, order_number)
+    taken = set(taken)
+    pattern, has_seq = "", False
+    for literal, token in _format_parts(number_format):
+        pattern += re.escape(literal)
+        if token is None:
+            continue
+        if token.startswith("seq"):
+            pattern += r"(\d+)"
+            has_seq = True
+        else:
+            pattern += re.escape(values[token])
+
+    if not has_seq:
+        base = number_format.format(**values)
+        candidate, repeat = base, 1
+        while candidate in taken:
+            repeat += 1
+            candidate = f"{base}-{repeat}"
+        return candidate
+
+    highest = 0
+    for number in taken:
+        match = re.fullmatch(pattern, number)
+        if match:
+            highest = max(highest, int(match.group(1)))
+    return number_format.format(seq=highest + 1, **values)
+
+
+def order_series(order: Order) -> NumberSeries:
+    """The order's series; an unsaved one with the built-in formats when it has none."""
+    return order.series or NumberSeries()
+
+
+def default_series(seller: Seller | None = None) -> NumberSeries | None:
+    """The series a new order gets: the one this seller used last, else the default one."""
+    if seller is not None:
+        last = Order.objects.filter(seller=seller, series__is_active=True).order_by("-created_at").first()
+        if last:
+            return last.series
+    active = NumberSeries.objects.filter(is_active=True)
+    return active.filter(is_default=True).first() or active.first()
+
+
+def next_order_number(series: NumberSeries | None = None, today: datetime.date | None = None) -> str:
+    today = today or timezone.localdate()
+    number_format = (series or NumberSeries()).order_format
+    taken = Order.objects.filter(number__startswith=number_prefix(number_format, today)).values_list(
+        "number", flat=True
+    )
+    return next_number(number_format, today, taken)
+
+
+def suggest_document_number(order: Order, doc_type: str, issue_date: datetime.date) -> str:
+    """The next number of the order's series for this kind of document.
+
+    An order has one quote number: a later quote of the same order is a new version of
+    the first one and adds "-2", "-3", ... to its number instead of taking the next one.
+    """
+    if doc_type == DocumentType.QUOTE:
+        first = order.documents.filter(doc_type=DocumentType.QUOTE).order_by("created_at", "issue_date").first()
+        if first is not None:
+            taken = set(
+                OrderDocument.objects.filter(
+                    seller=order.seller, doc_type=doc_type, number__startswith=first.number
+                ).values_list("number", flat=True)
+            )
+            version = 2
+            while f"{first.number}-{version}" in taken:
+                version += 1
+            return f"{first.number}-{version}"
+    number_format = getattr(order_series(order), f"{doc_type}_format")
+    taken = OrderDocument.objects.filter(
+        seller=order.seller,
+        doc_type=doc_type,
+        number__startswith=number_prefix(number_format, issue_date, order.number),
+    ).values_list("number", flat=True)
+    return next_number(number_format, issue_date, taken, order.number)
+
+
+def variable_symbol_for(number: str) -> str:
+    return re.sub(r"\D", "", number or "")[-10:]
+
+
+# -- orders -------------------------------------------------------------
+
+def default_seller() -> Seller | None:
+    active = Seller.objects.filter(is_active=True)
+    return active.filter(is_default=True).first() or active.first()
+
+
+def create_order(
+    *,
+    customer: Customer,
+    seller: Seller | None = None,
+    series: NumberSeries | None = None,
+    number: str = "",
+    user=None,
+    **fields,
+) -> Order:
+    seller = seller or default_seller()
+    if seller is None:
+        raise ValidationError("Create a seller profile first.")
+    series = series or default_series(seller)
+    fields.setdefault("currency", seller.default_currency)
+    # Whoever creates the order looks after it, unless told otherwise.
+    if fields.get("responsible") is None:
+        fields["responsible"] = user
+    if fields.get("payment_method") is None:
+        fields["payment_method"] = default_payment_method()
+    with transaction.atomic():
+        number = (number or "").strip() or next_order_number(series)
+        if Order.objects.filter(number=number).exists():
+            raise ValidationError(f"Order number {number} is already used.")
+        return Order.objects.create(
+            number=number, customer=customer, seller=seller, series=series, created_by=user, **fields
+        )
+
+
+# -- payment methods ----------------------------------------------------
+# Used when no method is set up at all, and for documents issued before methods existed.
+BUILTIN_PAYMENT_METHOD = {"name": "Bankovním převodem", "name_en": "Bank transfer", "is_transfer": True}
+
+
+def default_payment_method() -> PaymentMethod | None:
+    return PaymentMethod.objects.filter(is_active=True).order_by("-is_default", "position", "id").first()
+
+
+def find_payment_method(text: str) -> PaymentMethod:
+    """A payment method by its id or by its Czech or English name ("transfer" is any bank transfer)."""
+    text = (text or "").strip()
+    methods = PaymentMethod.objects.filter(is_active=True)
+    found = None
+    if text.isdigit():
+        found = methods.filter(pk=int(text)).first()
+    found = found or methods.filter(name__iexact=text).first() or methods.filter(name_en__iexact=text).first()
+    if found is None and text.lower() == "transfer":
+        found = methods.filter(is_transfer=True).first()
+    if found is None:
+        known = ", ".join(method.name_en or method.name for method in methods) or "none is set up"
+        raise ValidationError(f"Unknown payment method '{text}'. Use one of: {known}.")
+    return found
+
+
+def payment_method_snapshot(method) -> dict:
+    """What a document keeps of its payment method. `method` may already be such a copy."""
+    if isinstance(method, dict):
+        return {key: method.get(key, default) for key, default in BUILTIN_PAYMENT_METHOD.items()}
+    if method is None:
+        return dict(BUILTIN_PAYMENT_METHOD)
+    return {"name": method.name, "name_en": method.name_en, "is_transfer": method.is_transfer}
+
+
+def delete_order_notes(order: Order):
+    """Remove the notes and files attached to an order; generic relations do not cascade."""
+    from nextintranet_backend.models import Attachment, Note
+
+    target = {"content_type": ContentType.objects.get_for_model(Order), "object_id": str(order.pk)}
+    for attachment in Attachment.objects.filter(**target):
+        attachment.file.delete(save=False)
+        attachment.delete()
+    Note.objects.filter(**target).delete()
+
+
+def ensure_order_editable(order: Order):
+    if not order.is_editable:
+        raise ValidationError(
+            f"Order is {order.get_status_display().lower()}; change its status back to edit items."
+        )
+
+
+# -- currencies ---------------------------------------------------------
+# Currencies and their rates are the installation-wide list in Settings → Currencies,
+# shared with purchases. Warehouse prices and unit costs are in the base currency.
+
+def base_currency() -> str:
+    base = Currency.objects.filter(is_base=True).first()
+    return base.code if base else "CZK"
+
+
+def currency_rates() -> dict[str, Decimal]:
+    """Value of one unit of each known currency in the base currency."""
+    return {currency.code: currency.rate_to_base for currency in Currency.objects.all()}
+
+
+def validate_currency(code: str) -> str:
+    code = (code or "").strip().upper()
+    known = set(currency_rates())
+    if known and code not in known:
+        raise ValidationError(f"Unknown currency {code}. Add it in Settings → Currencies first.")
+    return code
+
+
+def convert_amount(amount, source: str, target: str, rates: dict | None = None) -> Decimal | None:
+    """`amount` of `source` currency in `target` currency; None when a rate is missing."""
+    if amount is None:
+        return None
+    amount = to_decimal(amount)
+    if source == target:
+        return amount
+    rates = currency_rates() if rates is None else rates
+    if not rates.get(source) or not rates.get(target):
+        return None
+    return money(amount * rates[source] / rates[target])
+
+
+def price_in_currency(prices: dict | None, currency: str, rates: dict | None = None) -> tuple[Decimal, bool]:
+    """A price list price in `currency` and whether it had to be converted.
+
+    A price entered for that currency wins. Otherwise the base-currency price (or, without
+    one, any other) is converted by the exchange rate.
+    """
+    prices = prices or {}
+    if prices.get(currency) not in (None, ""):
+        return to_decimal(prices[currency]), False
+    base = base_currency()
+    for source in [base, *sorted(code for code in prices if code != base)]:
+        if prices.get(source) in (None, ""):
+            continue
+        converted = convert_amount(prices[source], source, currency, rates)
+        if converted is not None:
+            return converted, True
+    return Decimal(0), False
+
+
+def component_item_defaults(component, seller: Seller, currency: str) -> dict:
+    """Prefill for an item picked from the warehouse; its prices are in the base currency."""
+    unit_cost = component.last_purchase_price()
+    if unit_cost is None:
+        unit_cost = component.internal_price
+    base, rates = base_currency(), currency_rates()
+
+    def in_order_currency(value):
+        if value is None:
+            return None
+        converted = convert_amount(Decimal(str(value)), base, currency, rates)
+        return converted if converted is not None else Decimal(str(value))
+
+    return {
+        "name": component.name,
+        "unit_price": in_order_currency(component.selling_price or 0),
+        "unit_cost": in_order_currency(unit_cost),
+        "unit": "" if component.unit_type == "float" else "ks",
+        "vat_rate": seller.default_vat_rate if seller.is_vat_payer else Decimal(0),
+    }
+
+
+def option_prices_by_id(raw) -> dict:
+    """Option prices a caller typed over the price list ones: {option id: price}."""
+    if not raw:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValidationError("Option prices are given as {option id: price}.")
+    prices = {}
+    for option_id, price in raw.items():
+        try:
+            value = Decimal(str(price).strip())
+        except ArithmeticError:
+            raise ValidationError(f"The price of option {option_id} is not a number.")
+        if not value.is_finite() or value < 0:
+            raise ValidationError(f"The price of option {option_id} must be zero or more.")
+        prices[str(option_id)] = value
+    return prices
+
+
+def catalog_item_defaults(
+    item: CatalogItem, seller: Seller, currency: str, option_ids=(), option_prices=None, language: str = "cs"
+) -> dict:
+    """Prefill for an item picked from the price list, priced in the order's currency.
+
+    The ticked options raise the unit price and are listed in the description, each with
+    what it adds (its price list price, or the one given in `option_prices`).
+    """
+    if not seller.is_vat_payer:
+        vat_rate = Decimal(0)
+    else:
+        vat_rate = item.vat_rate if item.vat_rate is not None else seller.default_vat_rate
+    wanted = {str(option_id) for option_id in option_ids or ()}
+    options = [option for option in item.options.all() if str(option.id) in wanted]
+    if len(options) != len(wanted):
+        raise ValidationError("An option does not belong to this price list item.")
+
+    rates = currency_rates()
+    typed = option_prices_by_id(option_prices)
+    unit_price, _converted = price_in_currency(item.prices, currency, rates)
+    option_lines = []
+    for option in options:
+        price = typed.get(str(option.id))
+        if price is None:
+            price = price_in_currency(option.prices, currency, rates)[0]
+        unit_price += price
+        # A free option is named without a price.
+        priced = f": {fmt_money(price, currency, language)}" if price else ""
+        option_lines.append(f"+ {option.name}{priced}")
+    unit_cost = convert_amount(item.unit_cost, base_currency(), currency, rates)
+    return {
+        "name": item.name,
+        "description": "\n".join(filter(None, [item.description, *option_lines])),
+        "unit": item.unit,
+        "unit_price": unit_price,
+        "unit_cost": unit_cost if unit_cost is not None else item.unit_cost,
+        "vat_rate": vat_rate,
+    }
+
+
+def new_item_fields(
+    order: Order, fields: dict, catalog_item: CatalogItem | None = None, option_ids=(), option_prices=None
+) -> dict:
+    """Fields of a new order line: what the caller gave, over the defaults of its source."""
+    component = fields.get("component")
+    if catalog_item is not None:
+        defaults = catalog_item_defaults(
+            catalog_item, order.seller, order.currency, option_ids, option_prices, order.language
+        )
+        fields = {**defaults, **fields}
+    elif component is not None:
+        fields = {**component_item_defaults(component, order.seller, order.currency), **fields}
+    elif "vat_rate" not in fields and order.seller.is_vat_payer:
+        fields = {**fields, "vat_rate": order.seller.default_vat_rate}
+    fields.setdefault("position", next_item_position(order))
+    return fields
+
+
+def next_item_position(order: Order) -> int:
+    last = order.items.order_by("-position").first()
+    return (last.position + 1) if last else 1
+
+
+def order_totals(order: Order) -> dict:
+    items = list(order.items.all())
+    lines = [_item_line(item) for item in items]
+    totals = compute_totals(lines, order.seller.is_vat_payer)
+    expenses = sum((expense.amount for expense in order.expenses.all()), Decimal(0))
+    return {
+        **totals,
+        "expenses": money(expenses),
+        "margin": money(totals["total_net"] - totals["total_cost"] - expenses),
+    }
+
+
+def _item_line(item: OrderItem) -> dict:
+    return {
+        "quantity": item.quantity,
+        "unit_price": item.unit_price,
+        "discount_percent": item.discount_percent,
+        "vat_rate": item.vat_rate,
+        "unit_cost": item.unit_cost,
+    }
+
+
+def paid_amount(document: OrderDocument) -> Decimal:
+    """What was received for the document so far."""
+    return money(sum((payment.amount for payment in document.payments.all()), Decimal(0)))
+
+
+def remaining_amount(document: OrderDocument) -> Decimal:
+    """What is still to be paid on an issued document."""
+    if document.status != DocumentStatus.ISSUED:
+        return Decimal(0)
+    return max(money(document.amount_due - paid_amount(document)), Decimal(0))
+
+
+def payment_summary(order: Order, today: datetime.date | None = None) -> dict:
+    """What was paid and what is still to be paid on the order, from its proformas and invoices."""
+    today = today or timezone.localdate()
+    payable = [
+        document for document in order.documents.all()
+        if document.doc_type in PAYABLE_TYPES and document.status != DocumentStatus.CANCELLED
+    ]
+    # Once the order is invoiced, the invoice asks for whatever is left; the unpaid rest of
+    # a proforma is in it and must not be counted twice.
+    invoices = [document for document in payable if document.doc_type == DocumentType.INVOICE]
+    unpaid = [document for document in (invoices or payable) if document.status == DocumentStatus.ISSUED]
+    paid = sum((paid_amount(document) for document in payable), Decimal(0))
+    due_dates = [document.due_date for document in unpaid if document.due_date]
+    next_due = min(due_dates) if due_dates else None
+    if not payable:
+        state = "none"
+    elif not unpaid:
+        state = "paid"
+    elif next_due and next_due < today:
+        state = "overdue"
+    elif paid > 0:
+        state = "partial"
+    else:
+        state = "awaiting"
+    return {
+        "state": state,
+        "paid_amount": money(paid),
+        "unpaid_amount": money(sum((remaining_amount(document) for document in unpaid), Decimal(0))),
+        "next_due_date": next_due,
+    }
+
+
+# -- documents ----------------------------------------------------------
+
+def _fields(instance, names) -> dict:
+    return {name: getattr(instance, name) for name in names}
+
+
+def user_name(user) -> str:
+    if not user:
+        return ""
+    return user.get_full_name().strip() or user.get_username()
+
+
+def pick_bank_account(seller: Seller, currency: str, account_id=None) -> SellerBankAccount | None:
+    """The account a document is paid to: the chosen one, else the seller's account for the
+    document's currency, else the default account."""
+    accounts = list(seller.bank_accounts.all())
+    if account_id:
+        chosen = next((account for account in accounts if str(account.id) == str(account_id)), None)
+        if chosen is None:
+            raise ValidationError("The bank account does not belong to the seller of this order.")
+        return chosen
+    for account in accounts:
+        if account.currency == currency:
+            return account
+    return next((account for account in accounts if account.is_default), accounts[0] if accounts else None)
+
+
+def _bank_snapshot(account: SellerBankAccount | None) -> dict:
+    """Bank details as they are printed; the keys stay the ones older documents were issued with."""
+    return {
+        "bank_account_id": str(account.id) if account else None,
+        "bank_account": account.account_number if account else "",
+        "bank_name": account.bank_name if account else "",
+        "iban": account.iban if account else "",
+        "swift": account.swift if account else "",
+    }
+
+
+def _open_advances(order: Order) -> list[dict]:
+    """Money received on the order's proformas that no active invoice has deducted yet."""
+    used = set()
+    for invoice in order.documents.filter(doc_type=DocumentType.INVOICE).exclude(status=DocumentStatus.CANCELLED):
+        used.update(advance["id"] for advance in invoice.snapshot.get("advances", []))
+    advances = []
+    proformas = order.documents.filter(doc_type=DocumentType.PROFORMA).exclude(status=DocumentStatus.CANCELLED)
+    for proforma in proformas.prefetch_related("payments"):
+        payments = list(proforma.payments.all())
+        if str(proforma.id) in used or not payments:
+            continue
+        advances.append({
+            "id": str(proforma.id),
+            "number": proforma.number,
+            "paid_at": max(payment.date for payment in payments).isoformat(),
+            "amount": str(money(sum((payment.amount for payment in payments), Decimal(0)))),
+        })
+    return advances
+
+
+def build_snapshot(order: Order, doc_type: str, *, user=None, bank_account_id=None, payment_method=None) -> dict:
+    """Freeze everything a document shows. Decimals are stored as strings.
+
+    `payment_method` is a method from Settings or the copy an issued document already
+    holds; without one the order's method is used.
+    """
+    items = list(order.items.all())
+    if not items:
+        raise ValidationError("Add at least one item before issuing a document.")
+    if any(not item.name.strip() for item in items):
+        raise ValidationError("Every item needs a name.")
+
+    totals = compute_totals([_item_line(item) for item in items], order.seller.is_vat_payer)
+    advances = _open_advances(order) if doc_type == DocumentType.INVOICE else []
+    advance_deducted = min(
+        sum((Decimal(advance["amount"]) for advance in advances), Decimal(0)), totals["total"]
+    )
+
+    return {
+        "language": order.language,
+        "order": {
+            "number": order.number,
+            "title": order.title,
+            "customer_reference": order.customer_reference,
+        },
+        "seller": {
+            **_fields(order.seller, SELLER_SNAPSHOT_FIELDS),
+            **_bank_snapshot(pick_bank_account(order.seller, order.currency, bank_account_id)),
+        },
+        "customer": _fields(order.customer, CUSTOMER_SNAPSHOT_FIELDS),
+        "payment_method": payment_method_snapshot(
+            payment_method or order.payment_method or default_payment_method()
+        ),
+        "items": [
+            {
+                "name": item.name,
+                "description": item.description,
+                "quantity": str(item.quantity),
+                "unit": item.unit,
+                "unit_price": str(item.unit_price),
+                "discount_percent": str(item.discount_percent),
+                "vat_rate": str(item.vat_rate if order.seller.is_vat_payer else Decimal(0)),
+                "total_net": str(line_net(item.quantity, item.unit_price, item.discount_percent)),
+            }
+            for item in items
+        ],
+        "vat_breakdown": [
+            {key: str(value) for key, value in row.items()} for row in totals["vat_breakdown"]
+        ],
+        "total_net": str(totals["total_net"]),
+        "total_vat": str(totals["total_vat"]),
+        "total": str(totals["total"]),
+        "advances": advances,
+        "advance_deducted": str(money(advance_deducted)),
+        "amount_due": str(money(totals["total"] - advance_deducted)),
+        "note": order.note,
+        "issued_by": user_name(user),
+    }
+
+
+def _apply_snapshot(document: OrderDocument, snapshot: dict):
+    document.snapshot = snapshot
+    document.total_net = Decimal(snapshot["total_net"])
+    document.total_vat = Decimal(snapshot["total_vat"])
+    document.total = Decimal(snapshot["total"])
+    document.advance_deducted = Decimal(snapshot["advance_deducted"])
+    document.amount_due = Decimal(snapshot["amount_due"])
+
+
+def default_document_dates(order: Order, doc_type: str, issue_date: datetime.date | None = None) -> dict:
+    issue_date = issue_date or timezone.localdate()
+    payable = doc_type in PAYABLE_TYPES
+    return {
+        "issue_date": issue_date,
+        "due_date": issue_date + datetime.timedelta(days=order.seller.default_due_days) if payable else None,
+        "taxable_date": issue_date if doc_type == DocumentType.INVOICE and order.seller.is_vat_payer else None,
+        "valid_until": (
+            issue_date + datetime.timedelta(days=QUOTE_VALIDITY_DAYS) if doc_type == DocumentType.QUOTE else None
+        ),
+    }
+
+
+def build_document(order: Order, doc_type: str, *, user=None, number: str = "", **overrides) -> OrderDocument:
+    """An unsaved document for the order's current state (used for issuing and for previews)."""
+    if doc_type not in DocumentType.values:
+        raise ValidationError(f"Unknown document type '{doc_type}'.")
+    dates = default_document_dates(order, doc_type, overrides.get("issue_date"))
+    for field in ("due_date", "taxable_date", "valid_until"):
+        if overrides.get(field) is not None and dates[field] is not None:
+            dates[field] = overrides[field]
+
+    document = OrderDocument(
+        order=order,
+        seller=order.seller,
+        doc_type=doc_type,
+        number=number,
+        currency=order.currency,
+        variable_symbol=variable_symbol_for(number),
+        issued_by=user,
+        **dates,
+    )
+    snapshot = build_snapshot(
+        order,
+        doc_type,
+        user=user,
+        bank_account_id=overrides.get("bank_account_id"),
+        payment_method=overrides.get("payment_method"),
+    )
+    _apply_snapshot(document, snapshot)
+    return document
+
+
+@transaction.atomic
+def issue_document(order: Order, doc_type: str, *, user=None, number: str = "", **overrides) -> OrderDocument:
+    if doc_type not in DocumentType.values:
+        raise ValidationError(f"Unknown document type '{doc_type}'.")
+    order = Order.objects.select_for_update().get(pk=order.pk)
+    if order.status == OrderStatus.CANCELLED:
+        raise ValidationError("A cancelled order cannot issue documents.")
+
+    issue_date = overrides.get("issue_date") or timezone.localdate()
+    number = (number or "").strip() or suggest_document_number(order, doc_type, issue_date)
+    if OrderDocument.objects.filter(seller=order.seller, doc_type=doc_type, number=number).exists():
+        raise ValidationError(f"Document number {number} is already used.")
+
+    document = build_document(order, doc_type, user=user, number=number, **{**overrides, "issue_date": issue_date})
+    if doc_type == DocumentType.INVOICE and document.amount_due <= 0 and document.advance_deducted > 0:
+        # Fully covered by paid proformas: nothing left to pay.
+        document.status = DocumentStatus.PAID
+        document.paid_at = issue_date
+    document.save()
+    if doc_type == DocumentType.QUOTE:
+        # One quote is in force per order: the new version takes the place of the earlier ones.
+        order.documents.filter(doc_type=doc_type, status=DocumentStatus.ISSUED).exclude(pk=document.pk).update(
+            status=DocumentStatus.REPLACED
+        )
+    _advance_order_status(order, document)
+    return document
+
+
+@transaction.atomic
+def refresh_document(document: OrderDocument, *, user=None) -> OrderDocument:
+    """Re-read the order into a quote or an unpaid proforma, keeping its number and dates."""
+    if document.doc_type == DocumentType.INVOICE:
+        raise ValidationError("An issued invoice cannot be changed; cancel it and issue a new one.")
+    if document.status != DocumentStatus.ISSUED:
+        raise ValidationError(f"A {document.get_status_display().lower()} document cannot be updated.")
+    order = document.order
+    # Stay on the account the document was issued with, unless it is gone or of another seller.
+    account_id = (document.snapshot.get("seller") or {}).get("bank_account_id")
+    if account_id and not order.seller.bank_accounts.filter(pk=account_id).exists():
+        account_id = None
+    snapshot = build_snapshot(
+        order,
+        document.doc_type,
+        user=user or document.issued_by,
+        bank_account_id=account_id,
+        # Like the account, the payment method stays the one the document was issued with.
+        payment_method=document.snapshot.get("payment_method"),
+    )
+    _apply_snapshot(document, snapshot)
+    document.currency = document.order.currency
+    document.save()
+    return document
+
+
+@transaction.atomic
+def pay_document(
+    document: OrderDocument,
+    paid_at: datetime.date | None = None,
+    amount=None,
+    *,
+    note: str = "",
+    user=None,
+) -> OrderDocument:
+    """Record money received for a document: all that is left, or `amount` as a part of it.
+
+    The document becomes paid once nothing is left; until then it stays issued, partly paid.
+    """
+    document = OrderDocument.objects.select_for_update().select_related("order").get(pk=document.pk)
+    if document.doc_type not in PAYABLE_TYPES:
+        raise ValidationError("Only proforma invoices and invoices can be marked as paid.")
+    if document.status != DocumentStatus.ISSUED:
+        raise ValidationError(f"Document is already {document.get_status_display().lower()}.")
+    if document.doc_type == DocumentType.PROFORMA and _settling_invoice(document):
+        raise ValidationError("This proforma is settled by an invoice; record the payment on the invoice.")
+
+    paid_at = paid_at or timezone.localdate()
+    remaining = remaining_amount(document)
+    amount = remaining if amount in (None, "") else money(amount)
+    if remaining > 0:
+        if amount <= 0:
+            raise ValidationError("Enter the amount that was paid.")
+        if amount > remaining:
+            raise ValidationError(f"Only {remaining} {document.currency} is left to pay on this document.")
+        DocumentPayment.objects.create(
+            document=document, date=paid_at, amount=amount, note=(note or "").strip(), created_by=user
+        )
+    if amount >= remaining:
+        document.status = DocumentStatus.PAID
+        document.paid_at = paid_at
+        document.save(update_fields=["status", "paid_at"])
+        _advance_order_status(document.order, document)
+    return document
+
+
+@transaction.atomic
+def unpay_document(document: OrderDocument, payment_id=None) -> OrderDocument:
+    """Take back the payments of a document, or only the one given."""
+    document = OrderDocument.objects.select_for_update().select_related("order").get(pk=document.pk)
+    if document.status == DocumentStatus.CANCELLED:
+        raise ValidationError("Document is cancelled.")
+    payments = document.payments.all()
+    if payment_id is not None:
+        payments = payments.filter(pk=payment_id)
+        if not payments.exists():
+            raise ValidationError("This payment does not belong to the document.")
+    elif document.status != DocumentStatus.PAID and not payments.exists():
+        raise ValidationError("Document is not marked as paid.")
+    if document.doc_type == DocumentType.PROFORMA and _settling_invoice(document):
+        raise ValidationError("This proforma is already settled by an invoice.")
+
+    payments.delete()
+    if document.status == DocumentStatus.PAID:
+        document.status = DocumentStatus.ISSUED
+        document.paid_at = None
+        document.save(update_fields=["status", "paid_at"])
+        order = document.order
+        if document.doc_type == DocumentType.INVOICE and order.status == OrderStatus.PAID:
+            _set_order_status(order, OrderStatus.AWAITING_PAYMENT)
+    return document
+
+
+@transaction.atomic
+def cancel_document(document: OrderDocument) -> OrderDocument:
+    if document.status == DocumentStatus.CANCELLED:
+        return document
+    if document.status == DocumentStatus.REPLACED:
+        raise ValidationError("This quote was replaced by a newer version and is no longer in force.")
+    if document.doc_type == DocumentType.PROFORMA and _settling_invoice(document):
+        raise ValidationError("This proforma is settled by an invoice; cancel the invoice first.")
+    document.status = DocumentStatus.CANCELLED
+    document.save(update_fields=["status"])
+    order = document.order
+    if document.doc_type == DocumentType.INVOICE and order.status in (OrderStatus.AWAITING_PAYMENT, OrderStatus.PAID):
+        has_invoice = order.documents.filter(doc_type=DocumentType.INVOICE).exclude(
+            status=DocumentStatus.CANCELLED
+        ).exists()
+        if not has_invoice:
+            _set_order_status(order, OrderStatus.IN_PROGRESS)
+    return document
+
+
+def _settling_invoice(proforma: OrderDocument) -> OrderDocument | None:
+    invoices = proforma.order.documents.filter(doc_type=DocumentType.INVOICE).exclude(
+        status=DocumentStatus.CANCELLED
+    )
+    for invoice in invoices:
+        if any(advance["id"] == str(proforma.id) for advance in invoice.snapshot.get("advances", [])):
+            return invoice
+    return None
+
+
+def _set_order_status(order: Order, status: str):
+    if order.status != status:
+        order.status = status
+        order.save(update_fields=["status", "updated_at"])
+
+
+def _advance_order_status(order: Order, document: OrderDocument):
+    """Documents only ever push the order forward; moving it back is a manual decision."""
+    if order.status == OrderStatus.CANCELLED:
+        return
+    target = None
+    if document.doc_type == DocumentType.QUOTE:
+        if order.status == OrderStatus.DRAFT:
+            target = OrderStatus.QUOTED
+    elif document.doc_type == DocumentType.PROFORMA:
+        if order.status in (OrderStatus.DRAFT, OrderStatus.QUOTED):
+            target = OrderStatus.IN_PROGRESS
+    elif document.doc_type == DocumentType.INVOICE:
+        invoices = order.documents.filter(doc_type=DocumentType.INVOICE).exclude(status=DocumentStatus.CANCELLED)
+        if invoices.filter(status=DocumentStatus.ISSUED).exists():
+            target = OrderStatus.AWAITING_PAYMENT
+        elif invoices.exists():
+            target = OrderStatus.PAID
+    if target:
+        _set_order_status(order, target)

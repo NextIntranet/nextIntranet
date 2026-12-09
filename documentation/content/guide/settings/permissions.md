@@ -17,6 +17,7 @@ Each user can have at most one permission row per area:
 |---|---|
 | `warehouse` | Catalog browsing, reservations, purchase requests, component documents |
 | `warehouse-operations` | Purchases (viewing/building orders) |
+| `sales` | Sales orders, customers, seller profiles and issued documents; `admin` can change who is responsible for an order and turn the sales module on or off in Settings |
 | `user` | Managing other users' accounts and permissions |
 | `production` | `admin` lets a user edit the name, description and planned date of a locked or finished BOM series |
 

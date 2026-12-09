@@ -378,6 +378,9 @@ DJANGO_MCP_GLOBAL_SERVER_CONFIG = {
         "NextIntranet Warehouse MCP Server. Provides tools for searching components, viewing "
         "inventory, and managing warehouse data. For component documents: use create_component_document; "
         "do not put URLs in descriptions. For doc_type image (including primary thumbnails), the url "
-        "must be a direct link to the image file (image/*), not an HTML product page."
+        "must be a direct link to the image file (image/*), not an HTML product page. "
+        "Sales orders (zakázky) live in the *_sales_* tools: an order has a customer, items "
+        "(from the warehouse or manual) and expenses; quotes, proforma invoices and invoices are "
+        "issued from it with issue_sales_document."
     ),
 }
