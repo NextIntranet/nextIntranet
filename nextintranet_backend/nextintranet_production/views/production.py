@@ -403,6 +403,32 @@ def _looks_like_html(data: bytes, content_type: str) -> bool:
     return head.startswith(b"<!doctype html") or head.startswith(b"<html")
 
 
+def _store_ibom_from_url(template: Template, ibom_url: str) -> None:
+    """Download an iBOM page and keep our own copy of it (not saved — the caller saves).
+
+    A remote iBOM is not necessarily servable in an iframe, so it is hosted like an upload.
+    Stored without the bridge — that is injected when the page is opened (ibom_view).
+    The URL stays as the source. Raises ValueError with a message fit for the user.
+    """
+    if not (ibom_url or "").lower().startswith("https://"):
+        raise ValueError("iBOM URL must use HTTPS.")
+    try:
+        html_bytes, content_type = _fetch_https_bytes(ibom_url)
+    except ValueError:
+        raise ValueError("iBOM URL is invalid or the response is too large.")
+    except Exception:
+        raise ValueError("Failed to download iBOM from the provided URL.")
+    if not _looks_like_html(html_bytes, content_type):
+        raise ValueError("iBOM URL did not return an HTML document.")
+    patched = strip_ni_bridge(html_bytes.decode("utf-8", errors="replace")).encode("utf-8")
+    filename = (urlparse(ibom_url).path.rsplit("/", 1)[-1] or "ibom.html").strip() or "ibom.html"
+    if not filename.lower().endswith((".html", ".htm")):
+        filename = f"{filename}.html"
+    template.ibom_url = ibom_url
+    template.ibom_file.save(filename, ContentFile(patched), save=False)
+    template.ibom_updated_at = timezone.now()
+
+
 def _home_location_scope(user) -> tuple[set | None, str | None]:
     """The user's home location subtree, as (location ids, full path).
 
@@ -964,32 +990,10 @@ class TemplateViewSet(viewsets.ModelViewSet):
             return Response({"error": "Provide ibom_url or ibom_file."}, status=status.HTTP_400_BAD_REQUEST)
 
         if ibom_url:
-            # A remote iBOM is not necessarily servable in an iframe, so download it and host
-            # our own bridged copy — exactly like an upload. The URL stays as the source.
             try:
-                html_bytes, content_type = _fetch_https_bytes(ibom_url)
-            except ValueError:
-                return Response(
-                    {"error": "iBOM URL is invalid or the response is too large."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            except Exception:
-                return Response(
-                    {"error": "Failed to download iBOM from the provided URL."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            if not _looks_like_html(html_bytes, content_type):
-                return Response(
-                    {"error": "iBOM URL did not return an HTML document."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            # Stored without the bridge — it is injected when the page is opened (ibom_view).
-            patched = strip_ni_bridge(html_bytes.decode("utf-8", errors="replace")).encode("utf-8")
-            filename = (urlparse(ibom_url).path.rsplit("/", 1)[-1] or "ibom.html").strip() or "ibom.html"
-            if not filename.lower().endswith((".html", ".htm")):
-                filename = f"{filename}.html"
-            template.ibom_url = ibom_url
-            template.ibom_file.save(filename, ContentFile(patched), save=False)
+                _store_ibom_from_url(template, ibom_url)
+            except ValueError as exc:
+                return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         if ibom_file:
             template.ibom_file = strip_ni_bridge_from_upload(ibom_file)
 

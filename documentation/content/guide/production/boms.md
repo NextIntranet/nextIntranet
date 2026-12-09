@@ -180,6 +180,14 @@ The same read/write surface is available over MCP: `list_productions`,
 `update_bom`, `set_bom_line_component`, `unlink_bom_line_component`, `lock_bom`,
 `finalize_bom` (write) — see [MCP integration](../settings/mcp.md).
 
+Over MCP, a netlist and an iBOM are attached from an HTTPS link that the server downloads
+itself:
+
+- `import_bom_netlist_from_url` follows the same rules as **Import** in the app: it imports
+  into a template or empty series, creates a working copy, and makes no change when the file
+  is the same as the last import.
+- `set_bom_ibom_from_url` stores the iBOM page the same way as an upload.
+
 ## Related topics
 
 - [Live iBOM viewer](ibom.md) — an interactive board view with live stock overlay

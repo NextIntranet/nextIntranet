@@ -423,3 +423,101 @@ class ProductionWriteToolset(MCPToolset):
             "lines": summary,
             "lines_not_fully_placed": not_fully_placed,
         }
+
+    def import_bom_netlist_from_url(
+        self,
+        bom_id: str,
+        source_url: str,
+        mode: str = "",
+        create_working_copy: bool = True,
+    ) -> dict:
+        """Import a KiCad netlist / BOM (XML) into a BOM series, downloaded by the server from an HTTPS URL.
+
+        The file never passes through this conversation: give a direct link to the raw file
+        (e.g. a raw GitHub URL or a KiBot output). Same rules as the import in the app: the
+        target must be a template series or an empty series; it becomes the template (locked)
+        and, unless one exists already, a working copy is created for production. When the
+        downloaded file is identical to the last import, nothing changes (`changed: false`).
+
+        Args:
+            bom_id: UUID of the BOM series (Template) to import into.
+            source_url: HTTPS URL of the netlist XML file. Remembered for later re-imports.
+            mode: 'replace' or 'merge'; required when the series already has lines.
+            create_working_copy: Create a working copy when the template has none yet.
+        """
+        _require_write(self.request)
+        from nextintranet_production.views.production import (
+            _fetch_https_bytes,
+            _import_xml_bytes_into_template,
+            _sha256_digest,
+        )
+        from urllib.parse import urlparse
+        import xml.etree.ElementTree as ET
+
+        source_url = (source_url or "").strip()
+        if not source_url.lower().startswith("https://"):
+            raise ValueError("source_url must be an HTTPS URL.")
+        mode = (mode or "").strip().lower()
+        template = Template.objects.get(id=bom_id)
+        if template.components.exists() and mode not in {"replace", "merge"}:
+            raise ValueError("The series already has lines: mode must be 'replace' or 'merge'.")
+        mode = mode or "replace"
+
+        try:
+            xml_bytes, _ = _fetch_https_bytes(source_url)
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError(f"Failed to download the netlist: {exc}")
+        incoming_hash = _sha256_digest(xml_bytes)
+        if template.source_hash and template.source_hash == incoming_hash:
+            return {"bom_id": str(template.id), "changed": False, "message": "No changes detected", "hash": incoming_hash}
+
+        filename = (urlparse(source_url).path.rsplit("/", 1)[-1] or "netlist.xml").strip() or "netlist.xml"
+        try:
+            with transaction.atomic():
+                created, working_copy = _import_xml_bytes_into_template(
+                    template=template,
+                    xml_bytes=xml_bytes,
+                    mode=mode,
+                    source_url=source_url,
+                    source_filename=filename,
+                    user=_mcp_actor_user(self.request),
+                    create_working_copy=create_working_copy,
+                )
+        except ET.ParseError as exc:
+            raise ValueError(f"The URL did not return a valid netlist XML: {exc}")
+        return {
+            "bom_id": str(template.id),
+            "changed": True,
+            "mode": mode,
+            "rows_created": created,
+            "hash": incoming_hash,
+            "series_kind": template.series_kind,
+            "working_copy_id": str(working_copy.id) if working_copy else None,
+        }
+
+    def set_bom_ibom_from_url(self, bom_id: str, ibom_url: str) -> dict:
+        """Attach an InteractiveHtmlBom page to a BOM series, downloaded by the server from an HTTPS URL.
+
+        The page (up to 25 MB) is stored in NextIntranet and served from there, with the live
+        overlay added when it is opened; it replaces any iBOM attached before. Give a direct
+        link to the generated .html file. Works on locked series too — the iBOM is a view of
+        the board, not part of the BOM data.
+
+        Args:
+            bom_id: UUID of the BOM series (Template).
+            ibom_url: HTTPS URL of the iBOM HTML file.
+        """
+        _require_write(self.request)
+        from nextintranet_production.views.production import _store_ibom_from_url
+
+        template = Template.objects.get(id=bom_id)
+        _store_ibom_from_url(template, (ibom_url or "").strip())
+        template.save(update_fields=["ibom_url", "ibom_file", "ibom_updated_at"])
+        return {
+            "bom_id": str(template.id),
+            "ibom_url": template.ibom_url,
+            "ibom_updated_at": template.ibom_updated_at.isoformat() if template.ibom_updated_at else None,
+            "size_bytes": template.ibom_file.size if template.ibom_file else None,
+        }
