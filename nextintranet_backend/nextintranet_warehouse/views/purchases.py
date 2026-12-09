@@ -27,6 +27,7 @@ from nextintranet_warehouse.models.purchase import (
     PurchaseStatus,
 )
 from nextintranet_warehouse.models.currency import Currency
+from nextintranet_warehouse.serializers.components import ComponentSerializer as ComponentImageSerializer
 from nextintranet_warehouse.models.warehouse import Warehouse
 from nextintranet_warehouse.services.mouser import (
     fetch_mouser_cart,
@@ -97,8 +98,11 @@ class PurchaseDeliverySerializer(serializers.ModelSerializer):
 class PurchaseItemSerializer(serializers.ModelSerializer):
     component_id = serializers.UUIDField(source='component.id', read_only=True)
     component_name = serializers.CharField(source='component.name', read_only=True)
+    component_category_name = serializers.CharField(source='component.category.name', read_only=True, default=None)
     supplier_relation_id = serializers.UUIDField(source='supplier_relation.id', read_only=True)
     supplier_relation_symbol = serializers.CharField(source='supplier_relation.symbol', read_only=True)
+    supplier_url = serializers.SerializerMethodField()
+    component_image_url = serializers.SerializerMethodField()
     stock_location_id = serializers.UUIDField(source='stock_location.id', read_only=True)
     stock_location_name = serializers.CharField(source='stock_location.full_path', read_only=True)
     draft_packet_id = serializers.UUIDField(source='draft_packet.id', read_only=True)
@@ -113,8 +117,11 @@ class PurchaseItemSerializer(serializers.ModelSerializer):
             'item_type',
             'component_id',
             'component_name',
+            'component_image_url',
+            'component_category_name',
             'supplier_relation_id',
             'supplier_relation_symbol',
+            'supplier_url',
             'symbol',
             'name',
             'description',
@@ -133,6 +140,23 @@ class PurchaseItemSerializer(serializers.ModelSerializer):
             'draft_packet_serial_code',
             'deliveries',
         ]
+
+    def get_component_image_url(self, obj):
+        if not obj.component_id:
+            return None
+        return ComponentImageSerializer().get_primary_image_url(obj.component)
+
+    def get_supplier_url(self, obj):
+        """Product page in the supplier's e-shop: the relation's custom URL, else the
+        supplier's link template filled with the line's symbol."""
+        relation = obj.supplier_relation
+        if relation and relation.custom_url:
+            return relation.custom_url
+        supplier = obj.purchase.supplier if obj.purchase_id else None
+        symbol = obj.symbol or (relation.symbol if relation else None)
+        if supplier and supplier.link_template and symbol:
+            return supplier.link_template.replace('{symbol}', str(symbol))
+        return None
 
 
 class PurchaseListSerializer(serializers.ModelSerializer):
@@ -638,7 +662,7 @@ class PurchaseListAPIView(generics.ListCreateAPIView):
 class PurchaseDetailAPIView(generics.RetrieveUpdateAPIView):
     queryset = (
         Purchase.objects.select_related('supplier', 'created_by')
-        .prefetch_related('items__component', 'items__supplier_relation', 'items__stock_location', 'items__deliveries')
+        .prefetch_related('items__component__category', 'items__supplier_relation__supplier', 'items__stock_location', 'items__deliveries')
         .annotate(items_count=Count('items'))
     )
     permission_classes = [IsAuthenticated, AreaAccessPermission]

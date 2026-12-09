@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { apiFetch, type ApiError, getApiConfig } from "@nextintranet/core"
-import { Download, ExternalLink, Pencil, Save, Trash2 } from "lucide-react"
+import { Download, ExternalLink, Package, Pencil, Save, ShoppingCart, Trash2 } from "lucide-react"
+import { ComponentInfoPopover } from "@/components/ComponentInfoPopover"
 import Select, { type SingleValue } from "react-select"
 import { toast } from "sonner"
 
@@ -148,8 +149,11 @@ interface PurchaseItem {
   item_type: PurchaseItemType
   component_id?: string | null
   component_name?: string | null
+  component_image_url?: string | null
+  component_category_name?: string | null
   supplier_relation_id?: string | null
   supplier_relation_symbol?: string | null
+  supplier_url?: string | null
   symbol?: string | null
   name?: string | null
   description?: string | null
@@ -1059,7 +1063,21 @@ export function PurchaseDetailPage() {
         <div className="mt-6 space-y-6">
           <div className="rounded-lg border border-border/70 p-4">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-medium text-foreground">{purchaseDetail.supplier?.name}</span>
+              <span className="text-xl font-semibold tracking-tight text-foreground">
+                {purchaseDetail.supplier?.name || "No supplier"}
+              </span>
+              {purchaseDetail.supplier?.website && (
+                <a
+                  href={purchaseDetail.supplier.website}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex text-muted-foreground hover:text-primary"
+                  title="Open supplier website"
+                  aria-label="Open supplier website"
+                >
+                  <ExternalLink className="h-4 w-4" />
+                </a>
+              )}
               <span
                 className={`inline-flex rounded-full px-2 py-1 text-xs font-medium ${statusBadgeClass[purchaseDetail.status]}`}
               >
@@ -1355,7 +1373,7 @@ export function PurchaseDetailPage() {
               <Table className="w-full table-fixed">
                 <TableHeader className="bg-muted/40">
                   <TableRow className="border-border/50">
-                    <TableHead className="h-9 w-[14%] min-w-0 px-3 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    <TableHead className="h-9 w-[18%] min-w-0 px-3 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <span className="cursor-help underline decoration-dotted decoration-muted-foreground/60">Item</span>
@@ -1366,7 +1384,7 @@ export function PurchaseDetailPage() {
                         </TooltipContent>
                       </Tooltip>
                     </TableHead>
-                    <TableHead className="h-9 w-[8%] px-3 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    <TableHead className="h-9 w-[6%] px-3 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <span className="cursor-help underline decoration-dotted decoration-muted-foreground/60">Type</span>
@@ -1446,7 +1464,7 @@ export function PurchaseDetailPage() {
                         </TooltipContent>
                       </Tooltip>
                     </TableHead>
-                    <TableHead className="h-9 w-[14%] px-3 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    <TableHead className="h-9 w-[12%] px-3 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <span className="cursor-help underline decoration-dotted decoration-muted-foreground/60">Delivered / Stocked</span>
@@ -1477,7 +1495,40 @@ export function PurchaseDetailPage() {
                       return (
                         <TableRow key={item.id} className="border-border/40 align-top">
                           <TableCell className="min-w-0 px-3 py-2 align-top">
-                            <div className="flex flex-col gap-0.5">
+                            <div className="flex min-w-0 items-start gap-2">
+                            {item.component_id ? (
+                              <ComponentInfoPopover
+                                component={{
+                                  id: item.component_id,
+                                  name: item.component_name || `Item #${item.id}`,
+                                  primary_image_url: item.component_image_url,
+                                }}
+                                openOnHover
+                                highlightSupplierId={purchaseDetail?.supplier?.id}
+                                highlightRelationId={item.supplier_relation_id}
+                              >
+                                <span className="flex h-9 w-9 shrink-0 cursor-help items-center justify-center overflow-hidden rounded border border-border bg-white">
+                                  {item.component_image_url ? (
+                                    <img
+                                      src={item.component_image_url}
+                                      alt=""
+                                      loading="lazy"
+                                      className="h-full w-full object-contain"
+                                      onError={(event) => {
+                                        event.currentTarget.style.display = "none"
+                                      }}
+                                    />
+                                  ) : (
+                                    <Package className="h-4 w-4 text-muted-foreground/60" />
+                                  )}
+                                </span>
+                              </ComponentInfoPopover>
+                            ) : (
+                              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded border border-dashed border-border">
+                                <Package className="h-4 w-4 text-muted-foreground/40" />
+                              </span>
+                            )}
+                            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                               <div className="flex min-w-0 items-baseline gap-1.5">
                                 {item.item_type === "non_stock" ? (
                                   <input
@@ -1489,6 +1540,21 @@ export function PurchaseDetailPage() {
                                     className="min-w-0 flex-1 truncate border-0 border-b border-transparent bg-transparent px-0 py-0 text-sm font-medium focus:border-border focus:outline-none disabled:border-transparent"
                                     disabled={!canEdit || mutationBusy}
                                   />
+                                ) : item.component_id ? (
+                                  <ComponentInfoPopover
+                                    component={{
+                                      id: item.component_id,
+                                      name: item.component_name || `Item #${item.id}`,
+                                      primary_image_url: item.component_image_url,
+                                    }}
+                                    openOnHover
+                                    highlightSupplierId={purchaseDetail?.supplier?.id}
+                                    highlightRelationId={item.supplier_relation_id}
+                                  >
+                                    <span className="cursor-help truncate text-sm font-medium text-foreground underline decoration-dotted decoration-muted-foreground/50 underline-offset-2">
+                                      {item.component_name || `Item #${item.id}`}
+                                    </span>
+                                  </ComponentInfoPopover>
                                 ) : (
                                   <span className="truncate text-sm font-medium text-foreground">
                                     {item.component_name || `Item #${item.id}`}
@@ -1504,15 +1570,35 @@ export function PurchaseDetailPage() {
                                   </Link>
                                 )}
                               </div>
+                              <div className="flex min-w-0 items-center gap-1.5">
                               <input
                                 value={draft.symbol}
                                 onChange={(event) =>
                                   setDraftValue(item.id, { symbol: event.target.value })
                                 }
                                 placeholder="Supplier symbol"
-                                className="w-full border-0 border-b border-transparent bg-transparent px-0 py-0 text-xs text-muted-foreground placeholder:text-muted-foreground/60 focus:border-border focus:outline-none disabled:border-transparent"
+                                className="min-w-0 flex-1 border-0 border-b border-transparent bg-transparent px-0 py-0 text-xs text-muted-foreground placeholder:text-muted-foreground/60 focus:border-border focus:outline-none disabled:border-transparent"
                                 disabled={!canEdit || mutationBusy}
                               />
+                              {item.supplier_url && (
+                                <a
+                                  href={item.supplier_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex shrink-0 text-primary hover:opacity-80"
+                                  title={`Open in ${purchaseDetail?.supplier?.name || "supplier"} shop`}
+                                  aria-label="Open in supplier shop"
+                                >
+                                  <ShoppingCart className="h-3.5 w-3.5" />
+                                </a>
+                              )}
+                              </div>
+                              {item.component_category_name && (
+                                <span className="truncate text-[11px] text-muted-foreground/80" title={item.component_category_name}>
+                                  {item.component_category_name}
+                                </span>
+                              )}
+                            </div>
                             </div>
                           </TableCell>
                           <TableCell className="px-3 py-3 text-xs text-muted-foreground">

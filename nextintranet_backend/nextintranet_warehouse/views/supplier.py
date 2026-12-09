@@ -16,6 +16,8 @@ from django.views.generic.list import ListView
 from django.views.generic.detail import DetailView
 
 from rest_framework import serializers
+from rest_framework.permissions import BasePermission, SAFE_METHODS
+from nextintranet_backend.permissions import AreaAccessPermission, LEVEL_ORDER
 from rest_framework.permissions import IsAuthenticated
 from rest_framework import generics
 from rest_framework import status
@@ -48,10 +50,52 @@ urlpatterns = create_crud_urls(Supplier, base_url="supplier", table_class_object
 print(urlpatterns)
 
 
+# Supplier fields that can hold credentials (API keys, tokens, export settings).
+SUPPLIER_SECRET_FIELDS = ('api_config', 'api_mapping', 'purchase_export_config')
+
+
+def can_manage_suppliers(user):
+    """Who may read the supplier API configuration and change suppliers: the same users
+    the Suppliers page lets edit them (warehouse write or admin)."""
+    if not user or not user.is_authenticated:
+        return False
+    if user.is_superuser:
+        return True
+    level = AreaAccessPermission().get_user_level(user, 'warehouse')
+    return LEVEL_ORDER.get(level, 0) >= LEVEL_ORDER['write']
+
+
+class SupplierManagePermission(BasePermission):
+    """Any signed-in user may list suppliers; only supplier managers may change them."""
+
+    def has_permission(self, request, view):
+        if not request.user or not request.user.is_authenticated:
+            return False
+        if request.method in SAFE_METHODS:
+            return True
+        return can_manage_suppliers(request.user)
+
+
+class SupplierPublicSerializer(serializers.ModelSerializer):
+    """Supplier as embedded in other objects: never carries the API configuration."""
+
+    class Meta:
+        model = Supplier
+        fields = ['id', 'name', 'website', 'link_template', 'min_order_quantity']
+
+
 class SupplierSerializer(serializers.ModelSerializer):
     class Meta:
         model = Supplier
         fields = '__all__'
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get('request')
+        if not (request and can_manage_suppliers(request.user)):
+            for field in SUPPLIER_SECRET_FIELDS:
+                data.pop(field, None)
+        return data
 
 class SupplierRelationSerializer(serializers.ModelSerializer):
     supplier = serializers.PrimaryKeyRelatedField(queryset=Supplier.objects.all(), required=False, allow_null=True)
@@ -66,7 +110,9 @@ class SupplierRelationSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         representation = super().to_representation(instance)
-        representation['supplier'] = SupplierSerializer(instance.supplier).data
+        representation['supplier'] = (
+            SupplierPublicSerializer(instance.supplier).data if instance.supplier else None
+        )
         return representation
 
 
@@ -118,13 +164,13 @@ class CustomPagination(PageNumberPagination):
 class SupplierListCreateAPIView(generics.ListCreateAPIView):
     queryset = Supplier.objects.all()
     serializer_class = SupplierSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [SupplierManagePermission]
     pagination_class = CustomPagination
 
 class SupplierDetailAPIView(generics.RetrieveUpdateDestroyAPIView):
     queryset = Supplier.objects.all()
     serializer_class = SupplierSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [SupplierManagePermission]
 
 
 
@@ -275,7 +321,7 @@ class NewSupplierRelationView(CreateView):
 class SupplierViewSet(viewsets.ModelViewSet):
     queryset = Supplier.objects.all()
     serializer_class = SupplierSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [SupplierManagePermission]
     pagination_class = CustomPagination
 
 

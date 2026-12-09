@@ -45,6 +45,7 @@ from django.db.models import Q, Sum, Value, Case, When, F, DecimalField, Subquer
 from django.db.models.functions import Coalesce
 
 from ..models.component import Component, Identifier
+from .supplier import SupplierPublicSerializer
 from ..models.purchase import PurchaseRequest
 from ..models.component import PacketState
 from ..services.availability import (
@@ -144,13 +145,9 @@ class PacketSerializer(serializers.ModelSerializer):
             instance.calculate()
         return super().to_representation(instance)
 
-class SupplierSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Supplier
-        fields = '__all__'
-
 class SupplierRelationSerializer(serializers.ModelSerializer):
-    supplier = SupplierSerializer()
+    # Public supplier fields only: the full record carries API credentials.
+    supplier = SupplierPublicSerializer(read_only=True)
     url = serializers.SerializerMethodField()
     class Meta:
         model = SupplierRelation
