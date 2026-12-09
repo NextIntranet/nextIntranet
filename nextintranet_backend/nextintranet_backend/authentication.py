@@ -4,6 +4,7 @@ from django.conf import settings
 from django.utils import timezone
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
+from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from nextintranet_backend.models.serviceToken import ServiceToken
 
@@ -137,3 +138,18 @@ class ServiceTokenAuthentication(BaseAuthentication):
             return
 
         raise PermissionDenied("Service token scope denied.")
+
+
+class QueryParamJWTAuthentication(JWTAuthentication):
+    """JWT from the `?token=` query parameter.
+
+    Only for pages the browser opens directly (an iframe or a new tab cannot send an
+    Authorization header). Enable it per view, never globally.
+    """
+
+    def authenticate(self, request):
+        raw_token = request.query_params.get("token")
+        if not raw_token:
+            return None
+        validated_token = self.get_validated_token(raw_token)
+        return self.get_user(validated_token), validated_token

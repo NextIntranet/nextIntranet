@@ -6,8 +6,8 @@ from .ibom_bridge import (
     _BLOCK_START,
     _DETECTION_MARKER,
     inject_ni_bridge,
-    inject_ni_bridge_into_upload,
     strip_ni_bridge,
+    strip_ni_bridge_from_upload,
 )
 
 MINIMAL_IBOM = "<html><head></head><body><div id='bomdiv'></div></body></html>"
@@ -79,24 +79,24 @@ class InjectNiBridgeTests(SimpleTestCase):
         self.assertIn("ibom-state", result)
 
 
-class InjectNiBridgeIntoUploadTests(SimpleTestCase):
-    def test_wraps_upload_and_injects_the_bridge(self):
-        upload = SimpleUploadedFile("board.html", MINIMAL_IBOM.encode(), content_type="text/html")
+class StripNiBridgeFromUploadTests(SimpleTestCase):
+    def test_upload_is_stored_without_a_bridge(self):
+        upload = SimpleUploadedFile("board.html", inject_ni_bridge(MINIMAL_IBOM).encode(), content_type="text/html")
 
-        result = inject_ni_bridge_into_upload(upload)
+        result = strip_ni_bridge_from_upload(upload)
         payload = result.read().decode("utf-8")
 
-        self.assertIn(_BLOCK_START, payload)
-        self.assertIn(_DETECTION_MARKER, payload)
+        self.assertNotIn(_BLOCK_START, payload)
+        self.assertNotIn(_DETECTION_MARKER, payload)
+        self.assertEqual(payload, MINIMAL_IBOM)
         self.assertEqual(result.name, "board.html")
         self.assertEqual(result.content_type, "text/html")
         self.assertEqual(result.size, len(payload.encode("utf-8")))
 
-    def test_reupload_of_a_patched_file_replaces_instead_of_stacking(self):
-        first = inject_ni_bridge_into_upload(SimpleUploadedFile("board.html", MINIMAL_IBOM.encode()))
+    def test_serving_a_stored_upload_adds_exactly_one_current_bridge(self):
+        stored = strip_ni_bridge_from_upload(SimpleUploadedFile("board.html", MINIMAL_IBOM.encode()))
 
-        second = inject_ni_bridge_into_upload(SimpleUploadedFile("board.html", first.read()))
-        payload = second.read().decode("utf-8")
+        served = inject_ni_bridge(stored.read().decode("utf-8"))
 
-        self.assertEqual(payload.count(_BLOCK_START), 1)
-        self.assertEqual(payload, inject_ni_bridge(MINIMAL_IBOM))
+        self.assertEqual(served.count(_BLOCK_START), 1)
+        self.assertEqual(served, inject_ni_bridge(MINIMAL_IBOM))

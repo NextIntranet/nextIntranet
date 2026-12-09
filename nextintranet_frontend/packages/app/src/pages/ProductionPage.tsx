@@ -1241,9 +1241,15 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
   const resolvedSourceUrl = useMemo(() => {
     return (sourceUrlInput.trim() || selectedBom?.source_url?.trim() || "")
   }, [selectedBom?.source_url, sourceUrlInput])
+  /**
+   * Stored iBOMs are opened through the API, which injects the current NI bridge on the fly —
+   * so every board runs the deployed bridge without rewriting stored files. A BOM with only an
+   * external URL (no stored copy) is shown as is.
+   */
   const ibomViewUrl = useMemo(() => {
-    return toSameOriginS3Url(selectedBom?.ibom_file_url || selectedBom?.ibom_url || null)
-  }, [selectedBom?.ibom_file_url, selectedBom?.ibom_url])
+    if (selectedBom?.ibom_file_url && selectedBom.id) return `/api/v1/production/templates/${selectedBom.id}/ibom-view/`
+    return toSameOriginS3Url(selectedBom?.ibom_url || null)
+  }, [selectedBom?.ibom_file_url, selectedBom?.ibom_url, selectedBom?.id])
 
   const {
     highlightInIbom,
@@ -1266,7 +1272,8 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
     [highlightInIbom, lockIbomToScan],
   )
 
-  const ibomIframeSrc = useMemo(() => {
+  /** Built when used, so it carries the current access token (it also authenticates the page). */
+  const buildIbomUrl = useCallback(() => {
     if (!ibomViewUrl) return null
     const url = new URL(ibomViewUrl, window.location.origin)
     const client = getRealtimeClient()
@@ -1278,29 +1285,23 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
     if (bomId) url.searchParams.set("template_id", bomId)
     return url.toString()
   }, [ibomViewUrl, bomId])
+  // Recomputed whenever the side panel opens, so a reopened iframe gets a fresh token.
+  const ibomIframeSrc = useMemo(() => buildIbomUrl(), [buildIbomUrl, ibomPanelOpen])
   const openIbomInNewTab = useCallback(() => {
-    if (!ibomIframeSrc) return
-    // Try PWA-safe handoff first.
-    const popup = window.open("about:blank", "_blank", "noopener,noreferrer")
-    if (popup) {
-      popup.location.replace(ibomIframeSrc)
-      return
-    }
-
-    // Fallback for stricter popup blockers.
-    if (!document.body) {
-      window.open(ibomIframeSrc, "_blank", "noopener,noreferrer")
-      return
-    }
+    const href = buildIbomUrl()
+    if (!href) return
+    // One synthetic link click opens exactly one tab. (window.open with "noopener" always
+    // returns null, so the previous "about:blank first, fall back on null" path opened a blank
+    // tab *and* the real one.)
     const link = document.createElement("a")
-    link.href = ibomIframeSrc
+    link.href = href
     link.target = "_blank"
     link.rel = "noopener noreferrer"
     link.style.display = "none"
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)
-  }, [ibomIframeSrc])
+  }, [buildIbomUrl])
   const headerSeriesDate = useMemo(() => {
     if (!selectedBom?.created_at) return null
     const date = new Date(selectedBom.created_at)

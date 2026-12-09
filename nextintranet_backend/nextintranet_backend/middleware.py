@@ -1,3 +1,5 @@
+import re
+
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.conf import settings
@@ -26,6 +28,11 @@ def debug_middleware(get_response):
         print(f"User: {request.user}")
         return get_response(request)
     return middleware
+
+
+# Pages the browser opens directly (iframe / new tab) carry their JWT as `?token=`; the view
+# authenticates it itself (QueryParamJWTAuthentication), so this middleware lets them through.
+_QUERY_TOKEN_PATHS = re.compile(r"^/api/v1/production/templates/[^/]+/ibom-view/$")
 
 
 class LoginRequiredMiddleware:
@@ -81,6 +88,9 @@ class LoginRequiredMiddleware:
             return True
         # MCP server endpoint
         if request.path.startswith('/mcp'):
+            return True
+        # iBOM page: authenticated by the view from ?token=
+        if _QUERY_TOKEN_PATHS.match(request.path):
             return True
         # Public build/version info
         if request.path.startswith('/api/v1/version'):
