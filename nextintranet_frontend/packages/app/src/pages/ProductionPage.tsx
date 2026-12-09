@@ -1,6 +1,6 @@
 import { FormEvent, Fragment, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { IBOM_EVENT_TYPES, apiFetch, getRealtimeClient, nextIO, tokenStorage, useIbomBridge } from "@nextintranet/core"
+import { IBOM_EVENT_TYPES, apiFetch, getRealtimeClient, nextIO, tokenStorage, useIbomBridge, type IbomValidationPayload } from "@nextintranet/core"
 import { DndContext, DragEndEvent, DragOverlay, DragStartEvent, PointerSensor, useSensor, useSensors } from "@dnd-kit/core"
 import {
   AlertTriangle,
@@ -1260,6 +1260,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
     sideByRef,
     unpinIbom,
     pinnedRef: ibomPinnedRef,
+    validation: ibomValidation,
   } = useIbomBridge(isBomView && bomId ? bomId : null)
   /**
    * Lock iBOM on the scanned part: until the next scan (or an unlock) mouse hover here or in
@@ -4693,6 +4694,10 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                               </div>
                             ) : null}
 
+                            {ibomValidation && ibomValidation.count > 0 ? (
+                              <IbomValidationNotice validation={ibomValidation} onRefClick={pointIbomTo} />
+                            ) : null}
+
                             {productionViewMode === "tree" ? (
                               <LocationsTreeView
                                 locations={locationsTree || []}
@@ -5364,5 +5369,63 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
         </SheetContent>
       </Sheet>
     </div>
+  )
+}
+
+const IBOM_VALIDATION_GROUPS = [
+  { key: "valueMismatch", label: "Different value on the board" },
+  { key: "missingInNi", label: "On the board, missing in this BOM" },
+  { key: "missingOnBoard", label: "In this BOM, not on the board" },
+  { key: "excludedInNi", label: "Fitted on the board, DNP here" },
+  { key: "notFittedOnBoard", label: "DNP on the board, fitted here" },
+] as const
+
+/** The open iBOM reported parts that don't match this BOM: a stale iBOM or a stale import. */
+function IbomValidationNotice({
+  validation,
+  onRefClick,
+}: {
+  validation: IbomValidationPayload
+  onRefClick: (ref: string) => void
+}) {
+  return (
+    <details className="rounded-md border border-rose-300 bg-rose-50 p-2 text-xs text-rose-800">
+      <summary className="flex cursor-pointer list-none items-start gap-2">
+        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+        <span>
+          The iBOM board differs from this BOM in {validation.count} {validation.count === 1 ? "part" : "parts"}. One
+          of them is probably out of date. <span className="underline">Show</span>
+        </span>
+      </summary>
+      <div className="mt-2 space-y-2 pl-5">
+        {IBOM_VALIDATION_GROUPS.map(({ key, label }) => {
+          const items =
+            key === "valueMismatch"
+              ? validation.valueMismatch.map((m) => ({ ref: m.ref, text: `${m.ref}: ${m.board} → ${m.ni}` }))
+              : (validation[key] || []).map((ref) => ({ ref, text: ref }))
+          if (!items.length) return null
+          return (
+            <div key={key}>
+              <div className="font-medium">
+                {label} ({items.length})
+              </div>
+              <div className="mt-1 flex flex-wrap gap-1">
+                {items.map((item) => (
+                  <button
+                    key={item.ref}
+                    type="button"
+                    className="rounded bg-rose-100 px-1.5 py-0.5 font-mono hover:bg-rose-200"
+                    title="Show in iBOM"
+                    onClick={() => onRefClick(item.ref)}
+                  >
+                    {item.text}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </details>
   )
 }

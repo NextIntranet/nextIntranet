@@ -33,6 +33,50 @@ replaced with the BOM's own, and two extra columns are added:
 The original iBOM file itself is never modified — the replacement happens in the
 browser, after the page loads.
 
+## Header from NextIntranet
+
+The header at the top of the viewer is filled from NextIntranet instead of the values
+written into the file when it was generated:
+
+- **Title** — production and series name.
+- **Revision** — the series version.
+- **Second line** — status, planned quantity and progress (`Sourced 12/20 · Placed 5/20`,
+  parts of fitted lines only).
+- **Date** — the planned date.
+
+Hover a header cell to see the value the iBOM file itself carries. Where NextIntranet has
+no value (no version, no planned date), the file's value stays.
+
+## Board check
+
+When the viewer opens, the board in the iBOM file is compared with the BOM lines in
+NextIntranet. A badge next to the title shows the result: green **Matches NextIntranet**,
+or red **N differences**. Click the red badge for the list:
+
+- **Different value on the board** — the designator exists on both sides with another
+  value (`C3: 10u → 1uF`, board first). Spelling differences such as `100n`/`100nF` or
+  `4k7`/`4.7k` count as the same value.
+- **On the board, missing in NextIntranet** — no BOM line has this designator.
+- **In NextIntranet, not on the board** — a fitted BOM line names a designator the board
+  doesn't have.
+- **Fitted on the board, DNP in NextIntranet** and **DNP on the board, fitted in
+  NextIntranet**.
+
+Click a designator to show it on the board. The same summary appears in the
+**Production** tab next to the iBOM options. A difference usually means the iBOM file or
+the BOM import is out of date: regenerate or re-import before placing.
+
+## Checkboxes and partial progress
+
+The **Sourced** and **Placed** columns are narrow, with coloured boxes: blue for
+Sourced, green for Placed. The whole cell is clickable. While NextIntranet drives the
+progress the boxes can't be clicked and show a dashed border when empty.
+
+NextIntranet counts placed parts per BOM line, not per designator. A line that is only
+partly done, for example 4 of 8 placed, shows its box partly filled like a pie chart. Its
+parts get an amber dashed outline on the board, so a half-placed line no longer looks
+untouched. Hover the box for the exact count.
+
 ## Live updates
 
 While the viewer is open, the overlay refreshes from two sources:
