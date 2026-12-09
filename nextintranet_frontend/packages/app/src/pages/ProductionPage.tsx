@@ -37,6 +37,8 @@ import {
   ShoppingCart,
   Trash2,
   Upload,
+  Volume2,
+  VolumeX,
   Warehouse,
 } from "lucide-react"
 import { Link, useNavigate, useParams } from "react-router-dom"
@@ -44,6 +46,7 @@ import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
 import { ComponentInfoPopover } from "@/components/ComponentInfoPopover"
 import { ComponentSearchSheet, type SearchComponentItem } from "@/components/ComponentSearchSheet"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -85,6 +88,7 @@ import { Switch } from "@/components/ui/switch"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
+import { isScanSoundMuted, playScanSound, setScanSoundMuted } from "@/lib/scanSound"
 import { toSameOriginS3Url } from "@/lib/s3"
 import type { ScanSourceContext } from "@/lib/resolveScannedIdentifier"
 
@@ -606,7 +610,7 @@ function LineActionButtons({
   )
 }
 
-/** How lines that are already fully placed are shown in the production views. */
+/** How lines that are already done (in the current scanner mode) are shown in the production views. */
 type PlacedRowsMode = "inline" | "end" | "hidden"
 
 const PLACED_ROWS_MODE_STORAGE_KEY = "ni.production.placedRowsMode"
@@ -621,9 +625,57 @@ const readPlacedRowsMode = (): PlacedRowsMode => {
   return "end"
 }
 
-/** A line counts as done once everything it needs has been placed. */
-const isLinePlaced = (row: Pick<ScannerRow, "needed" | "placed"> | undefined) =>
-  Boolean(row) && toNumber(row!.needed) > 0 && toNumber(row!.placed) >= toNumber(row!.needed)
+/**
+ * A line counts as done once everything it needs has been handled in the current scanner mode:
+ * sourced in Source mode, placed in Find and Place mode.
+ */
+const isLineDone = (row: Pick<ScannerRow, "needed" | "sourced" | "placed"> | undefined, mode: ScanMode) => {
+  if (!row) return false
+  const needed = toNumber(row.needed)
+  if (needed <= 0) return false
+  return toNumber(mode === "SOURCED" ? row.sourced : row.placed) >= needed
+}
+
+/** In Source mode: take whole bags out to a work bin, or count out exact pieces. */
+type SourceKind = "packets" | "count"
+
+const SOURCE_KIND_STORAGE_KEY = "ni.production.sourceKind"
+
+const readSourceKind = (): SourceKind => {
+  try {
+    const stored = window.localStorage.getItem(SOURCE_KIND_STORAGE_KEY)
+    if (stored === "packets" || stored === "count") return stored
+  } catch {
+    // Storage unavailable — use the default.
+  }
+  return "count"
+}
+
+/** Lines ticked off by hand. Kept only in this browser (localStorage), never sent to the server. */
+const checkedLinesStorageKey = (bomId: string) => `ni.production.checkedLines.${bomId}`
+
+const readCheckedLines = (bomId: string | null | undefined): Set<string> => {
+  if (!bomId) return new Set()
+  try {
+    const raw = window.localStorage.getItem(checkedLinesStorageKey(bomId))
+    const parsed = raw ? (JSON.parse(raw) as unknown) : []
+    return new Set(Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [])
+  } catch {
+    return new Set()
+  }
+}
+
+const writeCheckedLines = (bomId: string, ids: Set<string>) => {
+  try {
+    if (ids.size === 0) window.localStorage.removeItem(checkedLinesStorageKey(bomId))
+    else window.localStorage.setItem(checkedLinesStorageKey(bomId), JSON.stringify([...ids]))
+  } catch {
+    // Not persisted — the ticks still apply until the page is reloaded.
+  }
+}
+
+/** All BOM line ids a (possibly grouped) production row stands for. */
+const lineIdsOf = (row: Pick<ScannerRow, "id" | "_groupedLineIds">) => [row.id, ...(row._groupedLineIds || [])]
 
 type StockLocation = AvailabilityRow["locations"][number]
 
@@ -721,6 +773,7 @@ function LocationsTreeView({
   onChangeComponent,
   disabled,
   placedRowsMode,
+  doneMode,
 }: {
   locations: LocationNode[]
   availabilityByLineId: Map<string, AvailabilityRow>
@@ -730,21 +783,22 @@ function LocationsTreeView({
   onChangeComponent: (row: ScannerRow) => void
   disabled: boolean
   placedRowsMode: PlacedRowsMode
+  doneMode: ScanMode
 }) {
   const packetsByLocation = useMemo(() => {
     const raw = buildPacketsByLocation(availabilityByLineId)
     if (placedRowsMode === "inline") return raw
     const map = new Map<string, LocationPacketItem[]>()
     raw.forEach((items, path) => {
-      const open = items.filter((item) => !isLinePlaced(findScannerRow(item.lineId)))
+      const open = items.filter((item) => !isLineDone(findScannerRow(item.lineId), doneMode))
       if (placedRowsMode === "hidden") {
         if (open.length > 0) map.set(path, open)
         return
       }
-      map.set(path, [...open, ...items.filter((item) => isLinePlaced(findScannerRow(item.lineId)))])
+      map.set(path, [...open, ...items.filter((item) => isLineDone(findScannerRow(item.lineId), doneMode))])
     })
     return map
-  }, [availabilityByLineId, findScannerRow, placedRowsMode])
+  }, [availabilityByLineId, doneMode, findScannerRow, placedRowsMode])
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set())
 
   // Per node: does its subtree hold any bag, and any bag whose line still needs placing?
@@ -753,7 +807,7 @@ function LocationsTreeView({
     const visit = (node: LocationNode): { hasPackets: boolean; hasOpen: boolean } => {
       const items = packetsByLocation.get(node.full_path) || []
       let hasPackets = items.length > 0
-      let hasOpen = items.some((item) => !isLinePlaced(findScannerRow(item.lineId)))
+      let hasOpen = items.some((item) => !isLineDone(findScannerRow(item.lineId), doneMode))
       ;(node.children || []).forEach((child) => {
         const childStats = visit(child)
         hasPackets ||= childStats.hasPackets
@@ -765,7 +819,7 @@ function LocationsTreeView({
     }
     locations.forEach(visit)
     return stats
-  }, [findScannerRow, locations, packetsByLocation])
+  }, [doneMode, findScannerRow, locations, packetsByLocation])
 
   const nodeHasPackets = useCallback((node: LocationNode) => Boolean(nodeStats.get(node.id)?.hasPackets), [nodeStats])
 
@@ -814,10 +868,8 @@ function LocationsTreeView({
           <div>
             {items.map((item) => {
               const row = findScannerRow(item.lineId)
-              const needed = row ? toNumber(row.needed) : 0
-              const placed = row ? toNumber(row.placed) : 0
               const firstRef = row?.refs?.[0]
-              const done = needed > 0 && placed >= needed
+              const done = isLineDone(row, doneMode)
               return (
                 <div
                   key={item.packetId}
@@ -877,7 +929,7 @@ function LocationsTreeView({
       ) : (
         <p className="p-2 text-xs text-muted-foreground">
           {placedRowsMode === "hidden"
-            ? "No stocked bags left for lines that still need placing."
+            ? `No stocked bags left for lines that still need ${doneMode === "SOURCED" ? "sourcing" : "placing"}.`
             : "No stocked bags match this BOM’s linked components."}
         </p>
       )}
@@ -1086,6 +1138,19 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
   const [sourceUrlInput, setSourceUrlInput] = useState("")
   const [ibomUrlInput, setIbomUrlInput] = useState("")
   const [scannerMode, setScannerMode] = useState<ScanMode>("FIND")
+  /** Source mode only: whole bags to a work bin ("packets") or exact pieces ("count"). */
+  const [sourceKind, setSourceKindState] = useState<SourceKind>(readSourceKind)
+  const setSourceKind = useCallback((kind: SourceKind) => {
+    setSourceKindState(kind)
+    try {
+      window.localStorage.setItem(SOURCE_KIND_STORAGE_KEY, kind)
+    } catch {
+      // Not persisted — still applies for this session.
+    }
+  }, [])
+  const [soundMuted, setSoundMutedState] = useState<boolean>(isScanSoundMuted)
+  /** Last scan outcome, shown as a banner by the scan input and cleared after a few seconds. */
+  const [scanNotice, setScanNotice] = useState<{ kind: "good" | "bad"; message: string; id: number } | null>(null)
   const [scanInput, setScanInput] = useState("")
   const [highlightedLineId, setHighlightedLineId] = useState<string | null>(null)
   const [newBomName, setNewBomName] = useState("")
@@ -2264,7 +2329,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
    * assemblyRows/ibomCompletionRefs, which stay on the merged-by-component data the backend's
    * scan resolution actually uses. */
   const [productionViewMode, setProductionViewMode] = useState<"component" | "line" | "tree">("component")
-  /** Where fully placed lines go: left in BOM order, moved to the end, or hidden. */
+  /** Where finished lines go (sourced in Source mode, placed otherwise): left in BOM order, moved to the end, or hidden. */
   const [placedRowsMode, setPlacedRowsModeState] = useState<PlacedRowsMode>(readPlacedRowsMode)
   const setPlacedRowsMode = useCallback((mode: PlacedRowsMode) => {
     setPlacedRowsModeState(mode)
@@ -2277,10 +2342,10 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
   const baseAssemblyRows = productionViewMode === "line" ? assemblyRowsByLine : assemblyRows
   const displayAssemblyRows = useMemo(() => {
     if (placedRowsMode === "inline") return baseAssemblyRows
-    const open = baseAssemblyRows.filter((row) => !isLinePlaced(row))
+    const open = baseAssemblyRows.filter((row) => !isLineDone(row, scannerMode))
     if (placedRowsMode === "hidden") return open
-    return [...open, ...baseAssemblyRows.filter((row) => isLinePlaced(row))]
-  }, [baseAssemblyRows, placedRowsMode])
+    return [...open, ...baseAssemblyRows.filter((row) => isLineDone(row, scannerMode))]
+  }, [baseAssemblyRows, placedRowsMode, scannerMode])
   const hiddenPlacedRowsCount = baseAssemblyRows.length - displayAssemblyRows.length
   const displayNotAssembledRows = productionViewMode === "line" ? notAssembledRowsByLine : notAssembledRows
 
@@ -2341,6 +2406,33 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
       scannerRows.find((row) => row.id === lineId || row._groupedLineIds?.includes(lineId)),
     [scannerRows],
   )
+
+  /** Lines ticked off by hand — per BOM, only in this browser's localStorage, never synced. */
+  const [checkedLineIds, setCheckedLineIds] = useState<Set<string>>(() => readCheckedLines(bomId))
+  useEffect(() => {
+    setCheckedLineIds(readCheckedLines(bomId))
+  }, [bomId])
+  const isRowChecked = useCallback(
+    (row: Pick<ScannerRow, "id" | "_groupedLineIds">) => lineIdsOf(row).every((id) => checkedLineIds.has(id)),
+    [checkedLineIds],
+  )
+  const toggleRowChecked = useCallback(
+    (row: Pick<ScannerRow, "id" | "_groupedLineIds">, checked: boolean) => {
+      if (!bomId) return
+      setCheckedLineIds((prev) => {
+        const next = new Set(prev)
+        lineIdsOf(row).forEach((id) => (checked ? next.add(id) : next.delete(id)))
+        writeCheckedLines(bomId, next)
+        return next
+      })
+    },
+    [bomId],
+  )
+  const clearCheckedRows = useCallback(() => {
+    if (!bomId) return
+    writeCheckedLines(bomId, new Set())
+    setCheckedLineIds(new Set())
+  }, [bomId])
   const assemblyProgress = useMemo(() => {
     let neededTotal = 0
     let sourcedTotal = 0
@@ -2500,6 +2592,40 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
     window.setTimeout(() => scanInputRef.current?.focus(), 10)
   }, [])
 
+  /**
+   * Report a scan outcome everywhere at once: a tone in the browser, a reply to the serial scanner
+   * that produced the scan (so it can beep/flash itself, when configured on the Hardware page) and
+   * a banner that disappears on its own, so the next bag can be scanned right away.
+   */
+  const signalScan = useCallback(
+    (kind: "good" | "bad", message: string, source?: ScanSourceContext | null) => {
+      playScanSound(kind)
+      void nextIO.scannerFeedback(source, kind)
+      setScanNotice({ kind, message, id: Date.now() })
+    },
+    [],
+  )
+  useEffect(() => {
+    if (!scanNotice) return
+    const timer = window.setTimeout(
+      () => setScanNotice((current) => (current?.id === scanNotice.id ? null : current)),
+      scanNotice.kind === "bad" ? 4000 : 2500,
+    )
+    return () => window.clearTimeout(timer)
+  }, [scanNotice])
+
+  /** Pieces in one bag of this row's component, from the availability data (null when unknown). */
+  const bagQuantityOf = useCallback(
+    (row: ScannerRow, packetId: string): number | null => {
+      for (const lineId of lineIdsOf(row)) {
+        const location = availabilityByLineId.get(lineId)?.locations?.find((item) => item.packet_id === packetId)
+        if (location) return toNumber(location.quantity)
+      }
+      return null
+    },
+    [availabilityByLineId],
+  )
+
   const focusScannedLine = useCallback(
     (lineId: string) => {
       // The backend may report any member of a grouped row; highlight the row that holds it.
@@ -2572,25 +2698,47 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
   }, [openScanAction, pendingNotInBomConfirmation, refreshScannerData, scanLookupMutation])
 
   const executeScan = useCallback(
-    async (_mode: ScanMode, rawBarcode: string, options?: { silentBlockedNotice?: boolean }) => {
+    async (
+      mode: ScanMode,
+      rawBarcode: string,
+      options?: { silentBlockedNotice?: boolean; source?: ScanSourceContext | null },
+    ) => {
       const barcode = rawBarcode.trim()
       if (!barcode) return
+      const source = options?.source ?? null
+      const sourcing = mode === "SOURCED"
       if (scanActionTarget || pendingNotInBomConfirmation) {
-        if (!options?.silentBlockedNotice) {
-          toast.error("Confirm or cancel the current scan popup first.")
+        // While sourcing, a new bag simply replaces the open popup — no need to cancel it first.
+        if (sourcing && scanActionTarget && !pendingNotInBomConfirmation && !scanCommitMutation.isPending) {
+          setScanActionTarget(null)
+        } else {
+          if (!options?.silentBlockedNotice) {
+            toast.error("Confirm or cancel the current scan popup first.")
+          }
+          signalScan("bad", "Confirm or cancel the current scan popup first.", source)
+          return
         }
-        return
       }
 
       try {
         const lookup = await scanLookupMutation.mutateAsync({ mode: "FIND", barcode })
         if (lookup.result === "unknown_barcode") {
-          toast.error("Unknown barcode.")
+          signalScan("bad", `Unknown barcode: ${barcode}`, source)
+          refocusScanInput()
           return
         }
         if (lookup.result === "not_in_bom") {
+          const name = lookup.resolved_component?.name || "Scanned component"
+          if (sourcing) {
+            // Wrong part while sourcing: just say so and let the next bag be scanned.
+            signalScan("bad", `Wrong part — ${name} is not in this BOM.`, source)
+            setScanInput("")
+            refocusScanInput()
+            return
+          }
+          signalScan("bad", `${name} is not in this BOM.`, source)
           setPendingNotInBomConfirmation({
-            mode: _mode,
+            mode,
             barcode,
             componentName: lookup.resolved_component?.name || null,
             componentId: lookup.resolved_component?.id || null,
@@ -2598,16 +2746,76 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
           return
         }
         if (lookup.result === "found" && lookup.line_id) {
-          openScanAction(lookup.line_id, barcode, lookup.resolved_packet_id || null)
+          const row = findScannerRow(lookup.line_id)
+          const packetId = lookup.resolved_packet_id || null
+          if (sourcing && row && !row.dnp && !row.exclude_from_bom) {
+            const label = row.ref_group || row.refs?.join(", ") || row.component_name || row.value || "Line"
+            const needed = toNumber(row.needed)
+            const sourced = toNumber(row.sourced)
+            if (isLineDone(row, "SOURCED")) {
+              focusScannedLine(lookup.line_id)
+              signalScan("bad", `${label} is already fully sourced (${formatQty(sourced)}/${formatQty(needed)}).`, source)
+              setScanInput("")
+              refocusScanInput()
+              return
+            }
+            if (sourceKind === "packets" && packetId) {
+              if (row.scans.some((scan) => scan.mode === "sourced" && scan.resolved_packet_id === packetId)) {
+                focusScannedLine(lookup.line_id)
+                signalScan("bad", `This bag is already sourced for ${label}.`, source)
+                setScanInput("")
+                refocusScanInput()
+                return
+              }
+              // A whole bag goes to the work bin: it covers what is missing, up to its content.
+              const remaining = Math.max(0, needed - sourced)
+              const bagQty = bagQuantityOf(row, packetId)
+              const qty = bagQty != null && bagQty > 0 ? Math.min(remaining, bagQty) : remaining
+              const response = await scanCommitMutation.mutateAsync({
+                mode: "SOURCED",
+                barcode,
+                line_id: lookup.line_id,
+                qty,
+              })
+              setScanInput("")
+              focusScannedLine(response.line_id || lookup.line_id)
+              refreshScannerData()
+              signalScan(
+                "good",
+                qty >= remaining
+                  ? `Bag sourced for ${label} — line complete.`
+                  : `Bag sourced for ${label}: ${formatQty(qty)} pcs, ${formatQty(remaining - qty)} still missing.`,
+                source,
+              )
+              refocusScanInput()
+              return
+            }
+          }
+          openScanAction(lookup.line_id, barcode, packetId)
+          signalScan("good", `Found: ${row?.ref_group || row?.component_name || row?.value || "BOM line"}`, source)
           return
         }
 
-        toast.error("Scan failed.")
-      } catch {
-        toast.error("Scan failed.")
+        signalScan("bad", "Scan failed.", source)
+      } catch (error) {
+        const data = (error as { data?: unknown }).data as { error?: string } | undefined
+        signalScan("bad", data?.error || "Scan failed.", source)
       }
     },
-    [openScanAction, pendingNotInBomConfirmation, scanActionTarget, scanLookupMutation],
+    [
+      bagQuantityOf,
+      findScannerRow,
+      focusScannedLine,
+      openScanAction,
+      pendingNotInBomConfirmation,
+      refocusScanInput,
+      refreshScannerData,
+      scanActionTarget,
+      scanCommitMutation,
+      scanLookupMutation,
+      signalScan,
+      sourceKind,
+    ],
   )
 
   const handleScanActionCommit = useCallback(
@@ -2622,24 +2830,26 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
         })
         setScanActionTarget(null)
         if (response.result === "unknown_barcode") {
-          toast.error("Unknown barcode.")
+          signalScan("bad", "Unknown barcode.")
           return
         }
         if (response.result === "not_in_bom") {
-          toast.error("Scanned component is not in BOM.")
+          signalScan("bad", "Scanned component is not in BOM.")
           return
         }
         if (response.line_id) {
           focusScannedLine(response.line_id)
         }
+        playScanSound("good")
         reportScanStock(response.stock)
         refreshScannerData()
         refocusScanInput()
-      } catch {
-        toast.error("Scan failed.")
+      } catch (error) {
+        const data = (error as { data?: unknown }).data as { error?: string } | undefined
+        signalScan("bad", data?.error || "Scan failed.")
       }
     },
-    [focusScannedLine, refreshScannerData, refocusScanInput, scanActionTarget, scanCommitMutation],
+    [focusScannedLine, refreshScannerData, refocusScanInput, scanActionTarget, scanCommitMutation, signalScan],
   )
 
   useEffect(() => {
@@ -2659,13 +2869,14 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
         return
       }
       lastScannerEventRef.current = { text, ts: now }
-      lastScannerSourceRef.current = {
+      const source: ScanSourceContext = {
         stationId: event.stationId ?? null,
         agentId: event.agentId ?? null,
         deviceId: event.deviceId ?? null,
       }
+      lastScannerSourceRef.current = source
 
-      void executeScan(scannerMode, text, { silentBlockedNotice: true })
+      void executeScan(scannerMode, text, { silentBlockedNotice: true, source })
     })
 
     return unsubscribe
@@ -4296,6 +4507,31 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                                   {mode}
                                 </Button>
                               ))}
+                              {scannerMode === "SOURCED" ? (
+                                <div
+                                  className="inline-flex items-stretch overflow-hidden rounded-md border border-input"
+                                  title="Packets: each scanned bag goes whole to the work bin and counts as sourced at once. Count: enter the exact number of pieces taken out."
+                                >
+                                  {(
+                                    [
+                                      { key: "packets", label: "Packets" },
+                                      { key: "count", label: "Count" },
+                                    ] as const
+                                  ).map(({ key, label }) => (
+                                    <button
+                                      key={key}
+                                      type="button"
+                                      onClick={() => setSourceKind(key)}
+                                      className={cn(
+                                        "h-8 px-2.5 text-sm border-r border-input last:border-r-0",
+                                        sourceKind === key ? "bg-secondary font-medium" : "bg-background hover:bg-accent",
+                                      )}
+                                    >
+                                      {label}
+                                    </button>
+                                  ))}
+                                </div>
+                              ) : null}
                               <Button
                                 variant="outline"
                                 size="sm"
@@ -4305,7 +4541,30 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                               >
                                 Undo last scan
                               </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="h-8 w-8"
+                                title={soundMuted ? "Scan sounds off — click to turn on" : "Scan sounds on — click to mute"}
+                                onClick={() => {
+                                  const next = !soundMuted
+                                  setScanSoundMuted(next)
+                                  setSoundMutedState(next)
+                                  if (!next) playScanSound("good")
+                                }}
+                              >
+                                {soundMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                              </Button>
                             </div>
+                            {scannerMode === "SOURCED" ? (
+                              <p className="text-xs text-muted-foreground">
+                                {sourceKind === "packets"
+                                  ? "Scan bags to move them whole to the work bin — each bag is booked as sourced right away, up to what the line still needs."
+                                  : "Scan a bag and enter how many pieces you take out of it."}
+                                {" "}A wrong part only beeps — just scan the next bag.
+                              </p>
+                            ) : null}
 
                             <div className="flex flex-wrap items-center gap-2">
                               <div
@@ -4358,11 +4617,15 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                               </div>
                               <div
                                 className="inline-flex items-stretch overflow-hidden rounded-md border border-input"
-                                title="Where fully placed lines go, in the table and in the locations tree"
+                                title={
+                                  scannerMode === "SOURCED"
+                                    ? "Where fully sourced lines go (Source mode), in the table and in the locations tree"
+                                    : "Where fully placed lines go, in the table and in the locations tree"
+                                }
                               >
                                 <span className="flex h-8 items-center gap-1 border-r border-input bg-muted/40 px-2 text-xs text-muted-foreground">
                                   <PackageCheck className="h-3.5 w-3.5" />
-                                  Placed
+                                  {scannerMode === "SOURCED" ? "Sourced" : "Placed"}
                                 </span>
                                 {(
                                   [
@@ -4423,6 +4686,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                                 onChangeComponent={openLinkSheet}
                                 disabled={isBomClosed(selectedBom.status)}
                                 placedRowsMode={placedRowsMode}
+                                doneMode={scannerMode}
                               />
                             ) : (
                             <>
@@ -4457,6 +4721,18 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                               <Table>
                                 <TableHeader className="bg-muted/40">
                                   <TableRow>
+                                    <TableHead className="w-8 pr-0">
+                                      {checkedLineIds.size > 0 ? (
+                                        <button
+                                          type="button"
+                                          className="text-[10px] font-normal text-primary hover:underline"
+                                          title="Untick all lines (ticks are stored only in this browser)"
+                                          onClick={clearCheckedRows}
+                                        >
+                                          Clear
+                                        </button>
+                                      ) : null}
+                                    </TableHead>
                                     <TableHead>Refs</TableHead>
                                     <TableHead>Value</TableHead>
                                     <TableHead>Component</TableHead>
@@ -4472,12 +4748,13 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                                       // DNP / BOM-excluded rows are kept visible but greyed out at the end.
                                       const notAssembled = row.dnp || row.exclude_from_bom
                                       const dimmedBySide = isDimmedBySide(row)
-                                      const lineDone = !notAssembled && row.needed > 0 && row.placed >= row.needed
+                                      const lineDone = !notAssembled && isLineDone(row, scannerMode)
+                                      const rowChecked = isRowChecked(row)
                                       return (
                                       <Fragment key={row.id}>
                                         {notAssembled && rowIndex === displayAssemblyRows.length ? (
                                           <TableRow className="bg-muted/40 hover:bg-muted/40">
-                                            <TableCell colSpan={5} className="py-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                                            <TableCell colSpan={6} className="py-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
                                               Not assembled — DNP or excluded from BOM
                                             </TableCell>
                                           </TableRow>
@@ -4487,7 +4764,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                                             scannerRowRefs.current[row.id] = element
                                           }}
                                           tabIndex={-1}
-                                          className={cn("text-xs", highlightedLineId === row.id ? "bg-amber-100/50" : undefined, ibomHighlighted ? "ring-2 ring-inset ring-blue-400/60" : undefined, notAssembled ? "text-muted-foreground opacity-60" : lineDone ? "bg-emerald-50/40 text-muted-foreground opacity-60 hover:opacity-100" : dimmedBySide ? "text-muted-foreground/70" : undefined)}
+                                          className={cn("text-xs", highlightedLineId === row.id ? "bg-amber-100/50" : undefined, ibomHighlighted ? "ring-2 ring-inset ring-blue-400/60" : undefined, notAssembled ? "text-muted-foreground opacity-60" : lineDone ? "bg-emerald-50/40 text-muted-foreground opacity-60 hover:opacity-100" : dimmedBySide ? "text-muted-foreground/70" : undefined, rowChecked && !notAssembled ? "bg-sky-50/60 dark:bg-sky-950/20" : undefined)}
                                           onMouseEnter={() => {
                                             if (rowRefs.length > 0) {
                                               sendIbomHover(rowRefs, row.id)
@@ -4499,6 +4776,14 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                                           }}
                                           onMouseLeave={() => sendIbomHover(null, row.id)}
                                         >
+                                          <TableCell className="w-8 pr-0" onClick={(event) => event.stopPropagation()}>
+                                            <Checkbox
+                                              checked={rowChecked}
+                                              onCheckedChange={(value) => toggleRowChecked(row, value === true)}
+                                              aria-label="Tick off this line (stored only in this browser)"
+                                              title="Tick off this line — stored only in this browser"
+                                            />
+                                          </TableCell>
                                           <TableCell
                                             className={ibomConnected ? "cursor-pointer hover:text-primary" : undefined}
                                             onClick={() => {
@@ -4575,7 +4860,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                                         </TableRow>
                                         {notAssembled ? null : (
                                         <TableRow className={cn("bg-muted/20", highlightedLineId === row.id ? "bg-amber-100/30" : undefined)}>
-                                          <TableCell colSpan={5} className="space-y-1 py-1.5">
+                                          <TableCell colSpan={6} className="space-y-1 py-1.5">
                                             {(() => {
                                               if (lineDone) return null
                                               const stockLocations = stockLocationsOf(row)
@@ -4705,8 +4990,8 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                                     )}).concat(
                                       hiddenPlacedRowsCount > 0 ? (
                                         <TableRow key="hidden-placed" className="hover:bg-transparent">
-                                          <TableCell colSpan={5} className="py-1.5 text-center text-[11px] text-muted-foreground">
-                                            {hiddenPlacedRowsCount} placed {hiddenPlacedRowsCount === 1 ? "line" : "lines"} hidden ·{" "}
+                                          <TableCell colSpan={6} className="py-1.5 text-center text-[11px] text-muted-foreground">
+                                            {hiddenPlacedRowsCount} {scannerMode === "SOURCED" ? "sourced" : "placed"} {hiddenPlacedRowsCount === 1 ? "line" : "lines"} hidden ·{" "}
                                             <button
                                               type="button"
                                               className="text-primary hover:underline"
@@ -4720,7 +5005,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                                     )
                                   ) : (
                                     <TableRow>
-                                      <TableCell colSpan={5} className="py-8 text-center text-sm text-muted-foreground">
+                                      <TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
                                         No production rows.
                                       </TableCell>
                                     </TableRow>
@@ -4910,6 +5195,28 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {scanNotice ? (
+        <div
+          key={scanNotice.id}
+          role="status"
+          aria-live="assertive"
+          className="pointer-events-none fixed inset-0 z-[100] flex items-start justify-center p-4"
+        >
+          {scanNotice.kind === "bad" ? (
+            <div className="absolute inset-0 animate-[ni-scan-flash_0.9s_ease-out_forwards] ring-[12px] ring-inset ring-red-500/70" />
+          ) : null}
+          <div
+            className={cn(
+              "relative mt-2 flex max-w-xl items-center gap-2 rounded-lg px-4 py-3 text-base font-semibold shadow-lg",
+              scanNotice.kind === "bad" ? "bg-red-600 text-white" : "bg-emerald-600 text-white",
+            )}
+          >
+            {scanNotice.kind === "bad" ? <AlertTriangle className="h-5 w-5 shrink-0" /> : <PackageCheck className="h-5 w-5 shrink-0" />}
+            {scanNotice.message}
+          </div>
+          <style>{"@keyframes ni-scan-flash{0%,40%{opacity:1}100%{opacity:0}}"}</style>
+        </div>
+      ) : null}
       <ScanActionDialog
         target={scanActionTarget}
         defaultOperation={scannerMode}

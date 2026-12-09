@@ -42,5 +42,9 @@ WebSocket:
 - `/ws/events/`
 - `/ws/station/{station_id}/`
 
+Scanner replies: the web UI can answer a scan (good/bad read) by writing the bytes
+configured in the station profile (`config.scanner.feedback`) through
+`POST /v1/serial/write` with the `deviceId` from the `scanner.data` event.
+
 Events follow the same shape as the existing realtime WebSocket:
 `{ id, type, stationId, deviceId, ts, payload }`.

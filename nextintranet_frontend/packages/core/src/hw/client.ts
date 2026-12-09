@@ -1,11 +1,14 @@
 import { RealtimeClient } from "../realtime/client"
 import { BrowserSerialManager, type BrowserSerialPort } from "./browserSerial"
 import { loadStationProfile, saveStationProfile } from "./profile"
+import { bytesToBase64, feedbackBytes } from "./scannerFeedback"
 import type {
   AgentProfile,
   BrowserDeviceProfile,
+  BrowserSerialDeviceParams,
   HwEvent,
   PrintJobRequest,
+  ScannerFeedbackResult,
   SerialCloseRequest,
   SerialOpenRequest,
   SerialWriteRequest,
@@ -193,6 +196,37 @@ export class NextIOClient {
     open: (request: SerialOpenRequest) =>
       this.serial.open({ ...request, mode: "scanner" }),
     close: (request: SerialCloseRequest) => this.serial.close(request),
+  }
+
+  /**
+   * Tell the scanner that produced `source` whether its scan was accepted, by writing the reply
+   * configured for it (agent `config.scanner.feedback` or browser device `params.feedback`).
+   * Resolves to true when something was sent; never throws — a missing reply must not break scanning.
+   */
+  async scannerFeedback(
+    source: { agentId?: string | null; deviceId?: string | null } | null | undefined,
+    result: ScannerFeedbackResult,
+  ): Promise<boolean> {
+    const agentId = source?.agentId
+    const deviceId = source?.deviceId
+    if (!agentId || !deviceId) return false
+    try {
+      if (agentId.startsWith("browser:")) {
+        const device = (this.profile.browserDevices ?? []).find((item) => item.id === deviceId)
+        const params = (device?.params ?? {}) as BrowserSerialDeviceParams
+        const bytes = feedbackBytes(params.feedback, result)
+        if (!bytes.length) return false
+        await this.browserSerialManager.write(deviceId, bytes)
+        return true
+      }
+      const agent = this.profile.agents.find((item) => item.id === agentId)
+      const bytes = feedbackBytes(agent?.config?.scanner?.feedback, result)
+      if (!agent || !bytes.length) return false
+      await this.serial.write({ agentId, deviceId, dataBase64: bytesToBase64(bytes) })
+      return true
+    } catch {
+      return false
+    }
   }
 
   print = {

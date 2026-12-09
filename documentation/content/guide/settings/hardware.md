@@ -58,6 +58,22 @@ Connected/disconnected status is shown per device, with **Connect** / **Disconne
 / **Remove** actions. This path is not available in browsers without Web Serial
 support (e.g. Firefox, Safari).
 
+## Scan replies
+
+Many serial scanners can wait for a reply from the host after each read and pick
+their tone or LED from it. After a scan in production, NextIntranet sends the
+configured **good-read** or **bad-read** reply back to the scanner that produced it:
+
+- **Browser scanners** — set *Good-read reply* and *Bad-read reply* when adding the
+  scanner or with **Edit**. **Test good** / **Test bad** send them right away.
+- **Agent scanners** — add them to the agent config JSON:
+  `{"scanner": {"feedback": {"good": "\\x06", "bad": "\\x15"}}}`
+  (in JSON the backslash itself must be escaped).
+
+Replies are text with escapes: `\xHH` (any byte), `\r`, `\n`, `\t`, `\e` (ESC),
+`\0`, `\\`. Which bytes your scanner expects depends on its model and setup —
+check its manual for the host-acknowledgement (ACK/NAK) settings. Empty means no reply.
+
 ## Related topics
 
 - [Print queues](../printing/print-queues.md) — queueing and rendering the labels a

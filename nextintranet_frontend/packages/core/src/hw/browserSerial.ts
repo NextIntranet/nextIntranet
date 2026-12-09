@@ -9,6 +9,7 @@ export type BrowserSerialPort = {
   open: (options: { baudRate: number }) => Promise<void>
   close: () => Promise<void>
   readable?: ReadableStream<Uint8Array> | null
+  writable?: WritableStream<Uint8Array> | null
   getInfo: () => BrowserSerialPortInfo
 }
 
@@ -153,6 +154,24 @@ export class BrowserSerialManager {
       // Ignore port close errors.
     }
     this.connections.delete(deviceId)
+  }
+
+  /** Write raw bytes to a connected device (e.g. a good/bad reply to a scanner). */
+  async write(deviceId: string, data: Uint8Array): Promise<void> {
+    const connection = this.connections.get(deviceId)
+    if (!connection) {
+      throw new Error("Device is not connected.")
+    }
+    const writable = connection.port.writable
+    if (!writable) {
+      throw new Error("Port is not writable.")
+    }
+    const writer = writable.getWriter()
+    try {
+      await writer.write(data)
+    } finally {
+      writer.releaseLock()
+    }
   }
 
   syncDevices(allowedIds: Set<string>): void {
