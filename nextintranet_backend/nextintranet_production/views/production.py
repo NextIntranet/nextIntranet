@@ -1048,7 +1048,14 @@ class TemplateViewSet(viewsets.ModelViewSet):
             }
 
         components = []
+        needed_sum = sourced_sum = placed_sum = 0.0
         for line in template.components.select_related("component").all().order_by("position", "id"):
+            needed = float(_line_needed_total(line, template.qty_planned))
+            if not line.dnp and not line.exclude_from_bom:
+                needed_sum += needed
+                # Over-booking a line must not hide what another line still lacks.
+                sourced_sum += min(float(line.sourced_total), needed)
+                placed_sum += min(float(line.placed_total), needed)
             entry = {
                 "id": str(line.id),
                 "refs": line.refs or [],
@@ -1056,6 +1063,8 @@ class TemplateViewSet(viewsets.ModelViewSet):
                 "footprint": line.footprint or "",
                 "sourced_total": float(line.sourced_total),
                 "placed_total": float(line.placed_total),
+                # Parts the line needs for every planned board, to show partial progress.
+                "needed": needed,
                 "qty_per_board": line.qty_per_board,
                 "dnp": line.dnp,
                 "exclude_from_bom": line.exclude_from_bom,
@@ -1087,6 +1096,19 @@ class TemplateViewSet(viewsets.ModelViewSet):
                 "template_id": str(template.id),
                 "qty_planned": template.qty_planned,
                 "generated": timezone.now().isoformat(),
+                # Shown in the iBOM header in place of the values baked in at generation.
+                "header": {
+                    "production": template.production.name if template.production_id else "",
+                    "series": template.name or "",
+                    "version": template.version or "",
+                    "status": template.status,
+                    "status_label": str(template.get_status_display()),
+                    "qty_planned": template.qty_planned,
+                    "planned_date": template.planned_date.isoformat() if template.planned_date else None,
+                    "parts_needed": needed_sum,
+                    "parts_sourced": sourced_sum,
+                    "parts_placed": placed_sum,
+                },
                 "components": components,
             }
         )

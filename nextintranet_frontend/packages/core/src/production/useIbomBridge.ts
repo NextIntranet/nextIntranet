@@ -10,6 +10,7 @@ import {
   type IbomStateResponse,
   type IbomGroupingItem,
   type IbomGroupingPayload,
+  type IbomValidationPayload,
 } from './ibom-events';
 
 export interface IbomCompletionRefs {
@@ -34,6 +35,8 @@ export interface UseIbomBridgeReturn {
   highlightedRefs: string[] | null;
   /** Per-designator PCB side, read from the loaded board's own layer data (null until ready). */
   sideByRef: Record<string, IbomLayerSide> | null;
+  /** How the board in the open iBOM differs from this BOM; null until an iBOM reports it. */
+  validation: IbomValidationPayload | null;
 }
 
 function buildCompletionRefsFromState(state: IbomStateResponse): IbomCompletionRefs {
@@ -124,6 +127,7 @@ export function useIbomBridge(templateId: string | null): UseIbomBridgeReturn {
   const [highlightedRefs, setHighlightedRefs] = useState<string[] | null>(null);
   const [sideByRef, setSideByRef] = useState<Record<string, IbomLayerSide> | null>(null);
   const [pinnedRef, setPinnedRef] = useState<string | null>(null);
+  const [validation, setValidation] = useState<IbomValidationPayload | null>(null);
   const templateIdRef = useRef(templateId);
   templateIdRef.current = templateId;
   const syncInFlightRef = useRef(false);
@@ -223,6 +227,14 @@ export function useIbomBridge(templateId: string | null): UseIbomBridgeReturn {
         break;
       }
 
+      case IBOM_EVENT_TYPES.VALIDATION: {
+        const vp = payload as unknown as IbomValidationPayload;
+        // Unlike other events, a result without a BOM id can't be placed: ignore it.
+        if (!vp.templateId || vp.templateId !== templateIdRef.current) break;
+        setValidation(vp);
+        break;
+      }
+
       case IBOM_EVENT_TYPES.UNPIN: {
         const unpinTemplateId = payload.templateId as string | undefined;
         const currentTemplateId = templateIdRef.current;
@@ -251,6 +263,7 @@ export function useIbomBridge(templateId: string | null): UseIbomBridgeReturn {
       setHighlightedRefs(null);
       setSideByRef(null);
       setPinnedRef(null);
+      setValidation(null);
     };
   }, [templateId]);
 
@@ -339,5 +352,6 @@ export function useIbomBridge(templateId: string | null): UseIbomBridgeReturn {
     ibomConnected,
     highlightedRefs,
     sideByRef,
+    validation,
   };
 }

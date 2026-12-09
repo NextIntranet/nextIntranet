@@ -10,6 +10,8 @@ export const IBOM_EVENT_TYPES = {
   GROUPING: 'ibom.grouping',
   /** Release a pin set by a highlight/barcode with `pin: true` (either side may send it). */
   UNPIN: 'ibom.unpin',
+  /** iBOM → NI: how the loaded board differs from this BOM (sent on load and on change). */
+  VALIDATION: 'ibom.validation',
 } as const;
 
 export type IbomEventType = (typeof IBOM_EVENT_TYPES)[keyof typeof IBOM_EVENT_TYPES];
@@ -59,6 +61,22 @@ export interface IbomSyncPayload {
   templateId?: string;
   checkbox: string;
   refs: Record<string, boolean>;
+}
+
+/** Differences between the board in the iBOM file and the BOM lines in NextIntranet. */
+export interface IbomValidationPayload {
+  templateId?: string;
+  count: number;
+  /** In the board's BOM, no BOM line here. */
+  missingInNi: string[];
+  /** Fitted here, no such footprint on the board. */
+  missingOnBoard: string[];
+  /** In the board's BOM, DNP/excluded here. */
+  excludedInNi: string[];
+  /** Fitted here, DNP/excluded in the iBOM. */
+  notFittedOnBoard: string[];
+  /** Both have it with a different value. */
+  valueMismatch: { ref: string; board: string; ni: string }[];
 }
 
 export interface IbomReadyPayload {

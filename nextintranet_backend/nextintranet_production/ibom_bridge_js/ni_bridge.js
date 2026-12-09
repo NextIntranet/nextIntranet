@@ -285,6 +285,167 @@
   var LOCKED_CHECKBOX_NAMES = { sourced: true, placed: true };
   var ibomCheckboxEditingLocked = false;
   var checkboxPatchesApplied = false;
+
+  // Checkbox columns: a narrow column and a coloured toggle instead of the
+  // browser's checkbox. Sourced is blue, Placed green, any other column violet.
+  var CHECK_SVG = "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E"
+    + "%3Cpath d='M3.2 8.6l3.1 3L12.8 4.6' fill='none' stroke='white' stroke-width='2.4' "
+    + "stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\")";
+
+  function injectCheckboxStyle() {
+    if (document.getElementById("ni-bridge-ui-style")) return;
+    var style = document.createElement("style");
+    style.id = "ni-bridge-ui-style";
+    style.textContent =
+      ".bom th.bom-checkbox{width:46px!important;padding:4px 1px!important;font-size:8pt;" +
+      "line-height:1.1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}" +
+      ".bom td:has(>input.ni-check){padding:2px 0!important;cursor:pointer;}" +
+      ".bom input.ni-check{-webkit-appearance:none;appearance:none;margin:0;width:22px;height:22px;" +
+      "border-radius:6px;border:2px solid #94a3b8;background:#fff center/15px no-repeat;" +
+      "cursor:pointer;vertical-align:middle;box-sizing:border-box;" +
+      "transition:background-color .12s,border-color .12s,transform .08s;--ni-c:#7c3aed;}" +
+      ".bom input.ni-check[data-ni-kind=sourced]{--ni-c:#0284c7;}" +
+      ".bom input.ni-check[data-ni-kind=placed]{--ni-c:#16a34a;}" +
+      ".bom input.ni-check:hover{border-color:var(--ni-c);}" +
+      ".bom input.ni-check:active{transform:scale(.88);}" +
+      ".bom input.ni-check:checked{background-color:var(--ni-c);border-color:var(--ni-c);" +
+      "background-image:" + CHECK_SVG + ";}" +
+      ".bom input.ni-check.ni-partial:not(:checked){border-color:var(--ni-c);" +
+      "background-image:conic-gradient(var(--ni-c) 0 var(--ni-p,0%),transparent var(--ni-p,0%) 100%);" +
+      "background-size:100% 100%;}" +
+      ".bom input.ni-check:focus-visible{outline:2px solid var(--ni-c);outline-offset:2px;}" +
+      ".bom input.ni-check:disabled{cursor:default;}" +
+      ".bom input.ni-check:disabled:not(:checked){border-style:dashed;}" +
+      ".dark .bom input.ni-check:not(:checked){background-color:#252c30;border-color:#64748b;}" +
+      ".ni-header-cell{cursor:help;}" +
+      ".ni-validation-badge{display:inline-block;margin-left:12px;vertical-align:middle;padding:1px 10px;" +
+      "border:0;border-radius:9999px;background:#dc2626;color:#fff;font:600 12px/18px sans-serif;" +
+      "white-space:nowrap;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.3);" +
+      "width:auto;height:auto;margin-top:0;margin-bottom:0;}" +
+      ".ni-validation-badge.ni-ok{background:#16a34a;opacity:.85;}" +
+      ".ni-validation-panel{position:fixed;top:64px;left:8px;z-index:99999;width:360px;" +
+      "max-height:60vh;overflow:auto;padding:8px 10px;border-radius:8px;background:#fff;color:#111;" +
+      "font:12px/1.4 sans-serif;text-align:left;box-shadow:0 4px 16px rgba(0,0,0,.3);}" +
+      ".ni-validation-panel[hidden]{display:none;}" +
+      ".ni-validation-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;}" +
+      ".ni-validation-close{border:0;background:none;font-size:16px;cursor:pointer;line-height:1;width:auto;height:auto;}" +
+      ".ni-validation-group{margin-top:8px;font-weight:600;color:#b91c1c;}" +
+      ".ni-validation-refs{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px;}" +
+      ".ni-validation-ref{padding:1px 6px;border-radius:4px;background:#fee2e2;font-family:monospace;}" +
+      ".ni-validation-ref.ni-clickable{cursor:pointer;}" +
+      ".ni-validation-ref.ni-clickable:hover{background:#fecaca;}" +
+      ".ni-validation-hint{margin-top:10px;color:#555;}";
+    (document.head || document.documentElement).appendChild(style);
+  }
+  injectCheckboxStyle();
+
+  function styleCheckbox(input, checkbox, references) {
+    var name = normalizeCheckboxName(checkbox);
+    input.classList.add("ni-check");
+    input.setAttribute("data-ni-kind", name === "sourced" || name === "placed" ? name : "other");
+    var progress = rowProgress(references, name);
+    if (progress && progress.done > 0 && progress.done < progress.needed) {
+      // Filled like a pie: 4 of 8 placed is a half-full box, not an empty one.
+      input.classList.add("ni-partial");
+      input.style.setProperty("--ni-p", Math.round(progress.done * 100 / progress.needed) + "%");
+      input.title = checkbox + ": " + formatCount(progress.done) + " of " + formatCount(progress.needed)
+        + (input.disabled ? " – managed by NextIntranet Production tab" : "");
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Partial progress. NextIntranet counts parts per BOM line, not per
+  // designator, so a line with 4 of 8 placed has every one of its designators
+  // "partly placed": shown as a pie in the checkbox and an amber outline on the
+  // board, instead of looking untouched.
+  // ---------------------------------------------------------------------------
+
+  var progressByRef = {};   // ref → {line, sourced, placed, needed}
+  var progressKey = "";
+
+  function updateProgress(state) {
+    var next = {};
+    var lines = (state && state.components) || [];
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      var needed = Number(line.needed) || 0;
+      if (line.dnp || line.exclude_from_bom || needed <= 0) continue;
+      var refs = Array.isArray(line.refs) ? line.refs : [];
+      for (var r = 0; r < refs.length; r++) {
+        next[refs[r]] = {
+          line: line.id,
+          sourced: Number(line.sourced_total) || 0,
+          placed: Number(line.placed_total) || 0,
+          needed: needed
+        };
+      }
+    }
+    var key = JSON.stringify(next);
+    if (key === progressKey) return false;
+    progressKey = key;
+    progressByRef = next;
+    return true;
+  }
+
+  /* Progress of one table row (its designators may span several lines). */
+  function rowProgress(references, kind) {
+    if (kind !== "sourced" && kind !== "placed") return null;
+    if (!Array.isArray(references)) return null;
+    var seen = {};
+    var done = 0;
+    var needed = 0;
+    for (var i = 0; i < references.length; i++) {
+      var p = progressByRef[references[i][0]];
+      if (!p || seen[p.line]) continue;
+      seen[p.line] = true;
+      done += Math.min(p[kind], p.needed);
+      needed += p.needed;
+    }
+    return needed > 0 ? { done: done, needed: needed } : null;
+  }
+
+  function isPartlyPlaced(ref) {
+    var p = progressByRef[ref];
+    return !!p && p.placed > 0 && p.placed < p.needed;
+  }
+
+  function drawPartialOutlines(canvasdict) {
+    if (!canvasdict || !canvasdict.highlight || typeof pcbdata === "undefined") return;
+    var ctx = canvasdict.highlight.getContext("2d");
+    var scale = canvasdict.transform ? canvasdict.transform.s * canvasdict.transform.zoom : 1;
+    for (var i = 0; i < pcbdata.footprints.length; i++) {
+      var fp = pcbdata.footprints[i];
+      if (fp.layer !== canvasdict.layer || !fp.bbox || !isPartlyPlaced(fp.ref)) continue;
+      ctx.save();
+      ctx.translate(fp.bbox.pos[0], fp.bbox.pos[1]);
+      ctx.rotate(-(fp.bbox.angle || 0) * Math.PI / 180);
+      ctx.translate(fp.bbox.relpos[0], fp.bbox.relpos[1]);
+      ctx.globalAlpha = 0.18;
+      ctx.fillStyle = "#f59e0b";
+      ctx.fillRect(0, 0, fp.bbox.size[0], fp.bbox.size[1]);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = "#f59e0b";
+      ctx.lineWidth = 2 / scale;
+      if (ctx.setLineDash) ctx.setLineDash([5 / scale, 3 / scale]);
+      ctx.strokeRect(0, 0, fp.bbox.size[0], fp.bbox.size[1]);
+      ctx.restore();
+    }
+  }
+
+  if (typeof drawHighlightsOnLayer === "function") {
+    var originalDrawHighlightsOnLayer = drawHighlightsOnLayer;
+    drawHighlightsOnLayer = function (canvasdict, clear) {
+      var result = originalDrawHighlightsOnLayer.apply(this, arguments);
+      try {
+        drawPartialOutlines(canvasdict);
+      } catch (err) {
+        warn("Partial outline draw failed:", err && err.message);
+      }
+      return result;
+    };
+  } else {
+    warn("drawHighlightsOnLayer() not found; partly placed parts are not outlined on the board.");
+  }
   var syncInProgress = false;
   var highlightInProgress = false;
 
@@ -412,7 +573,8 @@
         var handlers = originalCreateCheckboxHandlers(input, checkbox, references, row);
         var locked = ibomCheckboxEditingLocked && isLockedCheckboxName(checkbox);
         input.disabled = !!locked;
-        input.title = locked ? "Managed by NextIntranet Production tab" : "";
+        input.title = locked ? checkbox + " – managed by NextIntranet Production tab" : checkbox;
+        styleCheckbox(input, checkbox, references);
         if (!locked) {
           return handlers;
         }
@@ -547,6 +709,8 @@
         "extensions=" + (ws.extensions || "(none)"));
       setIbomCheckboxEditingLocked(true, "connected to NextIntranet");
       sendReady();
+      // The result may have been computed while the socket was still down.
+      if (lastValidationPayload) send("ibom.validation", lastValidationPayload);
     };
 
     ws.onmessage = function (event) {
@@ -1179,7 +1343,7 @@
   }
 
   function loadFromApi() {
-    if (!groupingEnabled || !templateId) return Promise.resolve();
+    if (!templateId) return Promise.resolve();
     if (typeof fetch !== "function") {
       warn("fetch() unavailable – grouping will rely on WebSocket pushes only.");
       return Promise.resolve();
@@ -1196,7 +1360,15 @@
       .then(function (state) {
         var items = itemsFromState(state);
         log("BOM state loaded:", (state.components || []).length, "lines,", items.length, "designators");
+        applyHeader(state.header);
+        var progressChanged = updateProgress(state);
         ingestItems(items, true);
+        if (progressChanged) {
+          // ingestItems redraws only when grouping is active.
+          if (!groupingEnabled || !checkGroupingFormat()) redrawTable();
+          else if (typeof drawHighlights === "function") drawHighlights();
+        }
+        runValidation(state);
       })
       .catch(function (err) {
         // Never log the URL here — it is the one place the token would leak.
@@ -1208,7 +1380,7 @@
   }
 
   function scheduleRefetch() {
-    if (!groupingEnabled) return;
+    if (!templateId) return;
     if (refetchTimer) return;
     refetchTimer = setTimeout(function () {
       refetchTimer = null;
@@ -1228,26 +1400,306 @@
   }
 
   function startGrouping() {
-    if (!groupingEnabled) {
-      log("External grouping inactive (no template_id, or ni_grouping=0).");
+    if (!templateId) {
+      log("No template_id – grouping, header and board check inactive.");
       return;
     }
     waitForIbom(function () {
-      if (!checkGroupingFormat()) {
-        updateGroupingStatus();
-        return;
+      if (!groupingEnabled) {
+        log("External grouping inactive (ni_grouping=0); header and board check still run.");
+      } else if (checkGroupingFormat()) {
+        snapshotBase();
+        ensureAllFields();
+        // Paint the (still empty) live columns right away, so the header row
+        // doesn't silently change later on the first user-triggered redraw.
+        redrawTable();
       }
-      snapshotBase();
-      ensureAllFields();
       updateGroupingStatus();
-      // Paint the (still empty) live columns right away, so the header row
-      // doesn't silently change later on the first user-triggered redraw.
-      redrawTable();
+      // The header, the board check and (where supported) the grouping all come from here.
       loadFromApi();
       // Slow refresh so a kiosk tab left open still tracks stock movements.
       refreshTimer = setInterval(loadFromApi, API_REFRESH_MS);
     });
   }
+
+  // ---------------------------------------------------------------------------
+  // 6c. Header from NextIntranet, BOM ↔ board check, checkbox look
+  //
+  // The header (title / revision / company / date) is filled at generation time
+  // and goes stale; it is overwritten with the series as NextIntranet has it.
+  // The generated values stay in each cell's tooltip.
+  //
+  // The check compares the designators and values on the board with the BOM
+  // lines in NextIntranet and lists every difference in a badge under the
+  // status dot — a stale iBOM or a stale import is what puts parts on the
+  // wrong pads.
+  // ---------------------------------------------------------------------------
+
+  var HEADER_CELLS = ["title", "revision", "company", "filedate"];
+  var headerOriginal = null;
+
+  function formatCount(value) {
+    var n = Number(value) || 0;
+    return Math.round(n) === n ? String(n) : n.toFixed(2);
+  }
+
+  function setHeaderCell(id, text) {
+    var el = document.getElementById(id);
+    if (!el || !text) return;
+    el.textContent = text;
+    var original = headerOriginal && headerOriginal[id];
+    el.title = original ? "From NextIntranet. In the iBOM file: " + original : "From NextIntranet";
+    el.classList.add("ni-header-cell");
+  }
+
+  function applyHeader(header) {
+    if (!header) return;
+    if (!headerOriginal) {
+      headerOriginal = {};
+      for (var i = 0; i < HEADER_CELLS.length; i++) {
+        var el = document.getElementById(HEADER_CELLS[i]);
+        headerOriginal[HEADER_CELLS[i]] = el ? el.textContent.trim() : "";
+      }
+    }
+    var title = [header.production, header.series].filter(Boolean).join(" · ");
+    setHeaderCell("title", title);
+    if (title) document.title = title + " BOM";
+    setHeaderCell("revision", header.version ? "Rev: " + header.version : "");
+
+    var summary = [];
+    if (header.status_label) summary.push(header.status_label);
+    if (header.qty_planned) summary.push(header.qty_planned + " pcs");
+    if (header.parts_needed) {
+      summary.push("Sourced " + formatCount(header.parts_sourced) + "/" + formatCount(header.parts_needed));
+      summary.push("Placed " + formatCount(header.parts_placed) + "/" + formatCount(header.parts_needed));
+    }
+    setHeaderCell("company", summary.join(" · "));
+    setHeaderCell("filedate", header.planned_date ? "Planned " + header.planned_date : "");
+    placeValidationBadge();
+  }
+
+  // Loose on spelling, strict on the number: "100 nF" = "100n", "4k7" = "4.7k", "10 Ω" = "10".
+  function normalizeValue(value) {
+    var v = String(value === null || value === undefined ? "" : value)
+      .toLowerCase()
+      .replace(/[µμ]/g, "u")
+      .replace(/\s+/g, "")
+      .replace(/(ohms?|ω|Ω)$/, "");
+    var m = /^(\d+)([pnumkgr])(\d+)$/.exec(v);
+    if (m) v = m[1] + "." + m[3] + (m[2] === "r" ? "" : m[2]);
+    v = v.replace(/^(\d+(?:\.\d+)?[pnum])f$/, "$1").replace(/^(\d+(?:\.\d+)?[pnumk]?)h$/, "$1");
+    v = v.replace(/^(\d+(?:\.\d+)?)r$/, "$1");
+    return v;
+  }
+
+  function boardValue(refid) {
+    if (typeof config === "undefined" || !Array.isArray(config.fields)) return null;
+    var idx = config.fields.indexOf("Value");
+    if (idx < 0 || !pcbdata.bom.fields || !pcbdata.bom.fields[refid]) return null;
+    var value = pcbdata.bom.fields[refid][idx];
+    return value === undefined ? null : String(value);
+  }
+
+  /* Designators listed in the generated BOM (DNP and excluded parts are not). */
+  function boardBomRefIds() {
+    var groups = baseGroups ? baseGroups.both : (pcbdata.bom && pcbdata.bom.both) || [];
+    var out = {};
+    for (var g = 0; g < groups.length; g++) {
+      for (var e = 0; e < groups[g].length; e++) out[groups[g][e][1]] = true;
+    }
+    return out;
+  }
+
+  function sortRefs(list) {
+    return list.sort(function (a, b) { return compareRefs(a.ref, b.ref); });
+  }
+
+  function validateBoard(state) {
+    var result = {
+      missingInNi: [],      // on the board's BOM, no BOM line in NextIntranet
+      excludedInNi: [],     // on the board's BOM, DNP/excluded in NextIntranet
+      missingOnBoard: [],   // fitted in NextIntranet, no such footprint on the board
+      notFittedOnBoard: [], // fitted in NextIntranet, DNP/excluded in the iBOM
+      valueMismatch: []     // both have it, with a different value
+    };
+    if (typeof pcbdata === "undefined" || !pcbdata.footprints) return result;
+
+    var niByRef = {};
+    var lines = (state && state.components) || [];
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      var refs = Array.isArray(line.refs) ? line.refs : [];
+      for (var r = 0; r < refs.length; r++) niByRef[refs[r]] = line;
+    }
+
+    var inBom = boardBomRefIds();
+    var onBoard = {};
+    for (var f = 0; f < pcbdata.footprints.length; f++) {
+      var ref = pcbdata.footprints[f].ref;
+      onBoard[ref] = f;
+      if (!inBom[f]) continue;
+      var niLine = niByRef[ref];
+      if (!niLine) {
+        result.missingInNi.push({ ref: ref });
+        continue;
+      }
+      if (niLine.dnp || niLine.exclude_from_bom) {
+        result.excludedInNi.push({ ref: ref });
+        continue;
+      }
+      var bv = boardValue(f);
+      if (bv !== null && niLine.value && normalizeValue(bv) !== normalizeValue(niLine.value)) {
+        result.valueMismatch.push({ ref: ref, board: bv, ni: niLine.value });
+      }
+    }
+
+    for (var niRef in niByRef) {
+      if (!niByRef.hasOwnProperty(niRef)) continue;
+      var l = niByRef[niRef];
+      if (l.dnp || l.exclude_from_bom) continue;
+      if (onBoard[niRef] === undefined) result.missingOnBoard.push({ ref: niRef });
+      else if (!inBom[onBoard[niRef]]) result.notFittedOnBoard.push({ ref: niRef });
+    }
+
+    for (var key in result) {
+      if (result.hasOwnProperty(key)) sortRefs(result[key]);
+    }
+    return result;
+  }
+
+  var VALIDATION_GROUPS = [
+    { key: "valueMismatch", label: "Different value on the board" },
+    { key: "missingInNi", label: "On the board, missing in NextIntranet" },
+    { key: "missingOnBoard", label: "In NextIntranet, not on the board" },
+    { key: "excludedInNi", label: "Fitted on the board, DNP in NextIntranet" },
+    { key: "notFittedOnBoard", label: "DNP on the board, fitted in NextIntranet" }
+  ];
+  var validationBadge = null;
+  var validationPanel = null;
+  var lastValidationKey = null;
+  var lastValidationPayload = null;
+
+  function validationCount(result) {
+    var n = 0;
+    for (var i = 0; i < VALIDATION_GROUPS.length; i++) n += result[VALIDATION_GROUPS[i].key].length;
+    return n;
+  }
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function renderValidation(result) {
+    if (!document.body) return;
+    var count = validationCount(result);
+    if (!validationBadge) {
+      validationBadge = el("button", "ni-validation-badge");
+      validationBadge.type = "button";
+      validationBadge.addEventListener("click", function () {
+        if (validationPanel) validationPanel.hidden = !validationPanel.hidden;
+      });
+      validationPanel = el("div", "ni-validation-panel");
+      validationPanel.hidden = true;
+      document.body.appendChild(validationPanel);
+    }
+    placeValidationBadge();
+    validationBadge.classList.toggle("ni-ok", count === 0);
+    validationBadge.textContent = count === 0
+      ? "✓ Matches NextIntranet"
+      : "⚠ " + count + (count === 1 ? " difference" : " differences") + " from NextIntranet";
+    validationBadge.title = count === 0
+      ? "Every part on the board matches a BOM line in NextIntranet."
+      : "Click to see which parts differ.";
+
+    validationPanel.textContent = "";
+    if (count === 0) {
+      validationPanel.hidden = true;
+      return;
+    }
+    var head = el("div", "ni-validation-head");
+    head.appendChild(el("strong", "", "iBOM vs NextIntranet"));
+    var close = el("button", "ni-validation-close", "×");
+    close.type = "button";
+    close.title = "Close";
+    close.addEventListener("click", function () { validationPanel.hidden = true; });
+    head.appendChild(close);
+    validationPanel.appendChild(head);
+    for (var i = 0; i < VALIDATION_GROUPS.length; i++) {
+      var group = VALIDATION_GROUPS[i];
+      var items = result[group.key];
+      if (!items.length) continue;
+      validationPanel.appendChild(el("div", "ni-validation-group", group.label + " (" + items.length + ")"));
+      var list = el("div", "ni-validation-refs");
+      for (var j = 0; j < items.length; j++) {
+        var it = items[j];
+        var chip = el("span", "ni-validation-ref", it.ref);
+        if (group.key === "valueMismatch") {
+          chip.textContent = it.ref + ": " + it.board + " → " + it.ni;
+          chip.title = "Board: " + it.board + " · NextIntranet: " + it.ni;
+        }
+        if (refToIndex(it.ref) >= 0) {
+          chip.classList.add("ni-clickable");
+          chip.addEventListener("click", (function (ref) {
+            return function () {
+              if (pinnedRef && pinnedRef !== ref) {
+                setPinned(null, "validation panel");
+                send("ibom.unpin", { templateId: templateId });
+              }
+              handleHighlight({ ref: ref });
+            };
+          })(it.ref));
+        }
+        list.appendChild(chip);
+      }
+      validationPanel.appendChild(list);
+    }
+    validationPanel.appendChild(el("div", "ni-validation-hint",
+      "A difference usually means the iBOM or the BOM import is out of date."));
+  }
+
+  /* Next to the title in iBOM's header; floating only if the page has no header. */
+  function placeValidationBadge() {
+    if (!validationBadge) return;
+    var title = document.getElementById("title");
+    var host = title || document.body;
+    if (validationBadge.parentNode !== host) host.appendChild(validationBadge);
+    validationBadge.style.position = title ? "" : "fixed";
+    validationBadge.style.top = title ? "" : "26px";
+    validationBadge.style.right = title ? "" : "8px";
+    validationBadge.style.zIndex = title ? "" : "99999";
+  }
+
+  function runValidation(state) {
+    var result = validateBoard(state);
+    renderValidation(result);
+    var count = validationCount(result);
+    var key = JSON.stringify(result);
+    if (key === lastValidationKey) return;
+    lastValidationKey = key;
+    if (count) warn("Board differs from NextIntranet:", result);
+    else log("Board matches NextIntranet BOM.");
+    lastValidationPayload = {
+      templateId: templateId,
+      count: count,
+      missingInNi: result.missingInNi.map(function (x) { return x.ref; }),
+      missingOnBoard: result.missingOnBoard.map(function (x) { return x.ref; }),
+      excludedInNi: result.excludedInNi.map(function (x) { return x.ref; }),
+      notFittedOnBoard: result.notFittedOnBoard.map(function (x) { return x.ref; }),
+      valueMismatch: result.valueMismatch
+    };
+    send("ibom.validation", lastValidationPayload);
+  }
+
+  // The whole cell toggles its checkbox: a 22px box is a small target on a bench.
+  document.addEventListener("click", function (e) {
+    if (!e.target || !e.target.closest || e.target.tagName === "INPUT") return;
+    var td = e.target.closest("#bombody td");
+    var input = td ? td.querySelector(":scope > input.ni-check") : null;
+    if (input && !input.disabled) input.click();
+  });
 
   // ---------------------------------------------------------------------------
   // 7. Start connection

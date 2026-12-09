@@ -7,7 +7,7 @@ from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from .ibom_bridge import _BLOCK_START, _DETECTION_MARKER, inject_ni_bridge
-from .models import Production, ProductionFolder, Template
+from .models import Production, ProductionFolder, Template, TemplateComponent
 
 User = get_user_model()
 
@@ -79,3 +79,41 @@ class IbomViewTests(TestCase):
         response = self.client.get(f"/api/v1/production/templates/{self.bom.id}/?token={self.token}")
 
         self.assertEqual(response.status_code, 401)
+
+
+class IbomStateHeaderTests(TestCase):
+    """ibom-state carries the series as NextIntranet has it, for the iBOM page header."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(email="user@example.com", username="user", password="x")
+        self.client = APIClient()
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+        product = Production.objects.create(name="Detector", folder=ProductionFolder.objects.create(name="F"))
+        self.bom = Template.objects.create(
+            production=product, name="Series 3", version="v1.2", qty_planned=2, status="in_progress"
+        )
+
+    def line(self, refs, **kwargs):
+        return TemplateComponent.objects.create(
+            template=self.bom, refs=refs, qty_per_board=len(refs), **kwargs
+        )
+
+    def test_header_has_series_data_and_progress_of_fitted_lines(self):
+        self.line(["R1", "R2"], sourced_total=4, placed_total=1)
+        self.line(["C1"], sourced_total=5, placed_total=0)  # over-sourced: counts only what it needs
+        self.line(["D1"], dnp=True, sourced_total=2)  # not fitted: left out
+
+        response = self.client.get(f"/api/v1/production/templates/{self.bom.id}/ibom-state/")
+
+        self.assertEqual(response.status_code, 200)
+        header = response.json()["header"]
+        self.assertEqual(header["production"], "Detector")
+        self.assertEqual(header["series"], "Series 3")
+        self.assertEqual(header["version"], "v1.2")
+        self.assertEqual(header["status"], "in_progress")
+        self.assertEqual(header["status_label"], "In progress")
+        self.assertEqual(header["qty_planned"], 2)
+        self.assertIsNone(header["planned_date"])
+        self.assertEqual(header["parts_needed"], 6.0)
+        self.assertEqual(header["parts_sourced"], 6.0)
+        self.assertEqual(header["parts_placed"], 1.0)

@@ -131,6 +131,25 @@ board doesn't have are counted and warned about once, never fatal.
   releases it so NextIntranet's toggle follows.
 - **Row order** is deterministic: known BOM lines first, then the leftovers, each by first
   designator in natural order (R2 before R10).
+- **Header**: `ibom-state` carries `header` (production, series, version, status, qty, planned
+  date, parts needed/sourced/placed of fitted lines). The bridge writes it into `#title`,
+  `#revision`, `#company`, `#filedate` with `textContent` and keeps the generated values in each
+  cell's `title`. Runs whenever `template_id` is set, also with `ni_grouping=0` or an unsupported
+  layout.
+- **Board check** (`validateBoard`): designators in `pcbdata.bom.both` (generated snapshot) and
+  all `pcbdata.footprints` against the lines' `refs`, `dnp`, `exclude_from_bom` and `value`
+  (`config.fields` "Value" column, loosely normalised). The result is shown as a badge in
+  `#title` with a details panel, and sent as `ibom.validation` (`count`, `missingInNi`,
+  `missingOnBoard`, `excludedInNi`, `notFittedOnBoard`, `valueMismatch[{ref, board, ni}]`) on
+  change and again on every WS (re)connect. `useIbomBridge` exposes it as `validation`;
+  events without a matching `templateId` are dropped.
+- **Checkboxes**: the `createCheckboxHandlers` wrapper adds `ni-check` and
+  `data-ni-kind=sourced|placed|other` and, for a row whose lines are partly done
+  (`0 < done < needed`, from each line's `needed`/`sourced_total`/`placed_total`), `ni-partial`
+  with `--ni-p` (percent) for a conic-gradient fill. Column width is forced to 46 px.
+- **Partial outlines**: `drawHighlightsOnLayer` is wrapped to draw an amber dashed bbox on the
+  highlight canvas for every designator of a partly placed line. Progress comes from the REST
+  state only (refetched after `ibom.sync`), so grouping pushes don't reset it.
 - **Unsupported layouts**: if the generator kept extra fields inline in the BOM rows instead of in
   `pcbdata.bom.fields`, the module logs a warning and disables itself; the rest of the bridge runs.
 
