@@ -15,12 +15,16 @@ export const IBOM_EVENT_TYPES = {
 export type IbomEventType = (typeof IBOM_EVENT_TYPES)[keyof typeof IBOM_EVENT_TYPES];
 
 export interface IbomHoverPayload {
+  /** BOM the event is about; receivers with another BOM open ignore it. */
+  templateId?: string;
   refs: [string, number][] | null;
   net: string | null;
   rowid: string;
 }
 
 export interface IbomHighlightPayload {
+  /** BOM the event is about; receivers with another BOM open ignore it. */
+  templateId?: string;
   ref: string;
   /** Lock iBOM on this ref: mouse hover and foreign highlights no longer move it until unpinned. */
   pin?: boolean;
@@ -34,12 +38,16 @@ export interface IbomCheckboxPayload {
 }
 
 export interface IbomSourcedPayload {
+  /** BOM the event is about; receivers with another BOM open ignore it. */
+  templateId?: string;
   checkbox: string;
   ref: string;
   state: boolean;
 }
 
 export interface IbomBarcodePayload {
+  /** BOM the event is about; receivers with another BOM open ignore it. */
+  templateId?: string;
   ref: string;
   autoCheck: boolean;
   checkbox?: string;
@@ -47,6 +55,8 @@ export interface IbomBarcodePayload {
 }
 
 export interface IbomSyncPayload {
+  /** BOM the event is about; receivers with another BOM open ignore it. */
+  templateId?: string;
   checkbox: string;
   refs: Record<string, boolean>;
 }

@@ -53,6 +53,9 @@ BOM list, refreshes of the progress and stock data, and hovering rows in
 NextIntranet no longer move the highlight elsewhere. A lock badge (🔒 and the
 reference) shows in the viewer's top-right corner.
 
+Other boards don't interfere: when several tabs or computers share a station, each
+viewer only reacts to scans, highlights and progress of its own BOM.
+
 To release it, click the badge, click a BOM row or the board in the viewer, or use
 **Unlock** next to the toggle in NextIntranet.
 

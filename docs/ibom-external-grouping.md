@@ -118,6 +118,11 @@ board doesn't have are counted and warned about once, never fatal.
   grouping, checkbox lock) goes through `repopulateBomTable()`, which re-applies the pinned ref, else
   the row highlighted just before (`highlightedFootprints[0]`). iBOM's `lastClicked` is *not* used:
   it is the last footprint clicked on the board and made the highlight jump to an older part.
+- **One board per event**: the station channel delivers every `ibom.*` event to every member,
+  whatever board it has open. NextIntranet and the bridge put `templateId` into each event
+  (highlight, barcode, sourced, sync, hover, unpin, grouping) and both sides drop events naming
+  another BOM — otherwise a second tab or computer on the same station moved the highlight or set
+  checkboxes on the wrong board. Events without `templateId` (older bridge copies) are accepted.
 - **Pin**: `ibom.highlight` / `ibom.barcode` with `pin: true` (sent by a production scan while
   "Lock iBOM to scanned part" is on) lock iBOM on that ref. While pinned, a capture-phase
   `mousemove` stop keeps hover over `#bombody` from re-highlighting rows (iBOM highlights on

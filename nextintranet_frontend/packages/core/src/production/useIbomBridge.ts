@@ -62,15 +62,29 @@ function buildCompletionRefsFromState(state: IbomStateResponse): IbomCompletionR
   return { sourced, placed };
 }
 
-function emitIbomSync(refs: IbomCompletionRefs): void {
+/**
+ * Every station member gets every ibom.* event, whatever board it has open — so each event
+ * names its BOM and the receivers drop events for another one.
+ */
+function withTemplate<T extends object>(payload: T, templateId: string | null): T & { templateId?: string } {
+  return templateId ? { ...payload, templateId } : payload;
+}
+
+/** True when the event names a different BOM than ours (events without a BOM are old clients: accepted). */
+function isForeignTemplate(payload: Record<string, unknown> | undefined, templateId: string | null): boolean {
+  const eventTemplateId = payload?.templateId;
+  return Boolean(templateId && typeof eventTemplateId === 'string' && eventTemplateId && eventTemplateId !== templateId);
+}
+
+function emitIbomSync(refs: IbomCompletionRefs, templateId: string): void {
   const client = getRealtimeClient();
   client.emit({
     type: IBOM_EVENT_TYPES.SYNC,
-    payload: { checkbox: 'Sourced', refs: refs.sourced },
+    payload: withTemplate({ checkbox: 'Sourced', refs: refs.sourced }, templateId),
   });
   client.emit({
     type: IBOM_EVENT_TYPES.SYNC,
-    payload: { checkbox: 'Placed', refs: refs.placed },
+    payload: withTemplate({ checkbox: 'Placed', refs: refs.placed }, templateId),
   });
 }
 
@@ -132,7 +146,7 @@ export function useIbomBridge(templateId: string | null): UseIbomBridgeReturn {
         completionRefs = buildCompletionRefsFromState(state);
         emitIbomGrouping(tid, state);
       }
-      emitIbomSync(completionRefs);
+      emitIbomSync(completionRefs, tid);
     } catch (err) {
       console.error('[ibom-bridge] sync error:', err);
     } finally {
@@ -159,6 +173,7 @@ export function useIbomBridge(templateId: string | null): UseIbomBridgeReturn {
     if (senderId && senderId === getRealtimeClient().getSenderId()) return;
 
     const payload = event.payload as Record<string, unknown>;
+    if (isForeignTemplate(payload, templateIdRef.current)) return;
 
     switch (event.type) {
       case IBOM_EVENT_TYPES.HOVER: {
@@ -247,7 +262,7 @@ export function useIbomBridge(templateId: string | null): UseIbomBridgeReturn {
       const client = getRealtimeClient();
       client.emit({
         type: IBOM_EVENT_TYPES.HIGHLIGHT,
-        payload: pin ? { ref, pin } : { ref },
+        payload: withTemplate(pin ? { ref, pin } : { ref }, templateIdRef.current),
       });
     },
     [],
@@ -266,7 +281,7 @@ export function useIbomBridge(templateId: string | null): UseIbomBridgeReturn {
       const client = getRealtimeClient();
       client.emit({
         type: IBOM_EVENT_TYPES.SOURCED,
-        payload: { checkbox: 'Sourced', ref, state },
+        payload: withTemplate({ checkbox: 'Sourced', ref, state }, templateIdRef.current),
       });
 
       const tid = templateIdRef.current;
@@ -291,7 +306,10 @@ export function useIbomBridge(templateId: string | null): UseIbomBridgeReturn {
       if (pin) setPinnedRef(ref);
       client.emit({
         type: IBOM_EVENT_TYPES.BARCODE,
-        payload: pin ? { ref, autoCheck, checkbox: 'Placed', pin } : { ref, autoCheck, checkbox: 'Placed' },
+        payload: withTemplate(
+          pin ? { ref, autoCheck, checkbox: 'Placed', pin } : { ref, autoCheck, checkbox: 'Placed' },
+          templateIdRef.current,
+        ),
       });
 
       if (autoCheck) {

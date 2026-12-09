@@ -2560,9 +2560,9 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
     if (ibomPinnedRef) return
     getRealtimeClient().emit({
       type: IBOM_EVENT_TYPES.HOVER,
-      payload: { refs, rowid, net: null },
+      payload: bomId ? { refs, rowid, net: null, templateId: bomId } : { refs, rowid, net: null },
     })
-  }, [ibomPinnedRef])
+  }, [bomId, ibomPinnedRef])
 
   const refreshScannerData = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ["production-bom", bomId] })

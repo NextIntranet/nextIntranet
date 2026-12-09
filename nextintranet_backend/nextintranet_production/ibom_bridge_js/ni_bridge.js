@@ -645,6 +645,7 @@
         refs: e.args.refs,
         net: e.args.net,
         rowid: e.args.rowid,
+        templateId: templateId,
       });
     });
 
@@ -677,6 +678,13 @@
   function handleIncoming(msg) {
     var type = msg.type;
     var payload = msg.payload || {};
+
+    // Everyone on the station gets every event, whatever board they have open. An event that
+    // names another BOM is not for us (events without one come from older clients: accepted).
+    if (templateId && payload.templateId && String(payload.templateId) !== String(templateId)) {
+      log("Ignoring " + type + " for another BOM:", payload.templateId);
+      return;
+    }
 
     switch (type) {
       case "ibom.highlight":
