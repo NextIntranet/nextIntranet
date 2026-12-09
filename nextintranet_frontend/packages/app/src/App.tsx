@@ -40,6 +40,11 @@ import { SupplierRelationPage } from './pages/SupplierRelationPage';
 import { ProductionPage } from './pages/ProductionPage';
 import { PutAwayPage } from './pages/PutAwayPage';
 import { ProductionBomPage } from './pages/ProductionBomPage';
+import { SalesOrdersPage } from './pages/SalesOrdersPage';
+import { SalesOrderDetailPage } from './pages/SalesOrderDetailPage';
+import { SalesCustomersPage } from './pages/SalesCustomersPage';
+import { SalesPriceListPage } from './pages/SalesPriceListPage';
+import { RequireSales } from './components/sales/RequireSales';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { Layout } from './components/Layout';
 import { RequirePermission } from './components/RequirePermission';
@@ -325,6 +330,14 @@ export function App() {
             path="production/:productId/bom/:bomId/:tab"
             element={<LegacyBomRedirect />}
           />
+          <Route path="sales" element={<Navigate to="/sales/order" replace />} />
+          <Route path="sales/order" element={<RequireSales><SalesOrdersPage /></RequireSales>} />
+          <Route path="sales/order/:id" element={<RequireSales><SalesOrderDetailPage /></RequireSales>} />
+          <Route path="sales/customer" element={<RequireSales><SalesCustomersPage /></RequireSales>} />
+          <Route path="sales/price-list" element={<RequireSales><SalesPriceListPage /></RequireSales>} />
+          {/* Seller profiles and number series are setup, not daily work: they live in Settings. */}
+          <Route path="sales/seller" element={<Navigate to="/settings#sales" replace />} />
+          <Route path="sales/number-series" element={<Navigate to="/settings#sales" replace />} />
           <Route
             path="user"
             element={

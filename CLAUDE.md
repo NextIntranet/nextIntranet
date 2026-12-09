@@ -24,7 +24,7 @@ Everything runs behind **nginx on port 9000**. The dev URL is `http://localhost:
 **Django apps**:
 - `nextintranet_backend` — core: User model, auth, middleware, WebSocket consumers
 - `nextintranet_warehouse` — components, packets, stock operations, locations, suppliers, inventory (stocktaking), reservations, purchases, labels, KiCad HTTP library, MCP server
-- `nextintranet_invoicing` — invoicing module
+- `nextintranet_invoicing` — sales orders ("zakázky"): sellers, customer address book, number series, price list, order items and expenses, issued quotes / proforma invoices / invoices (PDF via fpdf2), MCP tools; orders are a notes/attachments target (`invoicing.order`); permission area `sales`, UI under `/sales/*`; the module switch, seller profiles and number series are in Settings → Sales (`SalesSettings.enabled` closes the API, MCP tools and menu); currencies and rates come from the shared `nextintranet_warehouse.Currency` list (Settings → Currencies), price list items hold a price per currency (`CatalogItem.prices`) and optional extras (`CatalogItemOption`); a seller has several bank accounts (`SellerBankAccount`) and a document is never converted to the account's currency; an order has a responsible user (`Order.responsible`, only a `sales` admin may assign someone else) and a payment method from the presets in Settings → Sales (`PaymentMethod`, copied into the document snapshot); money received is a list of `DocumentPayment` rows, so a document can be paid in parts
 - `nextintranet_production` — production BOM / assembly
 - `nextintranet_plugins` — plugin registry and printer driver abstraction
 
@@ -86,6 +86,7 @@ Commit `package.json` and `pnpm-lock.yaml` together, otherwise Docker build fail
 - Use shadcn/ui, Radix, and TanStack Query before writing custom CSS or state.
 - Shared UI components live in `packages/ui`; shared logic/hooks in `packages/core`.
 - Notifications via `sonner` (success and error).
+- **PDFs open in the in-app viewer, not in a new tab.** Wherever the user asks to see a PDF (a generated document, a report, an uploaded file), call `usePdfViewer().viewPdf({ title, path | url })` from `packages/app/src/components/pdf/PdfViewer.tsx`. The modal shows the PDF inline and offers Print, Download and New tab itself, so a feature needs no separate buttons for those. `path` is an authenticated API endpoint, `url` a stored file; `isPdfFile()` tells whether an attachment qualifies.
 - Use `LocationParentSelect` (`packages/app/src/components/LocationParentSelect.tsx`) for hierarchical location picking.
 - URL paths use singular nouns (`/store/category`, not `/store/categories`).
 
@@ -106,7 +107,7 @@ Commit `package.json` and `pnpm-lock.yaml` together, otherwise Docker build fail
 
 ## MCP server
 
-- Exposed at `/mcp`, implemented in `nextintranet_warehouse/mcp_tools.py` (warehouse/inventory) and `nextintranet_production/mcp_tools.py` (production BOMs). Each app registers its toolsets via `apps.py` `ready()` → `mcp.py`.
+- Exposed at `/mcp`, implemented in `nextintranet_warehouse/mcp_tools.py` (warehouse/inventory), `nextintranet_production/mcp_tools.py` (production BOMs) and `nextintranet_invoicing/mcp_tools.py` (sales orders). Each app registers its toolsets via `apps.py` `ready()` → `mcp.py`.
 - Auth: `X-Service-Token` header (alias: `X-Application-Key`), scopes `mcp:read` / `mcp:write`.
 - After deploying MCP changes, restart **all** `web` replicas together — mixed versions cause intermittent `Unknown tool` errors.
 

@@ -1,5 +1,3 @@
-import matter from "gray-matter"
-
 export type DocumentationHeading = {
   level: number
   text: string
@@ -61,6 +59,25 @@ function moduleKeyForFile(filePath: string) {
   return entry ?? null
 }
 
+/**
+ * Splits the YAML front matter from the Markdown body. gray-matter cannot do it here:
+ * it needs Node's Buffer, which a browser does not have, and took the whole app down.
+ */
+function splitFrontMatter(raw: string): { data: Record<string, string>; content: string } {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw)
+  if (!match) {
+    return { data: {}, content: raw }
+  }
+  const data: Record<string, string> = {}
+  for (const line of match[1].split(/\r?\n/)) {
+    const pair = /^([A-Za-z_]+):\s*(.*)$/.exec(line)
+    if (pair) {
+      data[pair[1]] = pair[2].replace(/^["']|["']$/g, "")
+    }
+  }
+  return { data, content: raw.slice(match[0].length) }
+}
+
 export function getDocumentationPage(docPath: string) {
   const normalizedPath = docPath.replace(/^\/+|\/+$/g, "")
   const filePath = filePathFromDocPath(normalizedPath)
@@ -70,7 +87,7 @@ export function getDocumentationPage(docPath: string) {
   }
 
   const raw = markdownModules[moduleKey]
-  const parsed = matter(raw)
+  const parsed = splitFrontMatter(raw)
   const meta =
     documentationManifest.pages.find((page) => page.path === normalizedPath) ?? null
 

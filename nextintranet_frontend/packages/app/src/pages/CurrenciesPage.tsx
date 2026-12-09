@@ -84,14 +84,15 @@ export function CurrenciesPage({ embedded = false }: { embedded?: boolean } = {}
         <div className="space-y-1">
           <h1 className="text-2xl font-semibold text-foreground">Currencies</h1>
           <p className="text-sm text-muted-foreground">
-            Currencies selectable on purchases and their exchange rates.
+            Currencies selectable on purchases and in sales, and their exchange rates.
           </p>
         </div>
       )}
 
       <p className="text-sm text-muted-foreground">
         The rate is the value of 1 unit of the currency in the base currency
-        {baseCode ? ` (${baseCode})` : ""}.
+        {baseCode ? ` (${baseCode})` : ""}. Purchases and sales offer these currencies; sales uses the rates to convert
+        warehouse and price list prices into the currency of an order.
       </p>
 
       <div className="overflow-hidden rounded-lg border border-border/70">

@@ -47,7 +47,12 @@ const segmentTitleMap: Record<string, string> = {
   profile: "Profile",
   projects: "Projects",
   design: "Design Engineering",
-  sales: "Sales & Marketing",
+  sales: "Sales",
+  order: "Orders",
+  customer: "Customers",
+  seller: "Seller profiles",
+  "price-list": "Price list",
+  "number-series": "Number series",
   travel: "Travel",
   support: "Support",
 }
@@ -55,6 +60,9 @@ const segmentTitleMap: Record<string, string> = {
 const formatSegment = (segment: string) => {
   if (/^\d+$/.test(segment)) {
     return `#${segment}`
+  }
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(segment)) {
+    return `#${segment.slice(0, 8)}`
   }
 
   return segment

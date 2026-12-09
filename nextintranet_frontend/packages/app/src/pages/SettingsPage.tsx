@@ -12,6 +12,7 @@ import {
   Laptop,
   LayoutTemplate,
   type LucideIcon,
+  ReceiptText,
   RefreshCw,
   Tags,
 } from "lucide-react"
@@ -35,6 +36,8 @@ import { ServiceTokensPage } from "@/pages/ServiceTokensPage"
 import { SoftwareSettingsPage } from "@/pages/SoftwareSettingsPage"
 import { LabelTemplatesPage } from "@/pages/LabelTemplatesPage"
 import { CurrenciesPage } from "@/pages/CurrenciesPage"
+import { SalesSettingsPanel } from "@/components/sales/SalesSettingsPanel"
+import { hasAreaLevel, useMe } from "@/hooks/useMe"
 
 interface BrandingSettings {
   company_name: string
@@ -160,6 +163,8 @@ export function SettingsPage() {
     queryFn: () => apiFetch<UserMe>("/api/v1/me/"),
   })
   const canManageBranding = Boolean(me?.is_staff || me?.is_superuser)
+  const { data: currentUser } = useMe()
+  const canSeeSales = hasAreaLevel(currentUser, "sales", "read")
 
   const { data: branding } = useQuery({
     queryKey: ["branding-settings"],
@@ -373,13 +378,27 @@ export function SettingsPage() {
           id="currencies"
           icon={Coins}
           title="Currencies"
-          description="Currencies available on purchases and their exchange rates."
+          description="Currencies available on purchases and in sales, and their exchange rates."
           open={openSections.has("currencies")}
           onToggle={() => toggleSection("currencies")}
           registerRef={(el) => (sectionRefs.current["currencies"] = el)}
         >
           <CurrenciesPage embedded />
         </SettingsSection>
+
+        {canSeeSales && (
+          <SettingsSection
+            id="sales"
+            icon={ReceiptText}
+            title="Sales"
+            description="Turn the sales module on or off, and set up seller profiles and number series."
+            open={openSections.has("sales")}
+            onToggle={() => toggleSection("sales")}
+            registerRef={(el) => (sectionRefs.current["sales"] = el)}
+          >
+            <SalesSettingsPanel />
+          </SettingsSection>
+        )}
 
         <SettingsSection
           id="service-tokens"

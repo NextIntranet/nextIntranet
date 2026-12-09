@@ -7,6 +7,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { AttachmentLightbox } from "@/components/attachments/AttachmentLightbox"
+import { isPdfFile, usePdfViewer } from "@/components/pdf/PdfViewer"
 import { toSameOriginS3Url } from "@/lib/s3"
 import { NoteBody } from "./NoteBody"
 import { NoteEditor } from "./NoteEditor"
@@ -44,6 +45,7 @@ const formatWhen = (value: string) => {
 /** Generic markdown notes thread for any object registered in the backend notes registry. */
 export function NotesPanel({ target, targetId, readOnly = false, emptyText = "No notes yet.", onChanged }: NotesPanelProps) {
   const queryClient = useQueryClient()
+  const { viewPdf } = usePdfViewer()
   const queryKey = notesQueryKey(target, targetId)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [lightbox, setLightbox] = useState<{ noteId: string; index: number } | null>(null)
@@ -194,6 +196,13 @@ export function NotesPanel({ target, targetId, readOnly = false, emptyText = "No
                               href={toSameOriginS3Url(file.file_url) ?? undefined}
                               target="_blank"
                               rel="noreferrer"
+                              // A PDF opens in the in-app viewer; other files keep the plain link.
+                              onClick={(event) => {
+                                const url = toSameOriginS3Url(file.file_url)
+                                if (!isPdfFile(file) || !url || event.ctrlKey || event.metaKey) return
+                                event.preventDefault()
+                                viewPdf({ title: file.original_name, url, filename: file.original_name })
+                              }}
                               className="inline-flex items-center gap-1 rounded-md bg-background px-2 py-0.5 text-xs text-primary ring-1 ring-border hover:underline"
                             >
                               <Paperclip className="h-3 w-3" />

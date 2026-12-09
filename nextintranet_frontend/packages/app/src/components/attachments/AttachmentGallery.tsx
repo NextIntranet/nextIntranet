@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { toSameOriginS3Url } from "@/lib/s3"
 import { cn } from "@/lib/utils"
 import { formatFileSize, targetParams, type AttachmentItem } from "@/components/notes/types"
+import { isPdfFile, usePdfViewer } from "@/components/pdf/PdfViewer"
 import { AttachmentLightbox } from "./AttachmentLightbox"
 
 export const attachmentsQueryKey = (target: string, targetId: string) => ["attachments", target, targetId]
@@ -28,6 +29,7 @@ interface AttachmentGalleryProps {
  */
 export function AttachmentGallery({ target, targetId, readOnly = false, onChanged }: AttachmentGalleryProps) {
   const queryClient = useQueryClient()
+  const { viewPdf } = usePdfViewer()
   const inputRef = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null)
@@ -203,9 +205,26 @@ export function AttachmentGallery({ target, targetId, readOnly = false, onChange
             <li key={item.id} className="flex items-center gap-3 px-3 py-2 text-sm">
               <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
               <div className="min-w-0 flex-1">
-                <a href={toSameOriginS3Url(item.file_url) ?? undefined} target="_blank" rel="noreferrer" className="block truncate font-medium text-primary hover:underline">
-                  {item.original_name}
-                </a>
+                {isPdfFile(item) && item.file_url ? (
+                  <button
+                    type="button"
+                    className="block max-w-full truncate text-left font-medium text-primary hover:underline"
+                    onClick={() =>
+                      viewPdf({
+                        title: item.original_name,
+                        subtitle: item.caption || undefined,
+                        url: toSameOriginS3Url(item.file_url) ?? undefined,
+                        filename: item.original_name,
+                      })
+                    }
+                  >
+                    {item.original_name}
+                  </button>
+                ) : (
+                  <a href={toSameOriginS3Url(item.file_url) ?? undefined} target="_blank" rel="noreferrer" className="block truncate font-medium text-primary hover:underline">
+                    {item.original_name}
+                  </a>
+                )}
                 {editingId === item.id ? (
                   captionEditor(item)
                 ) : (

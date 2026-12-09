@@ -4,6 +4,7 @@ import { AppSidebar } from "@/components/AppSidebar"
 import { DocumentationSheetProvider } from "@/components/DocumentationSheetContext"
 import { GlobalHotkeys } from "@/components/GlobalHotkeys"
 import { HotkeysHelpDialog } from "@/components/HotkeysHelpDialog"
+import { PdfViewerProvider } from "@/components/pdf/PdfViewer"
 import { SiteHeader } from "@/components/SiteHeader"
 import { ThemeProvider } from "@/components/theme-provider"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
@@ -16,22 +17,24 @@ export function Layout() {
   return (
     <ThemeProvider defaultTheme="system" storageKey="vite-ui-theme">
       <DocumentationSheetProvider>
-        <HotkeysProvider>
-          <SidebarProvider className="bg-background">
-            <AppSidebar />
-            <SidebarInset>
-              <SiteHeader />
-              <div className="flex flex-1 flex-col gap-4 p-4 pt-0">
-                <Outlet />
-              </div>
-            </SidebarInset>
-            <HardwareScannerListener />
-            <QuickActionsFab />
-            <GlobalHotkeys />
-            <HotkeysHelpDialog />
-            <Toaster richColors />
-          </SidebarProvider>
-        </HotkeysProvider>
+        <PdfViewerProvider>
+          <HotkeysProvider>
+            <SidebarProvider className="bg-background">
+              <AppSidebar />
+              <SidebarInset>
+                <SiteHeader />
+                <div className="flex flex-1 flex-col gap-4 p-4 pt-0">
+                  <Outlet />
+                </div>
+              </SidebarInset>
+              <HardwareScannerListener />
+              <QuickActionsFab />
+              <GlobalHotkeys />
+              <HotkeysHelpDialog />
+              <Toaster richColors />
+            </SidebarProvider>
+          </HotkeysProvider>
+        </PdfViewerProvider>
       </DocumentationSheetProvider>
     </ThemeProvider>
   )

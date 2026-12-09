@@ -119,6 +119,14 @@ Production BOM tools (`nextintranet_production`) are registered on the same serv
 `update_bom`, `set_bom_line_component`, `lock_bom`, `finalize_bom`, `reserve_bom`, `unreserve_bom`,
 `request_bom_line`, `request_missing_bom_parts`, `transfer_bom_line` (write).
 
+Sales order tools (`nextintranet_invoicing`) are registered there too: `list_sellers`,
+`list_number_series`, `list_sales_payment_methods`, `list_customers`, `list_sales_catalog_items`, `list_sales_orders`,
+`get_sales_order`, `list_sales_documents` (read) and `create_customer`, `update_customer`,
+`create_sales_catalog_item`, `update_sales_catalog_item`, `create_sales_order`,
+`update_sales_order`, `set_sales_order_items`, `add_sales_order_expense`,
+`delete_sales_order_expense`, `issue_sales_document`, `mark_sales_document_paid`,
+`cancel_sales_document` (write).
+
 ### Write (`mcp:write` scope, includes all read tools)
 
 - `set_currency_rate` — create a currency or update its exchange rate
@@ -169,6 +177,40 @@ The whole ordering flow is available over MCP, in this order:
 
 Expected packets carry no stock (`count` 0) and derive `is_active=false`, so they never show up
 in inventory totals or location searches until they are stocked.
+
+## Sales orders
+
+Orders ("zakázky") are referenced by their UUID or by their number, e.g. `2026-001`.
+
+1. `list_customers` (or `create_customer`) — find the recipient.
+2. `create_sales_order` — creates a draft numbered by a number series (`series_id`, see
+   `list_number_series`; by default the one the seller used last). Pass `items` right away
+   or add them with `set_sales_order_items`. An item takes a `catalog_item_id` (price list,
+   see `list_sales_catalog_items`; `option_ids` adds the item's optional extras), a
+   `component_id` (warehouse) or a `name`, plus
+   `quantity`, `unit_price`, `discount_percent` and `vat_rate`. Prices are without VAT when
+   the seller is a VAT payer. The order's `currency` is one of `list_currencies`; price list
+   and warehouse prices are converted into it (`list_sales_catalog_items` with `currency`
+   shows the price an order would get).
+3. `add_sales_order_expense` — record what the job cost; `get_sales_order` returns the
+   totals and the margin.
+4. `issue_sales_document` with `doc_type` `quote`, `proforma` or `invoice`. The result has a
+   `pdf_url`. An invoice deducts the order's paid proformas. A further quote of the same
+   order is a new version of its first quote (`N20260001-2`) and replaces the earlier one. The document is paid to the
+   seller's bank account for the order's currency, else the default one (`bank_account_id`
+   picks another from `list_sellers`); the amount stays in the order's currency.
+5. `mark_sales_document_paid` — records a payment. Without `amount` the whole rest is paid;
+   with a smaller `amount` the document stays partly paid (`paid_amount`,
+   `remaining_amount`, `payments`). Paying the last open invoice in full moves the order
+   to `paid`.
+
+An order has a `payment_method` (a name or id from `list_sales_payment_methods`; the default
+one when empty), which its documents use unless `issue_sales_document` is given another, and
+a `responsible` user (a username; the acting user when empty).
+
+`update_sales_order` changes the header or the status; `cancel_sales_document` cancels a
+document while keeping its number. Seller profiles, number series and the files attached
+to an order are managed in the UI only.
 
 ## Print queue
 

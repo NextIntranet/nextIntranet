@@ -1,9 +1,7 @@
-import { useState } from "react"
-import { FileDown, Loader2 } from "lucide-react"
-import { toast } from "sonner"
+import { FileText } from "lucide-react"
 
+import { usePdfViewer } from "@/components/pdf/PdfViewer"
 import { Button } from "@/components/ui/button"
-import { downloadAuthed } from "@/lib/download"
 
 export type BomExportKind = "overview" | "bom" | "sourcing" | "production" | "finalize"
 
@@ -14,22 +12,22 @@ interface ExportPdfButtonProps {
   variant?: "outline" | "ghost" | "secondary" | "default"
 }
 
-/** Downloads one of the BOM series PDF reports (`templates/<id>/export/<kind>/`). */
+/**
+ * Shows one of the BOM series PDF reports (`templates/<id>/export/<kind>/`) in the in-app
+ * PDF viewer, from where it can be printed or downloaded.
+ */
 export function ExportPdfButton({ bomId, kind, label = "Export PDF", variant = "outline" }: ExportPdfButtonProps) {
-  const [busy, setBusy] = useState(false)
-  const run = async () => {
-    setBusy(true)
-    try {
-      await downloadAuthed(`/api/v1/production/templates/${bomId}/export/${kind}/`, `${kind}.pdf`)
-    } catch {
-      toast.error("Failed to generate the PDF.")
-    } finally {
-      setBusy(false)
-    }
-  }
+  const { viewPdf } = usePdfViewer()
   return (
-    <Button type="button" variant={variant} size="sm" onClick={() => void run()} disabled={busy}>
-      {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <FileDown className="mr-1.5 h-4 w-4" />}
+    <Button
+      type="button"
+      variant={variant}
+      size="sm"
+      onClick={() =>
+        viewPdf({ title: label, path: `/api/v1/production/templates/${bomId}/export/${kind}/`, filename: `${kind}.pdf` })
+      }
+    >
+      <FileText className="mr-1.5 h-4 w-4" />
       {label}
     </Button>
   )

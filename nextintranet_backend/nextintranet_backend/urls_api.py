@@ -38,6 +38,7 @@ from graphene_django.views import GraphQLView
 from nextintranet_warehouse import urls_api as warehouse_api_urls
 from nextintranet_warehouse.views import kicad as kicadViews
 from nextintranet_production import urls_api as production_api_urls
+from nextintranet_invoicing import urls_api as invoicing_api_urls
 
 
 CoreRouter = DefaultRouter()
@@ -74,6 +75,7 @@ urlpatterns = [
     path('v1/core/', include(CoreRouter.urls)),
     path('v1/store/', include(warehouse_api_urls)),
     path('v1/production/', include(production_api_urls)),
+    path('v1/invoicing/', include(invoicing_api_urls)),
     path('v1/graphql/', GraphQLView.as_view(graphiql=True, schema=schema), name='graphql'),
 
     path('v1/setting/branding/', BrandingSettingsView.as_view(), name='api_setting_branding'),
