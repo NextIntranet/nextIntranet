@@ -117,7 +117,12 @@ without this key.
 Production BOM tools (`nextintranet_production`) are registered on the same server:
 `list_boms`, `get_bom`, `get_bom_availability`, `list_productions`, `get_production` (read) and
 `update_bom`, `set_bom_line_component`, `lock_bom`, `finalize_bom`, `reserve_bom`, `unreserve_bom`,
-`request_bom_line`, `request_missing_bom_parts`, `transfer_bom_line` (write).
+`request_bom_line`, `request_missing_bom_parts`, `transfer_bom_line`,
+`import_bom_netlist_from_url`, `set_bom_ibom_from_url` (write).
+
+The two import tools take an HTTPS link, and the server downloads the file itself (up to 25 MB),
+so a netlist or a multi-megabyte iBOM page never has to pass through the conversation. Give a
+direct link to the raw file, e.g. a raw GitHub URL or a KiBot output.
 
 Sales order tools (`nextintranet_invoicing`) are registered there too: `list_sellers`,
 `list_number_series`, `list_sales_payment_methods`, `list_customers`, `list_sales_catalog_items`, `list_sales_orders`,
