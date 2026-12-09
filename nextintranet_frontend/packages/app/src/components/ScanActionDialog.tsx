@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { apiFetch } from "@nextintranet/core"
-import { AlertTriangle, Loader2 } from "lucide-react"
+import { AlertTriangle, ChevronRight, Loader2 } from "lucide-react"
 
 import {
   Dialog,
@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { cn } from "@/lib/utils"
 
 export type ScanOperation = "FIND" | "SOURCED" | "PLACED"
@@ -71,8 +72,11 @@ type ScanActionDialogProps = {
   defaultOperation: ScanOperation
   homePath?: string | null
   isPending?: boolean
-  /** Commit a Source/Place. `barcode` is the scanned code or a chosen bag id. */
-  onCommit: (operation: "SOURCED" | "PLACED", qty: number, barcode: string) => void
+  /**
+   * Commit a Source/Place. `barcode` is the scanned code or a chosen bag id. `bagCountAfter`
+   * (Place only, optional) is what the operator counted in that bag after placing.
+   */
+  onCommit: (operation: "SOURCED" | "PLACED", qty: number, barcode: string, bagCountAfter?: number | null) => void
   /** Find = just keep the focused row, no commit. */
   onFind: () => void
   onClose: () => void
@@ -90,6 +94,8 @@ export function ScanActionDialog({
   const open = Boolean(target)
   const [operation, setOperation] = useState<ScanOperation>(defaultOperation)
   const [qtyInput, setQtyInput] = useState("1")
+  const [bagCountOpen, setBagCountOpen] = useState(false)
+  const [bagCountInput, setBagCountInput] = useState("")
 
   const remaining = useMemo(() => {
     if (!target) return 0
@@ -100,6 +106,8 @@ export function ScanActionDialog({
   useEffect(() => {
     if (!target) return
     setOperation(target.operation ?? defaultOperation)
+    setBagCountOpen(false)
+    setBagCountInput("")
   }, [target, defaultOperation])
 
   const { data, isLoading } = useQuery<PacketItem[] | Paginated<PacketItem>>({
@@ -152,6 +160,15 @@ export function ScanActionDialog({
   const exceedsBag =
     operation !== "FIND" && scannedBagCount !== null && Number.isFinite(enteredQty) && enteredQty > scannedBagCount
 
+  // What NextIntranet will expect in the scanned bag once this placement is booked.
+  const expectedBagCount =
+    scannedBagCount !== null && Number.isFinite(enteredQty) ? scannedBagCount - enteredQty : null
+  const bagCountEntered = bagCountInput.trim() !== ""
+  const bagCount = Number(bagCountInput)
+  const bagCountValid = !bagCountEntered || (Number.isFinite(bagCount) && bagCount >= 0)
+  const bagCountDifference =
+    bagCountEntered && bagCountValid && expectedBagCount !== null ? bagCount - expectedBagCount : null
+
   const scannedBagRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     if (!open) return
@@ -170,6 +187,14 @@ export function ScanActionDialog({
     }
     const qty = Number(qtyInput)
     if (!Number.isFinite(qty) || qty <= 0) return
+    if (operation === "PLACED" && bagCountEntered) {
+      if (!bagCountValid) {
+        setBagCountOpen(true)
+        return
+      }
+      onCommit(operation, qty, barcode, bagCount)
+      return
+    }
     onCommit(operation, qty, barcode)
   }
 
@@ -325,6 +350,62 @@ export function ScanActionDialog({
             </div>
           ) : null}
         </div>
+
+        {operation === "PLACED" ? (
+          <Collapsible
+            open={bagCountOpen}
+            onOpenChange={setBagCountOpen}
+            className="rounded-md border border-border/60"
+          >
+            <CollapsibleTrigger className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm font-medium hover:bg-accent/50">
+              <ChevronRight className={cn("h-4 w-4 shrink-0 transition-transform", bagCountOpen && "rotate-90")} />
+              <span className="flex-1">Count the bag after placing</span>
+              <span className="text-xs font-normal text-muted-foreground">
+                {bagCountEntered && bagCountValid ? `${formatQty(bagCount)} pcs left` : "optional"}
+              </span>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="space-y-2 border-t border-border/60 px-3 py-2">
+              <label className="grid gap-1">
+                <span className="text-sm text-foreground">Pieces left in the bag</span>
+                <Input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={bagCountInput}
+                  placeholder={expectedBagCount !== null ? `Expected ${formatQty(expectedBagCount)}` : "Count"}
+                  className={cn(!bagCountValid && "border-rose-400 focus-visible:ring-rose-400")}
+                  onChange={(e) => setBagCountInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault()
+                      commit(target.barcode)
+                    }
+                  }}
+                />
+              </label>
+              {bagCountDifference !== null && Math.abs(bagCountDifference) > 1e-9 ? (
+                <div
+                  className={cn(
+                    "rounded-md px-2 py-1 text-xs",
+                    bagCountDifference < 0
+                      ? "bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+                      : "bg-sky-50 text-sky-900 dark:bg-sky-950/40 dark:text-sky-200",
+                  )}
+                >
+                  {bagCountDifference < 0
+                    ? `${formatQty(-bagCountDifference)} pcs fewer than expected — booked as a service withdrawal.`
+                    : `${formatQty(bagCountDifference)} pcs more than expected — booked as an adjustment.`}
+                </div>
+              ) : bagCountDifference !== null ? (
+                <div className="text-xs text-emerald-700 dark:text-emerald-400">Matches the expected count.</div>
+              ) : null}
+              <p className="text-xs text-muted-foreground">
+                Sets the bag you place from to this count. A difference from what NextIntranet expects is booked as
+                its own operation on the bag. Leave empty to skip.
+              </p>
+            </CollapsibleContent>
+          </Collapsible>
+        ) : null}
 
         <DialogFooter className="gap-2">
           <Button type="button" variant="outline" onClick={onClose}>

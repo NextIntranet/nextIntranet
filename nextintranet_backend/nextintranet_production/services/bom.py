@@ -145,6 +145,45 @@ def consume_for_placed_scan(scan, template, line, packet: Packet | None, user) -
     return operation
 
 
+def correct_bag_count_after_placement(
+    scan, template, line, packet: Packet, counted: float, user
+) -> StockOperation | None:
+    """Set the bag to the count the operator found in it right after placing.
+
+    The difference to the computed count is booked as its own operation, so the history
+    shows both what placement took and what the count corrected: a `service` withdrawal
+    when fewer parts are left than expected (spilled, lost, mis-counted), an `adjust`
+    when more are. Nothing is booked when the count matches. Undoing the placement does
+    not revert it: the count was true at the time it was taken.
+    """
+    packet.refresh_from_db()
+    expected = safe_float(packet.count)
+    difference = safe_float(counted) - expected
+    if abs(difference) < 1e-9:
+        return None
+    return StockOperation.objects.create(
+        packet=packet,
+        reference=template.id,
+        operation_type="service" if difference < 0 else "adjust",
+        quantity=difference,
+        relative_quantity=True,
+        unit_price=float(packet.itemValue) if packet.itemValue is not None else None,
+        description=(
+            f"Count after production placement: {template.name} / "
+            f"{line.ref_group or line.value or line.id} — {counted:g} in the bag, {expected:g} expected"
+        ),
+        metadata={
+            "production_id": str(template.id),
+            "line_id": str(line.id),
+            "scan_id": str(scan.id),
+            "counted": safe_float(counted),
+            "expected": expected,
+            "count_correction": True,
+        },
+        author=user,
+    )
+
+
 def revert_placed_scan_stock(scan, user) -> StockOperation | None:
     """Return the stock a placed scan deducted, keeping the ledger row as evidence.
 

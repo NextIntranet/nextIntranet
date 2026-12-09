@@ -130,6 +130,16 @@ Scans can be undone (`undo-last-scan`) or removed individually.
     sourced right away (its content, at most what the line still needs), with no
     quantity popup.
   - **Count** — you take an exact number of pieces out; a popup asks for the quantity.
+- **Count the bag after placing** — the Place popup has a collapsible section at the
+  bottom where you can enter how many pieces are left in the bag once you have placed.
+  The bag is set to that count. If it differs from what NextIntranet expected, the
+  difference is booked as its own stock operation on the bag:
+  - fewer pieces than expected — a **service withdrawal**;
+  - more pieces than expected — an **adjustment**.
+
+  Leave it empty to skip the count. The expected number is shown for the scanned bag;
+  if you pick another bag with **Use**, the count applies to that bag. Undoing the
+  placement returns the placed parts but keeps the correction.
 - **Finished lines** — the **Sourced/Placed** filter (*In place*, *At end*, *Hidden*)
   follows the scanner mode: in Source mode a line is finished once it is fully sourced,
   in Find and Place mode once it is fully placed.

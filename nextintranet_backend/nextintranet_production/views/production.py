@@ -87,6 +87,7 @@ from nextintranet_production.services.bom import (
     line_locations as _line_locations,
     recalculate_scan_totals as _recalculate_scan_totals,
     consume_for_placed_scan as _consume_for_placed_scan,
+    correct_bag_count_after_placement as _correct_bag_count_after_placement,
     revert_placed_scan_stock as _revert_placed_scan_stock,
     merge_lines as _merge_lines,
     assign_component_to_refs as _assign_component_to_refs,
@@ -1435,6 +1436,20 @@ class TemplateViewSet(viewsets.ModelViewSet):
         if not barcode:
             return Response({"error": "barcode is required."}, status=status.HTTP_400_BAD_REQUEST)
 
+        # Optional, PLACED only: what the operator counted in the bag right after placing.
+        bag_count_after = None
+        raw_bag_count = request.data.get("bag_count_after")
+        if mode == "PLACED" and raw_bag_count not in (None, ""):
+            try:
+                bag_count_after = float(raw_bag_count)
+            except (TypeError, ValueError):
+                bag_count_after = -1.0
+            if not (bag_count_after >= 0):  # also rejects NaN
+                return Response(
+                    {"error": "bag_count_after must be a number of 0 or more."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
         resolved = _resolve_barcode(barcode)
         if not resolved:
             return Response(
@@ -1568,6 +1583,26 @@ class TemplateViewSet(viewsets.ModelViewSet):
                 "packet_count_after": count_after,
                 "negative": count_after < 0,
             }
+            if bag_count_after is not None:
+                correction = _correct_bag_count_after_placement(
+                    scan=scan,
+                    template=template,
+                    line=line,
+                    packet=operation.packet,
+                    counted=bag_count_after,
+                    user=actor_from_request(request),
+                )
+                operation.packet.refresh_from_db()
+                count_after = _safe_float(operation.packet.count)
+                stock_info.update(
+                    {
+                        "expected_count": stock_info["packet_count_after"],
+                        "packet_count_after": count_after,
+                        "negative": count_after < 0,
+                        "correction": _safe_float(correction.quantity) if correction else 0.0,
+                        "correction_type": correction.operation_type if correction else None,
+                    }
+                )
 
         station = {
             key: value
