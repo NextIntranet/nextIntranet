@@ -150,10 +150,9 @@ def correct_bag_count_after_placement(
 ) -> StockOperation | None:
     """Set the bag to the count the operator found in it right after placing.
 
-    The difference to the computed count is booked as its own operation, so the history
-    shows both what placement took and what the count corrected: a `service` withdrawal
-    when fewer parts are left than expected (spilled, lost, mis-counted), an `adjust`
-    when more are. Nothing is booked when the count matches. Undoing the placement does
+    The difference to the computed count is booked as its own `adjust` operation (plus or
+    minus), so the history shows both what placement took and what the count corrected.
+    Nothing is booked when the count matches. Undoing the placement does
     not revert it: the count was true at the time it was taken.
     """
     packet.refresh_from_db()
@@ -164,7 +163,7 @@ def correct_bag_count_after_placement(
     return StockOperation.objects.create(
         packet=packet,
         reference=template.id,
-        operation_type="service" if difference < 0 else "adjust",
+        operation_type="adjust",
         quantity=difference,
         relative_quantity=True,
         unit_price=float(packet.itemValue) if packet.itemValue is not None else None,

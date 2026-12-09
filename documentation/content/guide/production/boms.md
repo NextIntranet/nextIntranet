@@ -133,10 +133,7 @@ Scans can be undone (`undo-last-scan`) or removed individually.
 - **Count the bag after placing** — the Place popup has a collapsible section at the
   bottom where you can enter how many pieces are left in the bag once you have placed.
   The bag is set to that count. If it differs from what NextIntranet expected, the
-  difference is booked as its own stock operation on the bag:
-  - fewer pieces than expected — a **service withdrawal**;
-  - more pieces than expected — an **adjustment**.
-
+  difference (fewer or more pieces) is booked on the bag as a **stock adjustment**.
   Leave it empty to skip the count. The expected number is shown for the scanned bag;
   if you pick another bag with **Use**, the count applies to that bag. Undoing the
   placement returns the placed parts but keeps the correction.

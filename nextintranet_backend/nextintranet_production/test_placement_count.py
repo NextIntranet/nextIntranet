@@ -34,7 +34,7 @@ class PlacementBagCountTests(TestCase):
     def corrections(self):
         return StockOperation.objects.filter(packet=self.packet, metadata__count_correction=True)
 
-    def test_fewer_left_is_a_service_withdrawal(self):
+    def test_fewer_left_is_a_negative_adjustment(self):
         response = self.place(4, bag_count_after=5)
 
         self.assertEqual(response.status_code, 200, response.content)
@@ -42,9 +42,9 @@ class PlacementBagCountTests(TestCase):
         self.assertEqual(stock["expected_count"], 6.0)
         self.assertEqual(stock["packet_count_after"], 5.0)
         self.assertEqual(stock["correction"], -1.0)
-        self.assertEqual(stock["correction_type"], "service")
+        self.assertEqual(stock["correction_type"], "adjust")
         correction = self.corrections().get()
-        self.assertEqual(correction.operation_type, "service")
+        self.assertEqual(correction.operation_type, "adjust")
         self.assertEqual(correction.quantity, -1.0)
         self.assertEqual(correction.metadata["scan_id"], response.data["scan_id"])
         self.packet.refresh_from_db()

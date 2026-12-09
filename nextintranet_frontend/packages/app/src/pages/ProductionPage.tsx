@@ -189,7 +189,7 @@ type ScanStockInfo = {
   /** Set when the operator counted the bag after placing. */
   expected_count?: number
   correction?: number
-  correction_type?: "service" | "adjust" | null
+  correction_type?: "adjust" | null
 }
 
 type ScanMode = "FIND" | "SOURCED" | "PLACED"
@@ -450,8 +450,8 @@ const reportScanStock = (stock: ScanStockInfo | undefined, fallback = "Scan save
   if (stock.correction) {
     message +=
       stock.correction < 0
-        ? ` (counted: ${formatQty(-stock.correction)} fewer than expected, booked as service withdrawal)`
-        : ` (counted: ${formatQty(stock.correction)} more than expected, booked as adjustment)`
+        ? ` (counted: ${formatQty(-stock.correction)} fewer than expected, stock adjusted)`
+        : ` (counted: ${formatQty(stock.correction)} more than expected, stock adjusted)`
   }
   if (stock.negative) {
     toast.error(`${message} (bag is now negative)`)

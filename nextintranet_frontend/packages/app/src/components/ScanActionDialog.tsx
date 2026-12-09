@@ -393,15 +393,15 @@ export function ScanActionDialog({
                   )}
                 >
                   {bagCountDifference < 0
-                    ? `${formatQty(-bagCountDifference)} pcs fewer than expected — booked as a service withdrawal.`
-                    : `${formatQty(bagCountDifference)} pcs more than expected — booked as an adjustment.`}
+                    ? `${formatQty(-bagCountDifference)} pcs fewer than expected — booked as a stock adjustment.`
+                    : `${formatQty(bagCountDifference)} pcs more than expected — booked as a stock adjustment.`}
                 </div>
               ) : bagCountDifference !== null ? (
                 <div className="text-xs text-emerald-700 dark:text-emerald-400">Matches the expected count.</div>
               ) : null}
               <p className="text-xs text-muted-foreground">
                 Sets the bag you place from to this count. A difference from what NextIntranet expects is booked as
-                its own operation on the bag. Leave empty to skip.
+                a stock adjustment on the bag. Leave empty to skip.
               </p>
             </CollapsibleContent>
           </Collapsible>
