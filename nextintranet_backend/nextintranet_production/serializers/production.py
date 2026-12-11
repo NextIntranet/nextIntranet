@@ -145,9 +145,17 @@ class TemplateSerializer(StockWarehouseMixin, serializers.ModelSerializer):
             'ibom_url', 'ibom_file', 'ibom_file_url', 'ibom_updated_at',
             'production_checkpoint', 'locked_at', 'locked_by',
             'stock_warehouse', 'stock_warehouse_name', 'reserved', 'reserved_at', 'reserved_by',
-            'components', 'components_count', 'created_at'
+            'components', 'components_count', 'outputs', 'created_at'
         ]
         read_only_fields = ['reserved_at', 'reserved_by']
+
+    outputs = serializers.SerializerMethodField()
+
+    def get_outputs(self, obj):
+        from nextintranet_production.serializers.assembly import ProductionOutputSerializer
+
+        outputs = obj.outputs.select_related('component', 'packet__location', 'author')
+        return ProductionOutputSerializer(outputs, many=True).data
     
     def get_components_count(self, obj):
         return obj.components.count()
@@ -259,12 +267,13 @@ class ProductionSerializer(serializers.ModelSerializer):
     component_reference_detail = ComponentSerializer(source='component_reference', read_only=True)
     templates_count = serializers.SerializerMethodField()
     realizations_count = serializers.SerializerMethodField()
+    component_reference_name = serializers.CharField(source='component_reference.name', read_only=True, default=None)
     
     class Meta:
         model = Production
         fields = [
             'id', 'name', 'description', 'folder', 'folder_name',
-            'link', 'component_reference', 'component_reference_detail',
+            'link', 'component_reference', 'component_reference_detail', 'component_reference_name',
             'templates', 'templates_count', 'realizations', 'realizations_count',
             'created_at'
         ]

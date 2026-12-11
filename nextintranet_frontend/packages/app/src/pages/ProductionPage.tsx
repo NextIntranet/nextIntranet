@@ -67,6 +67,9 @@ import { PacketSelectSheet, type PacketLineProgress, type PacketSelectItem } fro
 import { ScanActionDialog, type ScanActionTarget } from "@/components/ScanActionDialog"
 import { Input } from "@/components/ui/input"
 import { ProductionTree } from "@/components/production/ProductionTree"
+import { AssemblyGuidesCard } from "@/components/assembly/AssemblyGuidesCard"
+import { SeriesOutputPanel } from "@/components/assembly/ProductOutputPanel"
+import { ComponentAsyncSelect } from "@/components/ComponentAsyncSelect"
 import { ExportPdfButton } from "@/components/production/ExportPdfButton"
 import { ProductionOverviewTab, bomSummaryQueryKey } from "@/components/production/ProductionOverviewTab"
 import { hasAreaLevel, useMe } from "@/hooks/useMe"
@@ -251,6 +254,8 @@ type ProductDetail = {
   name: string
   description?: string | null
   folder?: string | null
+  component_reference?: string | null
+  component_reference_name?: string | null
   templates: BomItem[]
 }
 
@@ -3388,6 +3393,17 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                             })
                           }
                         />
+                        <label className="text-sm font-medium text-foreground">Warehouse item (finished product)</label>
+                        <ComponentAsyncSelect
+                          value={productDetail.component_reference || null}
+                          onChange={(id) =>
+                            updateProductMutation.mutate({ component_reference: id || null })
+                          }
+                          placeholder="Item that finished products are booked as"
+                        />
+                        <p className="text-xs text-muted-foreground">
+                          Finished boards and assembled products go into the warehouse as this item.
+                        </p>
                       </div>
                       <div className="flex items-start">
                         <Button
@@ -3474,6 +3490,8 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                       )}
                     </CardContent>
                   </Card>
+
+                  <AssemblyGuidesCard productId={productDetail.id} />
                 </>
               ) : null}
 
@@ -5112,6 +5130,12 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                               </p>
                             ) : null}
 
+                            <SeriesOutputPanel
+                              bomId={selectedBom.id}
+                              productComponent={productDetail.component_reference ?? null}
+                              qtyPlanned={selectedBom.qty_planned}
+                              isTemplateSeries={isTemplateSeries}
+                            />
                             <div className="flex flex-wrap items-center gap-2">
                               <Button onClick={() => printMutation.mutate()} disabled={printMutation.isPending}>
                                 Print A4 (queue)

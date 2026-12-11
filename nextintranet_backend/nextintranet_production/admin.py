@@ -101,3 +101,46 @@ class TemplateComponentScanAdmin(admin.ModelAdmin):
     list_filter = ['mode', 'template', 'created_at']
     search_fields = ['template__name', 'template_component__value', 'barcode', 'resolved_component__name']
     autocomplete_fields = ['template', 'template_component', 'resolved_component']
+
+
+from .models import AssemblyGuide, AssemblyGuideFile, AssemblyRun, AssemblyRunPart, AssemblyRunStep, ProductionOutput
+
+
+class AssemblyGuideFileInline(admin.TabularInline):
+    model = AssemblyGuideFile
+    extra = 0
+
+
+@admin.register(AssemblyGuide)
+class AssemblyGuideAdmin(admin.ModelAdmin):
+    list_display = ['name', 'production', 'version', 'status', 'created_at']
+    list_filter = ['status']
+    search_fields = ['name', 'production__name']
+    inlines = [AssemblyGuideFileInline]
+
+
+class AssemblyRunStepInline(admin.TabularInline):
+    model = AssemblyRunStep
+    extra = 0
+    fields = ['position', 'title', 'status', 'completed_at', 'completed_by']
+    readonly_fields = fields
+
+
+@admin.register(AssemblyRun)
+class AssemblyRunAdmin(admin.ModelAdmin):
+    list_display = ['name', 'production', 'guide', 'qty', 'status', 'created_at']
+    list_filter = ['status']
+    search_fields = ['name', 'production__name', 'guide__name']
+    inlines = [AssemblyRunStepInline]
+
+
+@admin.register(AssemblyRunPart)
+class AssemblyRunPartAdmin(admin.ModelAdmin):
+    list_display = ['ref', 'component', 'qty_per_unit', 'run', 'step']
+    raw_id_fields = ['component', 'packet', 'stock_operation', 'run', 'step']
+
+
+@admin.register(ProductionOutput)
+class ProductionOutputAdmin(admin.ModelAdmin):
+    list_display = ['component', 'quantity', 'production', 'template', 'assembly_run', 'reverted_at', 'created_at']
+    raw_id_fields = ['component', 'packet', 'stock_operation', 'template', 'assembly_run', 'production']

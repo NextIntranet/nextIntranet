@@ -16,6 +16,8 @@ type MarkdownViewProps = {
   urlTransform?: UrlTransform
   /** Render a link yourself; return `undefined` to fall back to the default link handling. */
   renderLink?: (href: string | undefined, children: ReactNode) => ReactNode | undefined
+  /** Render an image yourself; return `undefined` to fall back to a plain <img>. */
+  renderImage?: (src: string | undefined, alt: string | undefined) => ReactNode | undefined
 }
 
 export function MarkdownView({
@@ -24,6 +26,7 @@ export function MarkdownView({
   onDocumentationNavigate,
   urlTransform,
   renderLink,
+  renderImage,
 }: MarkdownViewProps) {
   return (
     <div
@@ -61,6 +64,12 @@ export function MarkdownView({
           ],
         ]}
         components={{
+          img: ({ src, alt, ...props }) => {
+            const source = typeof src === "string" ? src : undefined
+            const custom = renderImage?.(source, alt)
+            if (custom !== undefined) return <>{custom}</>
+            return <img src={source} alt={alt} {...props} />
+          },
           a: ({ href, children, ...props }) => {
             const custom = renderLink?.(href, children)
             if (custom !== undefined) return custom

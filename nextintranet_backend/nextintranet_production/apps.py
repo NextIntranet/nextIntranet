@@ -16,6 +16,8 @@ class NextintranetProductionConfig(AppConfig):
 
         from nextintranet_backend.notes_registry import register_target
 
-        from .models import Template
+        from .models import AssemblyRun, AssemblyRunStep, Template
 
         register_target('production.template', Template, module='manufacturing')
+        register_target('production.assembly_run', AssemblyRun, module='manufacturing')
+        register_target('production.assembly_step', AssemblyRunStep, module='manufacturing')

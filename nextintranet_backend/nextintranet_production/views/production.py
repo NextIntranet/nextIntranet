@@ -1762,6 +1762,44 @@ class TemplateViewSet(viewsets.ModelViewSet):
             }
         )
 
+    @action(detail=True, methods=["get", "post"], url_path="stock-output")
+    def stock_output(self, request, pk=None):
+        """Book finished boards of this series into the warehouse (GET lists what was booked)."""
+        from nextintranet_production.serializers.assembly import ProductionOutputSerializer
+        from nextintranet_production.services import assembly as assembly_svc
+
+        template = self.get_object()
+        if request.method == "GET":
+            outputs = template.outputs.select_related("component", "packet__location", "author")
+            return Response(ProductionOutputSerializer(outputs, many=True).data)
+        if template.series_kind == "template":
+            return Response(
+                {"error": "Only a working series produces boards."}, status=status.HTTP_409_CONFLICT
+            )
+        try:
+            component = assembly_svc.resolve_output_component(
+                request.data.get("component"), template.production.component_reference
+            )
+            location = assembly_svc.resolve_location(request.data.get("location"))
+            quantity = request.data.get("quantity")
+            quantity = float(quantity) if quantity not in (None, "") else float(template.qty_planned)
+            cost = assembly_svc.template_material_cost(template)
+            output = assembly_svc.stock_output(
+                production=template.production,
+                component=component,
+                location=location,
+                quantity=quantity,
+                unit_price=(cost / template.qty_planned) if cost and template.qty_planned else None,
+                template=template,
+                user=request.user,
+                note=request.data.get("note") or "",
+            )
+        except (TypeError, ValueError):
+            return Response({"error": "quantity must be a number."}, status=status.HTTP_400_BAD_REQUEST)
+        except assembly_svc.AssemblyError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(ProductionOutputSerializer(output).data, status=status.HTTP_201_CREATED)
+
     @action(detail=True, methods=["post"], url_path="print-a4")
     def print_a4(self, request, pk=None):
         template = self.get_object()
