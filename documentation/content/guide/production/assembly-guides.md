@@ -54,6 +54,15 @@ not uploaded.
 **New build** on a guide asks for the number of units and opens the build page. The build
 keeps a copy of the guide as it was when it started, so later edits do not change it.
 
+The **Material** card above the steps lists what the build needs, what it has taken and
+what is available. **Reserve** holds the parts of all pending steps in the chosen warehouse,
+so other builds and BOMs see them as reserved; a step that is done or skipped, and a finished
+or cancelled build, releases its hold. **Request missing parts** files purchase requests for
+what the warehouse cannot cover (calling it again updates the open requests).
+
+**Traveler PDF** in the header prints the build for the bench: material list, every step with
+a checkbox, photos, who finished it and lines for handwritten notes.
+
 For each step:
 
 - **Done — take parts from stock** marks the step done and books its parts out of the
@@ -72,7 +81,7 @@ item at the chosen storage position, with an *add* stock operation for the built
 Its unit price is the material the build took from stock divided by the number of units.
 **Finish without stocking** closes the build without booking anything.
 
-A booked output can be **taken back** (the operation is zeroed); after that a finished
+**Label** next to a booked output adds its packet to a print queue. A booked output can be **taken back** (the operation is zeroed); after that a finished
 build can be reopened.
 
 ## PCB series end in the warehouse too
