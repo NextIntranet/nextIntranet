@@ -5,6 +5,7 @@ import { apiFetch } from "@nextintranet/core"
 import { toast } from "sonner"
 import { PackageCheck, Undo2 } from "lucide-react"
 
+import { AddToQueueAction } from "@/components/AddToQueueAction"
 import { ComponentAsyncSelect } from "@/components/ComponentAsyncSelect"
 import { LocationParentSelect } from "@/components/LocationParentSelect"
 import { targetLocationTree, type TargetLocationNode } from "@/components/RequestComponentSheet"
@@ -161,10 +162,13 @@ export function OutputList({ outputs, invalidateKeys }: { outputs: ProductionOut
           </span>
           {output.note ? <span className="w-full text-xs text-muted-foreground">{output.note}</span> : null}
           {!output.reverted_at ? (
+            <AddToQueueAction targetType="packet" targetId={output.packet} buttonLabel="Label" className="ml-auto" />
+          ) : null}
+          {!output.reverted_at ? (
             <Button
               variant="ghost"
               size="sm"
-              className="ml-auto h-7"
+              className="h-7"
               disabled={revert.isPending}
               onClick={() => {
                 if (window.confirm("Take these products back out of the warehouse?")) revert.mutate(output.id)

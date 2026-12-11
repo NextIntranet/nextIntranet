@@ -1,13 +1,16 @@
 """Downloadable PDF reports for one BOM series (Template), one per page tab."""
+import io
 import re
 
+from PIL import Image
 from django.contrib.contenttypes.models import ContentType
 from django.utils.text import slugify
 
-from nextintranet_backend.reports.pdf import Column, ReportPDF, Row, fmt_datetime, fmt_money, fmt_qty
+from nextintranet_backend.reports.pdf import FONT, Column, ReportPDF, Row, fmt_datetime, fmt_money, fmt_qty
 from nextintranet_backend.services.mentions import plain_text
 
 from .models.production import Template
+from .services.assembly import PART_RE
 from .services.bom import bom_availability_rows, line_deducted_total, line_needed_total, safe_float
 from .services.summary import template_summary
 
@@ -382,3 +385,71 @@ _MD_MARKERS_RE = re.compile(r"(\*\*|__|`|^#{1,6}\s+)", re.MULTILINE)
 def _markdown_to_text(text: str) -> str:
     """Rough markdown → plain text for PDFs: keep link labels, drop emphasis/heading markers."""
     return _MD_MARKERS_RE.sub("", _MD_LINK_RE.sub(lambda m: m.group(1), text or ""))
+
+
+def build_traveler(run) -> ReportPDF:
+    """Bench sheet of an assembly run: material list, then every step with a checkbox and notes lines."""
+    pdf = ReportPDF("Assembly traveler", f"{run.production.name} / {run.name}")
+    guide = f"{run.guide.name} {run.guide_version}".strip()
+    pdf.key_values([
+        ("Product", run.production.name), ("Run", run.name), ("Units", f"{run.qty}×"),
+        ("Guide", guide), ("Date", fmt_datetime(run.planned_date or run.created_at)), ("Status", run.get_status_display()),
+    ])
+    steps = list(run.steps.prefetch_related("parts__component", "completed_by"))
+    totals = {}
+    for step in steps:
+        for part in step.parts.all():
+            name = part.component.name if part.component else part.ref
+            per_unit, total = totals.get(name, (0, 0))
+            totals[name] = (per_unit + float(part.qty_per_unit), total + part.qty_required)
+    pdf.section("Material")
+    pdf.table(
+        [Column("Part", pdf.content_width - 60), Column("Per unit", 30, "R"), Column("Total", 30, "R")],
+        [Row([name, fmt_qty(per_unit), fmt_qty(total)]) for name, (per_unit, total) in totals.items()],
+        "No parts.",
+    )
+    files = {f.name: f for f in run.guide.files.all()}
+    for step in steps:
+        pdf.ensure_space(30)
+        pdf.set_font(FONT, "B", 11)
+        pdf.rect(pdf.l_margin, pdf.get_y() + 0.8, 5, 5)
+        pdf.set_x(pdf.l_margin + 8)
+        pdf.cell(0, 6.6, f"{step.position}. {step.title}", new_x="LMARGIN", new_y="NEXT")
+        parts = iter(step.parts.all())
+
+        def part_text(match):
+            part = next(parts, None)
+            return f"{fmt_qty(part.qty_required)}× {part.component.name if part.component else part.ref}" if part else match.group(0)
+
+        for line in PART_RE.sub(part_text, plain_text(step.body)).splitlines():
+            image = re.match(r"\s*!\[[^\]]*\]\(file:([^)\s]+)\)", line)
+            if not image:
+                line = re.sub(r"^\s*#+\s*|\*\*|__|`", "", line)
+                pdf.paragraph(re.sub(r"^(\s*)[-*+]\s+", "\\1• ", line))
+                continue
+            guide_file = files.get(image.group(1))
+            if guide_file and guide_file.kind == "model":
+                pdf.paragraph(f"3D model: {guide_file.name}")
+            elif guide_file and guide_file.kind == "image":
+                try:
+                    with guide_file.file.open("rb") as handle:
+                        data = handle.read()
+                    width, height = Image.open(io.BytesIO(data)).size
+                    w = min(pdf.content_width, 110, 150 * width / height)
+                    pdf.ensure_space(w * height / width + 2)
+                    pdf.image(io.BytesIO(data), x=pdf.l_margin, w=w)
+                    pdf.ln(2)
+                except Exception:
+                    pdf.paragraph(f"(image {guide_file.name} unavailable)")
+        if step.status != "pending":
+            who = step.completed_by.get_username() if step.completed_by else "-"
+            pdf.muted(f"{step.get_status_display()} by {who}, {fmt_datetime(step.completed_at)}")
+        pdf.ensure_space(14)
+        pdf.ln(3)
+        pdf.set_draw_color(180)
+        for _ in range(2):
+            pdf.line(pdf.l_margin, pdf.get_y() + 4, pdf.l_margin + pdf.content_width, pdf.get_y() + 4)
+            pdf.ln(5.5)
+        pdf.set_draw_color(0)
+        pdf.ln(2)
+    return pdf

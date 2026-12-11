@@ -5,6 +5,7 @@ import uuid
 from django.db import transaction
 from django.db.models import Count, Q, RestrictedError
 from django.shortcuts import get_object_or_404
+from django.utils.text import slugify
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, MultiPartParser
@@ -21,6 +22,8 @@ from nextintranet_production.serializers.assembly import (
     AssemblyRunStepSerializer,
     ProductionOutputSerializer,
 )
+from nextintranet_backend.reports.pdf import pdf_response
+from nextintranet_production.pdf_exports import build_traveler
 from nextintranet_production.services import assembly as svc
 
 
@@ -160,6 +163,11 @@ class AssemblyRunViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
         except (svc.AssemblyError, ValueError) as exc:
             return _error(exc, status.HTTP_400_BAD_REQUEST)
         return self._detail(run)
+
+    @action(detail=True, methods=["get"])
+    def traveler(self, request, pk=None):
+        run = self.get_object()
+        return pdf_response(build_traveler(run), f"{slugify(run.name) or run.id}-traveler.pdf")
 
     @action(detail=True, methods=["post"])
     def cancel(self, request, pk=None):
