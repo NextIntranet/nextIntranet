@@ -167,24 +167,30 @@ def unreserve_bom(template, user=None):
 
 
 def _log_bom_hold(template, activity_type, user):
-    """One activity entry per component the BOM uses, so it shows up in each component's log."""
+    components = (line.component for line in template.components.filter(component__isnull=False, dnp=False).select_related("component"))
+    _log_hold(f"BOM {template.production.name} / {template.name}", template.stock_warehouse, components, activity_type, user, {"bom_id": str(template.id)})
+
+
+def _log_hold(label, warehouse, components, activity_type, user, metadata):
+    """One activity entry per component held, so it shows up in each component's log."""
     from nextintranet_warehouse.services.activity import log_activity
 
-    warehouse = template.stock_warehouse.full_path if template.stock_warehouse_id else "no warehouse"
     verb = "holds parts in" if activity_type == "bom_reserved" else "released its hold in"
-    seen = set()
-    for line in template.components.filter(component__isnull=False, dnp=False).select_related("component"):
-        if line.component_id in seen:
-            continue
-        seen.add(line.component_id)
+    where = warehouse.full_path if warehouse else "no warehouse"
+    for component in {c.id: c for c in components}.values():
         log_activity(
             activity_type=activity_type,
             source="production",
-            component=line.component,
+            component=component,
             user=user if user is not None and getattr(user, "is_authenticated", False) else None,
-            description=f"BOM {template.production.name} / {template.name} {verb} {warehouse}",
-            metadata={"bom_id": str(template.id)},
+            description=f"{label} {verb} {where}",
+            metadata=metadata,
         )
+
+
+def _log_run_hold(run, activity_type, user):
+    components = (p.component for p in run.parts.filter(component__isnull=False).select_related("component"))
+    _log_hold(f"Build {run.production.name} / {run.name}", run.stock_warehouse, components, activity_type, user, {"run_id": str(run.id)})
 
 
 def bom_reserved_quantities(template_ids, component_id) -> dict[str, float]:
@@ -245,14 +251,19 @@ def reserve_run(run, warehouse_id, user=None):
     if run.is_closed:
         raise ReservationError("Run is closed and cannot be reserved.")
     run.stock_warehouse = resolve_stock_warehouse(warehouse_id)
-    if run.reserved_at is None:
+    newly_reserved = run.reserved_at is None
+    if newly_reserved:
         run.reserved_at = timezone.now()
         run.reserved_by = user if getattr(user, "is_authenticated", False) else None
     run.save(update_fields=["stock_warehouse", "reserved_at", "reserved_by"])
+    if newly_reserved:
+        _log_run_hold(run, "bom_reserved", user)
     return run
 
 
-def unreserve_run(run):
+def unreserve_run(run, user=None):
+    if run.reserved_at is not None:
+        _log_run_hold(run, "bom_unreserved", user)
     run.reserved_at = run.reserved_by = None
     run.save(update_fields=["reserved_at", "reserved_by"])
     return run

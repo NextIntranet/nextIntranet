@@ -57,3 +57,14 @@ class AssemblyReservationTests(AssemblyTestBase):
         self.assertEqual(requests, {"M3 screw": 32, "Heat insert": 33})  # 120-88, 75-42.5 rounded up
         self.assertEqual(self._api(big, "request-missing")["requested"], 2)  # updates the open ones
         self.assertEqual(PurchaseRequest.objects.count(), 2)
+
+    def test_reserve_and_unreserve_are_in_the_activity_log(self):
+        from nextintranet_warehouse.models.component import WarehouseActivity
+
+        run = self._start(1)
+        self._api(run, "reserve", {"warehouse": str(self.store.id)})
+        self._api(run, "reserve", {"warehouse": str(self.store.id)})  # already reserved: no second entry
+        self._api(run, "unreserve")
+        log = WarehouseActivity.objects.filter(component=self.screw, activity_type__in=["bom_reserved", "bom_unreserved"])
+        self.assertEqual(sorted(log.values_list("activity_type", flat=True)), ["bom_reserved", "bom_unreserved"])
+        self.assertIn("Build Box / ", log.get(activity_type="bom_reserved").description)
