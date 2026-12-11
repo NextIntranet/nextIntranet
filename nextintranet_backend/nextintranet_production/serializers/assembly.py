@@ -9,6 +9,7 @@ from nextintranet_production.models import (
     ProductionOutput,
 )
 from nextintranet_production.services.assembly import parse_guide
+from nextintranet_production.services.reservations import run_material
 
 
 def _user_name(user):
@@ -143,10 +144,12 @@ class AssemblyRunSerializer(serializers.ModelSerializer):
     files = serializers.SerializerMethodField()
     steps = AssemblyRunStepSerializer(many=True, read_only=True)
     outputs = ProductionOutputSerializer(many=True, read_only=True)
+    materials = serializers.SerializerMethodField()
 
     class Meta:
         model = AssemblyRun
         fields = [
+            'stock_warehouse', 'reserved_at', 'materials',
             'id', 'guide', 'guide_name', 'production', 'production_name', 'name', 'qty', 'status',
             'planned_date', 'guide_version', 'intro', 'output_component', 'output_component_name',
             'output_location', 'output_location_name', 'started_at', 'finished_at', 'finished_by',
@@ -154,7 +157,11 @@ class AssemblyRunSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             'guide', 'production', 'status', 'guide_version', 'started_at', 'finished_at', 'finished_by',
+            'stock_warehouse', 'reserved_at',
         ]
+
+    def get_materials(self, obj):
+        return run_material(obj)
 
     def get_output_location_name(self, obj):
         return obj.output_location.full_path if obj.output_location_id else None

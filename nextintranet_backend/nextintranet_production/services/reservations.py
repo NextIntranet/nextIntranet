@@ -20,8 +20,11 @@ from django.db.models import (
 )
 from django.db.models.functions import Cast, Greatest
 
+from django.utils import timezone
+
 from nextintranet_warehouse.services.availability import ReservationEntry
 
+from ..models import AssemblyRunPart
 from ..models.production import TemplateComponent
 from .bom import line_needed_total, safe_float
 
@@ -192,3 +195,87 @@ def bom_reserved_quantities(template_ids, component_id) -> dict[str, float]:
         key = str(line.template_id)
         held[key] = held.get(key, 0.0) + line_remaining(line)
     return held
+
+
+# --- Assembly runs -----------------------------------------------------------
+# A reserved, open run holds the full quantity of every part whose step is still pending;
+# completing or skipping a step (or closing the run) releases it.
+
+ASSEMBLY_SOURCE = "assembly"
+
+
+def holding_parts():
+    return AssemblyRunPart.objects.filter(
+        component__isnull=False, step__status="pending", run__reserved_at__isnull=False
+    ).exclude(run__status__in=("finished", "cancelled"))
+
+
+class AssemblyReservationProvider:
+    source = ASSEMBLY_SOURCE
+
+    def entries(self, component_ids):
+        for part in holding_parts().filter(component_id__in=component_ids).select_related("run__production"):
+            yield ReservationEntry(
+                source=ASSEMBLY_SOURCE,
+                ref_id=str(part.id),
+                component_id=part.component_id,
+                warehouse_id=part.run.stock_warehouse_id,
+                quantity=part.qty_required,
+                label=f"{part.run.production.name} / {part.run.name}",
+                meta={"run_id": str(part.run_id), "production_id": str(part.run.production_id)},
+            )
+
+    def total_subquery(self):
+        return Subquery(
+            holding_parts()
+            .filter(component=OuterRef("pk"))
+            .values("component")
+            .annotate(
+                s=Sum(
+                    ExpressionWrapper(
+                        F("qty_per_unit") * Cast("run__qty", output_field=_DECIMAL), output_field=_DECIMAL
+                    )
+                )
+            )
+            .values("s")[:1]
+        )
+
+
+def reserve_run(run, warehouse_id, user=None):
+    if run.is_closed:
+        raise ReservationError("Run is closed and cannot be reserved.")
+    run.stock_warehouse = resolve_stock_warehouse(warehouse_id)
+    if run.reserved_at is None:
+        run.reserved_at = timezone.now()
+        run.reserved_by = user if getattr(user, "is_authenticated", False) else None
+    run.save(update_fields=["stock_warehouse", "reserved_at", "reserved_by"])
+    return run
+
+
+def unreserve_run(run):
+    run.reserved_at = run.reserved_by = None
+    run.save(update_fields=["reserved_at", "reserved_by"])
+    return run
+
+
+def run_material(run) -> list[dict]:
+    """Per component: required, consumed, still needed, and what the run can use (in its warehouse, else overall)."""
+    from nextintranet_warehouse.services.availability import component_availability
+
+    rows: dict = {}
+    parts = list(run.parts.filter(component__isnull=False).select_related("component", "step", "stock_operation"))
+    for part in parts:
+        row = rows.setdefault(
+            part.component_id,
+            {"component": part.component_id, "component_name": part.component.name, "required": 0.0, "consumed": 0.0, "remaining": 0.0},
+        )
+        row["required"] += part.qty_required
+        row["consumed"] += part.qty_consumed
+        row["remaining"] += part.qty_required if part.step.status == "pending" else 0.0
+    own = {(ASSEMBLY_SOURCE, str(part.id)) for part in parts}  # its own hold does not count against it
+    availability = component_availability(rows, exclude=own, include_incoming=False)
+    for cid, row in rows.items():
+        stock = availability[cid].in_warehouse(run.stock_warehouse_id) if run.stock_warehouse_id else availability[cid]
+        row["available"] = max(0.0, stock.free)
+        row["missing"] = max(0.0, row["remaining"] - row["available"])
+    return list(rows.values())
