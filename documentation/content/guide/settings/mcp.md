@@ -126,11 +126,13 @@ direct link to the raw file, e.g. a raw GitHub URL or a KiBot output.
 
 Sales order tools (`nextintranet_invoicing`) are registered there too: `list_sellers`,
 `list_number_series`, `list_sales_payment_methods`, `list_customers`, `list_sales_catalog_items`, `list_sales_orders`,
-`get_sales_order`, `list_sales_documents` (read) and `create_customer`, `update_customer`,
-`create_sales_catalog_item`, `update_sales_catalog_item`, `create_sales_order`,
-`update_sales_order`, `set_sales_order_items`, `add_sales_order_expense`,
+`get_sales_order`, `list_sales_documents`, `get_sales_overview` (read) and `create_customer`, `update_customer`,
+`create_sales_catalog_item`, `update_sales_catalog_item`, `set_sales_catalog_item_components`,
+`create_sales_order`, `update_sales_order`, `set_sales_order_items`, `set_sales_order_materials`,
+`reserve_sales_order_stock`, `release_sales_order_stock`, `issue_sales_order_stock`,
+`return_sales_order_stock`, `add_sales_order_expense`,
 `delete_sales_order_expense`, `issue_sales_document`, `mark_sales_document_paid`,
-`cancel_sales_document` (write).
+`cancel_sales_document` (write). Every one of them is described in [Sales MCP tools](../sales/mcp.md).
 
 ### Write (`mcp:write` scope, includes all read tools)
 
@@ -197,8 +199,12 @@ Orders ("zakázky") are referenced by their UUID or by their number, e.g. `2026-
    the seller is a VAT payer. The order's `currency` is one of `list_currencies`; price list
    and warehouse prices are converted into it (`list_sales_catalog_items` with `currency`
    shows the price an order would get).
-3. `add_sales_order_expense` — record what the job cost; `get_sales_order` returns the
-   totals and the margin.
+3. Stock material: a new item brings the warehouse components it takes (a price list
+   item its `components`, a warehouse item itself); `set_sales_order_materials` adjusts
+   them. `reserve_sales_order_stock` holds them, `issue_sales_order_stock` (or
+   `issue_sales_document` with `issue_stock=True` for an invoice) books them out.
+   `add_sales_order_expense` records other costs; `get_sales_order` returns the totals and
+   the margin, `get_sales_overview` the figures across orders.
 4. `issue_sales_document` with `doc_type` `quote`, `proforma` or `invoice`. The result has a
    `pdf_url`. An invoice deducts the order's paid proformas. A further quote of the same
    order is a new version of its first quote (`N20260001-2`) and replaces the earlier one. The document is paid to the
@@ -215,7 +221,8 @@ a `responsible` user (a username; the acting user when empty).
 
 `update_sales_order` changes the header or the status; `cancel_sales_document` cancels a
 document while keeping its number. Seller profiles, number series and the files attached
-to an order are managed in the UI only.
+to an order are managed in the UI only. The full reference, with payloads and examples,
+is [Sales MCP tools](../sales/mcp.md).
 
 ## Print queue
 

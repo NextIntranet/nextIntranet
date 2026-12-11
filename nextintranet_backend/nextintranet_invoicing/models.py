@@ -214,6 +214,32 @@ class CatalogItemOption(models.Model):
         return self.name
 
 
+class CatalogItemComponent(models.Model):
+    """A warehouse component a price list item is made of, e.g. the camera and the flash disk
+    of a camera kit. With `option` set it belongs to that option and is used only when the
+    option is ticked. Adding the item to an order lists these as the order's stock material.
+    """
+
+    item = models.ForeignKey(CatalogItem, on_delete=models.CASCADE, related_name="components")
+    option = models.ForeignKey(
+        CatalogItemOption, on_delete=models.CASCADE, null=True, blank=True, related_name="components"
+    )
+    component = models.ForeignKey(
+        "nextintranet_warehouse.Component", on_delete=models.CASCADE, related_name="sales_catalog_uses"
+    )
+    # Per one unit of the price list item.
+    quantity = models.DecimalField(max_digits=14, decimal_places=3, default=1, verbose_name=_("Quantity"))
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["position", "id"]
+        verbose_name = _("Price list item component")
+        verbose_name_plural = _("Price list item components")
+
+    def __str__(self):
+        return f"{self.quantity} × {self.component}"
+
+
 class OrderStatus(models.TextChoices):
     DRAFT = "draft", _("Draft")
     QUOTED = "quoted", _("Quote sent")
@@ -321,6 +347,25 @@ class Order(NIModel):
     )
     updated_at = models.DateTimeField(auto_now=True, verbose_name=_("Updated at"))
 
+    # Stock material (OrderMaterial): where it is taken from, and how far it got. A reserved
+    # order holds its material in the warehouse until it is issued; nothing is stored per row.
+    stock_warehouse = models.ForeignKey(
+        "nextintranet_warehouse.Warehouse",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sales_orders",
+        verbose_name=_("Stock warehouse"),
+    )
+    stock_reserved_at = models.DateTimeField(null=True, blank=True, verbose_name=_("Stock reserved at"))
+    stock_reserved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    stock_issued_at = models.DateTimeField(null=True, blank=True, verbose_name=_("Stock issued at"))
+    stock_issued_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+
     class Meta:
         ordering = ["-created_at"]
         verbose_name = _("Order")
@@ -361,6 +406,44 @@ class OrderItem(models.Model):
 
     def __str__(self):
         return f"{self.quantity} × {self.name}"
+
+
+class OrderMaterial(models.Model):
+    """A warehouse component the order uses up: the stock part of its costs.
+
+    A line taken over from an item (`order_item`) counts per unit of that item, so it
+    follows the item's quantity; a line of its own holds the total quantity. The lines are
+    reserved in the order's warehouse and issued from stock when the order is completed.
+    """
+
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="materials")
+    order_item = models.ForeignKey(
+        OrderItem, on_delete=models.CASCADE, null=True, blank=True, related_name="materials"
+    )
+    component = models.ForeignKey(
+        "nextintranet_warehouse.Component", on_delete=models.PROTECT, related_name="sales_order_materials"
+    )
+    quantity = models.DecimalField(max_digits=14, decimal_places=3, default=1)
+    # What one unit costs us, in the order currency; replaced by the real stock price on issue.
+    unit_cost = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True)
+    note = models.CharField(max_length=255, blank=True)
+    position = models.PositiveIntegerField(default=0)
+    # Set when the line was issued from stock.
+    issued_quantity = models.DecimalField(max_digits=14, decimal_places=3, null=True, blank=True)
+
+    class Meta:
+        ordering = ["position", "id"]
+        verbose_name = _("Order material")
+        verbose_name_plural = _("Order materials")
+
+    def __str__(self):
+        return f"{self.total_quantity} × {self.component}"
+
+    @property
+    def total_quantity(self):
+        if self.order_item_id is not None:
+            return self.quantity * self.order_item.quantity
+        return self.quantity
 
 
 class OrderExpense(models.Model):

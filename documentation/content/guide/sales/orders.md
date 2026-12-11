@@ -1,13 +1,14 @@
 ---
 title: Orders & documents
-description: Customer orders with items, expenses and the quotes and invoices issued from them.
+description: Customer orders with items, stock material, costs, charts and the quotes and invoices issued from them.
 ---
 
 # Orders & documents
 
 An order ("zakázka") is one job for one customer. It holds what you sell, what the job
-cost you, and every document that went to the customer: quote, proforma invoice and
-invoice. You find it under **Sales** in the sidebar.
+cost you (the warehouse components it uses up and other expenses), and every document
+that went to the customer: quote, proforma invoice and invoice. You find it under
+**Sales** in the sidebar.
 
 ## Setup
 
@@ -26,7 +27,8 @@ The rarely changed setup lives in **Settings → Sales**:
 
 Day-to-day data is in the **Sales** menu:
 
-- **Price list** (optional): the items you sell repeatedly, see [Items](#items).
+- **Price list** (optional): the items you sell repeatedly, see [Items](#items), and the
+  warehouse components each of them is made of, see [Kits](#kits-price-list-items-made-of-stock).
 - **Sales → Customers**: the address book of recipients. Enter the company ID (IČO) and
   press **ARES** to fill the name and address from the Czech business register.
 
@@ -60,12 +62,12 @@ move the order back to **In progress** to edit them.
 The order page puts first what the current step needs and folds the rest to one line
 with a summary (e.g. **Items · 3 items · 11 100,00 Kč**, **Profit · Margin …**); click a
 folded card to open it. A draft and a sent quote open the items, notes, customer and
-documents; an order in progress adds payments and expenses; once invoiced, payments and
+documents; an order in progress adds payments and costs; once invoiced, payments and
 documents come first and the locked items are folded; a paid order shows payments and
 profit. Cards you open or fold stay that way for that step, in this browser.
 
 The page uses the whole width of the window. When it is wide enough, the cards sit in a
-wider left column (items, payments, expenses, notes) and a narrower right one
+wider left column (items, payments, costs, notes) and a narrower right one
 (documents, customer, files, profit, details); on a narrower window they are all one
 below the other, the open ones first.
 
@@ -135,12 +137,85 @@ currency.
 - **Show unit costs** reveals what one unit costs you. It is never printed and only
   feeds the profit overview.
 
-Adding a warehouse item does not reserve or remove stock.
+Adding an item puts its warehouse components into the order's **stock material** (see
+below); nothing is reserved or removed from stock until you say so.
 
-## Expenses and profit
+### Kits: price list items made of stock
 
-Record what the job cost besides the items: shipping, subcontracts, material bought on
-the side. The **Profit** card shows revenue without VAT, minus item costs and expenses.
+What you sell and what leaves the warehouse are often not the same line. A "camera kit"
+on the invoice may be a camera and a flash disk in the warehouse, two components. In
+**Sales → Price list**, **Add stock components** under an item lists the components it is
+made of, with the quantity per unit of the item. A component can be tied to one of the
+item's options (**With …**): it comes only when that option is ticked, e.g. the
+wide-angle lens of the option "Wide-angle lens".
+
+When the item goes into an order, its components (and those of the ticked options)
+become the order's stock material, linked to the item. The add dialog lists what the
+item takes from stock. An item picked **From warehouse** is its own component.
+
+## Costs
+
+The **Costs** card has two parts.
+
+**Stock material** is the list of warehouse components the order uses up, kept apart
+from the items printed on the documents. A line that came with an item counts **per
+unit of that item** ("for Camera kit · 2 per unit", with the total below), so it follows
+the item's quantity; a line added by hand under the list (search the warehouse, give a
+quantity) holds its total. Each line has a unit cost, prefilled from the component's
+last purchase price (else its internal price) and converted to the order's currency,
+and a note. The **Stock** column shows how many are free in the order's warehouse
+besides this order; lines of the same component share it, and a line that does not have
+enough is marked **only … free**.
+
+**Other expenses** are costs that are not stock: shipping, subcontracts, material
+bought on the side.
+
+### Reserve and issue
+
+The material goes through two steps:
+
+1. **Reserve**: choose the warehouse in the card (the user's home warehouse is the
+   default, or the only warehouse) and press **Reserve**. The order now holds its
+   material there: the component pages list it under the warehouse's reservations
+   (source `sales`, linked to the order) and other orders, BOMs and reservations see it
+   as taken. The hold follows the list: a line added later is held too. **Release**
+   drops it; cancelling the order ends it.
+2. **Issue from stock**: when the order is completed, the material is booked out of the
+   warehouse, oldest packets first, as a `sell` stock operation per packet. Either all of
+   it is issued or nothing: when a line lacks stock in the warehouse, the message names
+   what is missing. Each line's unit cost becomes what the stock was actually worth.
+   Issuing an **invoice** offers **Issue the stock material** (ticked) in the dialog, so
+   invoicing and issuing happen in one step; if stock is short, neither happens.
+
+Once issued, the material and the items it belongs to can no longer be changed, and the
+order cannot be deleted. **Return to stock** puts everything back into the packets it
+came from: the issue operations are set to zero and stay in the packet history, and a
+reserved order holds the material again.
+
+## Profit
+
+The **Profit** card shows revenue without VAT and what it splits into: stock material,
+other item costs (the unit cost of items that have no stock material; **Show unit
+costs** in the items shows it, an item with material shows its material cost there
+instead), expenses and the margin. A bar above the figures shows the split in percent.
+
+## Sales overview charts
+
+The **Orders** page has a **Sales overview** above the list, in the base currency (other
+currencies are converted with today's rates). An order counts in the month of its first
+invoice that is not cancelled; orders without one are the **pipeline**. Choose 3, 6, 12
+or 24 months; **Mine only** limits it to your orders. **Hide charts** folds it away, for
+this browser.
+
+- **Revenue split per month**: each bar is the invoiced revenue, stacked from stock
+  material, other item costs and expenses up to the margin.
+- **Margin share of the orders**: how many orders kept which part of their price as
+  margin (margin ÷ revenue): loss, 0–10 %, 10–20 %, … 50 % and more.
+- **Margin share against order size**: one dot per order, revenue across, margin share
+  up; losses are red. Click a dot to open the order.
+- **Top customers**: invoiced revenue per customer, split into costs and margin.
+
+The tiles above them sum up revenue, margin, costs and the pipeline.
 
 ## Files and notes
 
@@ -285,5 +360,4 @@ module on or off. See [Permissions & roles](../settings/permissions.md).
 
 ## MCP
 
-The same workflow is available to assistants, see
-[MCP integration](../settings/mcp.md#sales-orders).
+The same workflow is available to assistants, see [Sales MCP tools](mcp.md).

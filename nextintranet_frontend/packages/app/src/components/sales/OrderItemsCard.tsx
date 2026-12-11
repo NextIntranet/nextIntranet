@@ -279,7 +279,16 @@ export function OrderItemsCard({
                     />
                   </td>
                 )}
-                {showCosts && (
+                {showCosts && item.stock_unit_cost !== null && (
+                  <td
+                    className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-muted-foreground"
+                    title="What the item's stock material costs per unit; change it under Costs"
+                  >
+                    <Package className="mr-1 inline h-3 w-3 align-[-1px]" />
+                    {trimDecimal(Number(item.stock_unit_cost).toFixed(2))}
+                  </td>
+                )}
+                {showCosts && item.stock_unit_cost === null && (
                   <td className="px-1 py-1.5">
                     <CommitInput
                       aria-label="Unit cost"

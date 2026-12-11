@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 
 import { CommitInput, useOrderAction } from "./CommitField"
+import { OrderMaterialsSection, StockStateBadge } from "./OrderMaterialsSection"
 import { SectionCard, formatMoney, parseDecimal, todayIso, trimDecimal, type OrderDetail, type OrderExpense } from "./shared"
 
 const headClass = "px-2 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
@@ -29,22 +30,41 @@ export function OrderExpensesCard({ order, canEdit }: { order: OrderDetail; canE
     )
   }
 
+  const costs = Number(order.totals.stock_cost) + Number(order.totals.expenses)
+  const summary = [
+    order.materials.length ? `Stock ${formatMoney(order.totals.stock_cost, order.currency)}` : "",
+    order.expenses.length ? `Other ${formatMoney(order.totals.expenses, order.currency)}` : "",
+  ].filter(Boolean)
+
   return (
     <SectionCard
-      title="Expenses"
+      title="Costs"
       summary={
-        order.expenses.length
-          ? `${order.expenses.length} · ${formatMoney(order.totals.expenses, order.currency)}`
-          : "None recorded"
+        summary.length ? (
+          <span className="inline-flex items-center gap-2">
+            {summary.join(" · ")}
+            {order.materials.length > 0 && <StockStateBadge state={order.stock.state} />}
+          </span>
+        ) : (
+          "None recorded"
+        )
       }
       actions={
-        order.expenses.length > 0 ? (
-          <span className="text-sm tabular-nums text-muted-foreground">
-            {formatMoney(order.totals.expenses, order.currency)}
-          </span>
+        costs > 0 ? (
+          <span className="text-sm tabular-nums text-muted-foreground">{formatMoney(costs, order.currency)}</span>
         ) : undefined
       }
     >
+      <OrderMaterialsSection order={order} canEdit={canEdit} />
+
+      <div className="flex items-center gap-2 border-b border-t border-border/60 bg-muted/30 px-4 py-2">
+        <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Other expenses</span>
+        {order.expenses.length > 0 && (
+          <span className="ml-auto text-xs tabular-nums text-muted-foreground">
+            {formatMoney(order.totals.expenses, order.currency)}
+          </span>
+        )}
+      </div>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[36rem] border-collapse text-sm">
           <thead>
@@ -121,7 +141,7 @@ export function OrderExpensesCard({ order, canEdit }: { order: OrderDetail; canE
             {order.expenses.length === 0 && (
               <tr>
                 <td colSpan={5} className="px-4 py-6 text-center text-sm text-muted-foreground">
-                  No expenses recorded. Add what the order cost you: material, shipping, subcontracts.
+                  Costs that are not stock: shipping, subcontracts, material bought on the side.
                 </td>
               </tr>
             )}

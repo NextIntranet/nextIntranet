@@ -222,6 +222,27 @@ export function AddItemDialog({
             </fieldset>
           )}
 
+          {pending.kind === "catalog" && (() => {
+            const parts = [
+              ...pending.item.components,
+              ...chosen.flatMap((option) => option.components ?? []),
+            ]
+            if (parts.length === 0) return null
+            return (
+              <div className="rounded-md border border-border/70 bg-muted/30 px-3 py-2 text-sm">
+                <div className="mb-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                  Takes from stock, per unit
+                </div>
+                {parts.map((part) => (
+                  <div key={part.id} className="flex justify-between gap-3">
+                    <span className="truncate">{part.component_name}</span>
+                    <span className="tabular-nums text-muted-foreground">{Number(part.quantity)} ×</span>
+                  </div>
+                ))}
+              </div>
+            )
+          })()}
+
           {withoutPrice.length > 0 && (
             <div className="flex gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
               <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />

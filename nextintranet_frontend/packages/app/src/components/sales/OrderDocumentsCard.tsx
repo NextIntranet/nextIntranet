@@ -281,6 +281,8 @@ function IssueDocumentDialog({
   // The due date is entered as days after the issue date, or switched to an exact date.
   const [dueMode, setDueMode] = useState<"days" | "date">("days")
   const [dueDays, setDueDays] = useState("")
+  // An invoice completes the order: by default it also issues the stock material.
+  const [issueStock, setIssueStock] = useState(true)
   const { data: paymentMethods } = usePaymentMethods(Boolean(docType))
 
   const { data: defaults } = useQuery<DocumentDefaults>({
@@ -325,6 +327,7 @@ function IssueDocumentDialog({
   const replacedQuotes = order.documents.filter(
     (document) => document.doc_type === "quote" && document.status === "issued",
   )
+  const stockToIssue = docType === "invoice" && order.materials.length > 0 && order.stock.state !== "issued"
   const parsedDueDays = /^\d{1,4}$/.test(dueDays.trim()) ? Number(dueDays.trim()) : null
   // In days mode the due date follows the issue date.
   const dueDate =
@@ -368,6 +371,7 @@ function IssueDocumentDialog({
           valid_until: form.valid_until || null,
           ...(form.payment_method_id ? { payment_method_id: Number(form.payment_method_id) } : {}),
           ...(payable && form.bank_account_id ? { bank_account_id: form.bank_account_id } : {}),
+          ...(stockToIssue ? { issue_stock: issueStock } : {}),
         },
       },
       {
@@ -502,6 +506,26 @@ function IssueDocumentDialog({
           <p className="text-xs text-amber-700">
             The seller has no bank account yet, so the document will show none. Add one in Settings → Sales.
           </p>
+        )}
+
+        {stockToIssue && (
+          <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border/70 px-3 py-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={issueStock}
+              onChange={(event) => setIssueStock(event.target.checked)}
+            />
+            <span>
+              Issue the stock material ({order.materials.length}{" "}
+              {order.materials.length === 1 ? "component" : "components"}) from{" "}
+              {order.stock.warehouse_name ?? "stock"}
+              <span className="block text-xs text-muted-foreground">
+                The order is completed: its material is booked out of the warehouse. When stock is short, nothing is
+                issued and the invoice is not created.
+              </span>
+            </span>
+          </label>
         )}
 
         <div className="rounded-md bg-muted/50 px-3 py-2 text-sm">

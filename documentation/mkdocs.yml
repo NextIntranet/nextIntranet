@@ -72,6 +72,7 @@ nav:
       - Live iBOM viewer: guide/production/ibom.md
     - Sales:
       - Orders & documents: guide/sales/orders.md
+      - MCP tools: guide/sales/mcp.md
     - Printing:
       - Print queues: guide/printing/print-queues.md
       - Label templates: guide/printing/label-templates.md

@@ -102,6 +102,17 @@ export interface ResolvedPrice {
   converted: boolean
 }
 
+/** A warehouse component a price list item (or one of its options) is made of, per unit. */
+export interface CatalogItemComponent {
+  id: number
+  component_id: string
+  component_name: string
+  /** Set when the component comes only with that option ticked. */
+  option_id: number | null
+  quantity: string
+  position: number
+}
+
 /** An optional extra of a price list item, ticked or not when the item goes into an order. */
 export interface CatalogItemOption {
   id: number
@@ -110,6 +121,8 @@ export interface CatalogItemOption {
   prices: Record<string, string>
   price: ResolvedPrice | null
   position: number
+  /** Stock material the option adds when ticked. */
+  components: CatalogItemComponent[]
 }
 
 /** A predefined sales item from the price list. */
@@ -126,6 +139,8 @@ export interface CatalogItem {
   /** In the base currency. */
   unit_cost: string | null
   options: CatalogItemOption[]
+  /** Stock material of the item itself; adding it to an order lists these in the order's costs. */
+  components: CatalogItemComponent[]
   is_active: boolean
 }
 
@@ -159,7 +174,49 @@ export interface OrderItem {
   discount_percent: string
   vat_rate: string
   unit_cost: string | null
+  /** What the item's stock material costs per unit of the item; when set, it replaces unit_cost. */
+  stock_unit_cost: string | null
   total_net: string
+}
+
+/** A warehouse component the order uses up: reserved, then issued from stock. */
+export interface OrderMaterial {
+  id: number
+  position: number
+  /** The item it came with: `quantity` is then per unit of that item. */
+  order_item_id: number | null
+  order_item_name: string | null
+  component_id: string
+  component_name: string
+  quantity: string
+  total_quantity: string
+  /** Per unit, in the order currency. */
+  unit_cost: string | null
+  total_cost: string | null
+  note: string
+  issued_quantity: string | null
+  /** In the order's warehouse, without the order's own hold. */
+  available: { on_hand: number; free: number } | null
+}
+
+export type StockState = "none" | "reserved" | "issued"
+
+export interface StockWarehouse {
+  id: string
+  name: string
+  full_path: string
+}
+
+/** Where the order's material is taken from and how far it got. */
+export interface OrderStock {
+  state: StockState
+  warehouse_id: string | null
+  warehouse_name: string | null
+  reserved_at: string | null
+  reserved_by_name: string | null
+  issued_at: string | null
+  issued_by_name: string | null
+  warehouses: StockWarehouse[]
 }
 
 export interface OrderExpense {
@@ -214,7 +271,10 @@ export interface OrderTotals {
   total_net: string
   total_vat: string
   total: string
+  /** Stock material (all of it) plus the typed costs of items without material. */
   total_cost: string
+  stock_cost: string
+  item_cost: string
   expenses: string
   margin: string
 }
@@ -251,6 +311,8 @@ export interface OrderSummary {
   is_editable: boolean
   totals: OrderTotals
   payment: OrderPayment
+  stock_warehouse_id: string | null
+  stock_state: StockState
   created_by_name: string | null
   created_at: string
   updated_at: string
@@ -260,6 +322,8 @@ export interface OrderDetail extends OrderSummary {
   seller: Seller
   customer: Customer
   items: OrderItem[]
+  materials: OrderMaterial[]
+  stock: OrderStock
   expenses: OrderExpense[]
   documents: OrderDocument[]
 }

@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
@@ -5,10 +7,12 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from nextintranet_warehouse.models.component import Component
+from nextintranet_warehouse.models.warehouse import Warehouse
 
 from .calc import line_net
 from .models import (
     CatalogItem,
+    CatalogItemComponent,
     CatalogItemOption,
     Customer,
     DocumentPayment,
@@ -17,11 +21,13 @@ from .models import (
     OrderDocument,
     OrderExpense,
     OrderItem,
+    OrderMaterial,
     PaymentMethod,
     Seller,
     SellerBankAccount,
 )
 from .permissions import has_sales_level
+from .stock import material_availability, stock_state, warehouse_choices
 from .services import (
     next_order_number,
     order_totals,
@@ -215,25 +221,51 @@ class PricedSerializer(serializers.ModelSerializer):
         return instance
 
 
+class CatalogItemComponentSerializer(serializers.ModelSerializer):
+    """A warehouse component a price list item (or one of its options) is made of."""
+
+    component_id = serializers.PrimaryKeyRelatedField(source="component", queryset=Component.objects.all())
+    component_name = serializers.CharField(source="component.name", read_only=True)
+    option_id = serializers.IntegerField(read_only=True, allow_null=True)
+
+    class Meta:
+        model = CatalogItemComponent
+        fields = ["id", "component_id", "component_name", "option_id", "quantity", "position"]
+        read_only_fields = ["position"]
+
+    def validate_quantity(self, value):
+        if value <= 0:
+            raise serializers.ValidationError("The quantity must be more than zero.")
+        return value
+
+
 class CatalogItemOptionSerializer(PricedSerializer):
     # An option without a price would go into orders for free without anyone noticing.
     price_required_message = "An option needs a price in at least one currency; enter 0 if it is free."
+    # Stock material the option adds when it is ticked.
+    components = CatalogItemComponentSerializer(many=True, read_only=True)
 
     class Meta:
         model = CatalogItemOption
-        fields = ["id", "name", "prices", "price", "position"]
+        fields = ["id", "name", "prices", "price", "position", "components"]
 
 
 class CatalogItemSerializer(PricedSerializer):
     options = CatalogItemOptionSerializer(many=True, read_only=True)
+    # Stock material of the item itself (not of its options).
+    components = serializers.SerializerMethodField()
 
     class Meta:
         model = CatalogItem
         fields = [
             "id", "name", "description", "unit", "prices", "price", "vat_rate", "unit_cost", "options",
-            "is_active", "created_at",
+            "components", "is_active", "created_at",
         ]
         read_only_fields = ["created_at"]
+
+    def get_components(self, obj):
+        links = [link for link in obj.components.all() if link.option_id is None]
+        return CatalogItemComponentSerializer(links, many=True).data
 
     def validate_vat_rate(self, value):
         if value is not None and (value < 0 or value > 100):
@@ -263,16 +295,28 @@ class OrderItemSerializer(serializers.ModelSerializer):
     )
     component_name = serializers.CharField(source="component.name", read_only=True, default=None)
     total_net = serializers.SerializerMethodField()
+    # What the item's stock material costs per unit of the item; null without material, and
+    # then `unit_cost` is what counts.
+    stock_unit_cost = serializers.SerializerMethodField()
 
     class Meta:
         model = OrderItem
         fields = [
             "id", "position", "component_id", "component_name", "name", "description", "quantity", "unit",
-            "unit_price", "discount_percent", "vat_rate", "unit_cost", "total_net",
+            "unit_price", "discount_percent", "vat_rate", "unit_cost", "stock_unit_cost", "total_net",
         ]
 
     def get_total_net(self, obj) -> str:
         return str(line_net(obj.quantity, obj.unit_price, obj.discount_percent))
+
+    def get_stock_unit_cost(self, obj):
+        if obj.pk is None:
+            return None
+        materials = list(obj.materials.all())
+        if not materials:
+            return None
+        total = sum((material.quantity * (material.unit_cost or 0) for material in materials), Decimal(0))
+        return str(total.quantize(Decimal("0.0001")))
 
     def validate_discount_percent(self, value):
         if value < 0 or value > 100:
@@ -283,6 +327,45 @@ class OrderItemSerializer(serializers.ModelSerializer):
         if value < 0 or value > 100:
             raise serializers.ValidationError("VAT rate must be between 0 and 100 %.")
         return value
+
+
+class OrderMaterialSerializer(serializers.ModelSerializer):
+    """A warehouse component the order uses up. `quantity` is per unit of `order_item` when
+    the line came with an item, else the total; `total_quantity` is always the total."""
+
+    component_id = serializers.PrimaryKeyRelatedField(source="component", queryset=Component.objects.all())
+    component_name = serializers.CharField(source="component.name", read_only=True)
+    order_item_id = serializers.IntegerField(read_only=True, allow_null=True)
+    order_item_name = serializers.CharField(source="order_item.name", read_only=True, default=None)
+    total_quantity = serializers.SerializerMethodField()
+    total_cost = serializers.SerializerMethodField()
+    # In the order's warehouse, not counting this order's own hold (earlier lines of the same
+    # component are taken off); null when unknown.
+    available = serializers.SerializerMethodField()
+
+    class Meta:
+        model = OrderMaterial
+        fields = [
+            "id", "position", "order_item_id", "order_item_name", "component_id", "component_name",
+            "quantity", "total_quantity", "unit_cost", "total_cost", "note", "issued_quantity", "available",
+        ]
+        read_only_fields = ["position", "issued_quantity"]
+
+    def validate_quantity(self, value):
+        if value <= 0:
+            raise serializers.ValidationError("The quantity must be more than zero.")
+        return value
+
+    def get_total_quantity(self, obj) -> str:
+        return str(obj.total_quantity)
+
+    def get_total_cost(self, obj):
+        if obj.unit_cost is None:
+            return None
+        return str((obj.total_quantity * obj.unit_cost).quantize(Decimal("0.01")))
+
+    def get_available(self, obj):
+        return (self.context.get("availability") or {}).get(obj.id)
 
 
 class OrderExpenseSerializer(serializers.ModelSerializer):
@@ -377,6 +460,15 @@ class OrderListSerializer(serializers.ModelSerializer):
     totals = serializers.SerializerMethodField()
     payment = serializers.SerializerMethodField()
     is_editable = serializers.BooleanField(read_only=True)
+    # The warehouse the order's stock material is reserved in and issued from.
+    stock_warehouse_id = serializers.PrimaryKeyRelatedField(
+        source="stock_warehouse",
+        queryset=Warehouse.objects.filter(is_warehouse=True),
+        required=False,
+        allow_null=True,
+    )
+    # none / reserved / issued
+    stock_state = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
@@ -385,7 +477,7 @@ class OrderListSerializer(serializers.ModelSerializer):
             "series_id", "series_name", "payment_method_id", "payment_method_name",
             "responsible_id", "responsible_name",
             "currency", "language", "customer_reference", "note", "internal_note", "is_editable",
-            "totals", "payment", "created_by_name", "created_at", "updated_at",
+            "totals", "payment", "stock_warehouse_id", "stock_state", "created_by_name", "created_at", "updated_at",
         ]
         read_only_fields = ["created_at", "updated_at"]
 
@@ -402,6 +494,14 @@ class OrderListSerializer(serializers.ModelSerializer):
     def validate_responsible_id(self, value):
         if not has_sales_level(value, "write"):
             raise serializers.ValidationError(f"{user_name(value)} cannot edit orders, so cannot be responsible for one.")
+        return value
+
+    def get_stock_state(self, obj) -> str:
+        return stock_state(obj)
+
+    def validate_stock_warehouse_id(self, value):
+        if self.instance is not None and self.instance.stock_issued_at and value != self.instance.stock_warehouse:
+            raise serializers.ValidationError("The material is already issued; return it to stock to change the warehouse.")
         return value
 
     def get_responsible_name(self, obj):
@@ -428,6 +528,27 @@ class OrderDetailSerializer(OrderListSerializer):
     items = OrderItemSerializer(many=True, read_only=True)
     expenses = OrderExpenseSerializer(many=True, read_only=True)
     documents = OrderDocumentSerializer(many=True, read_only=True)
+    materials = serializers.SerializerMethodField()
+    stock = serializers.SerializerMethodField()
 
     class Meta(OrderListSerializer.Meta):
-        fields = OrderListSerializer.Meta.fields + ["seller", "customer", "items", "expenses", "documents"]
+        fields = OrderListSerializer.Meta.fields + [
+            "seller", "customer", "items", "materials", "stock", "expenses", "documents",
+        ]
+
+    def get_materials(self, obj):
+        context = {**self.context, "availability": material_availability(obj)}
+        return OrderMaterialSerializer(obj.materials.all(), many=True, context=context).data
+
+    def get_stock(self, obj) -> dict:
+        """Where the material is taken from and how far it got."""
+        return {
+            "state": stock_state(obj),
+            "warehouse_id": str(obj.stock_warehouse_id) if obj.stock_warehouse_id else None,
+            "warehouse_name": obj.stock_warehouse.full_path if obj.stock_warehouse_id else None,
+            "reserved_at": obj.stock_reserved_at,
+            "reserved_by_name": user_name(obj.stock_reserved_by) or None,
+            "issued_at": obj.stock_issued_at,
+            "issued_by_name": user_name(obj.stock_issued_by) or None,
+            "warehouses": warehouse_choices(),
+        }

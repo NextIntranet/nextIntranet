@@ -235,6 +235,8 @@ interface StockReservation {
   quantity: number
   bom_id?: string
   reservation_id?: string
+  /** Sales orders that hold material: where the hold comes from. */
+  sales_order_id?: string
   reserved_by?: string | null
 }
 
@@ -3738,6 +3740,7 @@ function reservationLink(entry: StockReservation): string | null {
   if (entry.source === "production" && entry.bom_id) return `/production/bom/${entry.bom_id}`
   if (entry.source === "manual" && entry.reservation_id) return `/store/reservations/${entry.reservation_id}`
   if (entry.source === "transfer") return "/store/transfer"
+  if (entry.source === "sales" && entry.sales_order_id) return `/sales/order/${entry.sales_order_id}`
   return null
 }
 

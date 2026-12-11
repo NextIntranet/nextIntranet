@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-09T18:03:00.538Z",
+  "generatedAt": "2026-12-11T15:18:42.744Z",
   "pages": [
     {
       "path": "",
@@ -453,8 +453,28 @@
         },
         {
           "level": 2,
+          "text": "Header from NextIntranet",
+          "id": "header-from-nextintranet"
+        },
+        {
+          "level": 2,
+          "text": "Board check",
+          "id": "board-check"
+        },
+        {
+          "level": 2,
+          "text": "Checkboxes and partial progress",
+          "id": "checkboxes-and-partial-progress"
+        },
+        {
+          "level": 2,
           "text": "Live updates",
           "id": "live-updates"
+        },
+        {
+          "level": 2,
+          "text": "Lock to the scanned part",
+          "id": "lock-to-the-scanned-part"
         },
         {
           "level": 2,
@@ -513,10 +533,174 @@
       ]
     },
     {
+      "path": "guide/sales/mcp",
+      "file": "guide/sales/mcp.md",
+      "title": "Sales MCP tools",
+      "description": "Every MCP tool of the sales module in detail - orders, items, stock material, reservation and issue, documents, payments and the sales overview.",
+      "draft": false,
+      "headings": [
+        {
+          "level": 1,
+          "text": "Sales MCP tools",
+          "id": "sales-mcp-tools"
+        },
+        {
+          "level": 2,
+          "text": "Access",
+          "id": "access"
+        },
+        {
+          "level": 2,
+          "text": "Conventions",
+          "id": "conventions"
+        },
+        {
+          "level": 2,
+          "text": "Typical workflows",
+          "id": "typical-workflows"
+        },
+        {
+          "level": 2,
+          "text": "Read tools",
+          "id": "read-tools"
+        },
+        {
+          "level": 3,
+          "text": "`list_sellers`",
+          "id": "list_sellers"
+        },
+        {
+          "level": 3,
+          "text": "`list_sales_payment_methods`",
+          "id": "list_sales_payment_methods"
+        },
+        {
+          "level": 3,
+          "text": "`list_number_series`",
+          "id": "list_number_series"
+        },
+        {
+          "level": 3,
+          "text": "`list_sales_catalog_items`",
+          "id": "list_sales_catalog_items"
+        },
+        {
+          "level": 3,
+          "text": "`list_customers`",
+          "id": "list_customers"
+        },
+        {
+          "level": 3,
+          "text": "`list_sales_orders`",
+          "id": "list_sales_orders"
+        },
+        {
+          "level": 3,
+          "text": "`get_sales_order`",
+          "id": "get_sales_order"
+        },
+        {
+          "level": 3,
+          "text": "`list_sales_documents`",
+          "id": "list_sales_documents"
+        },
+        {
+          "level": 3,
+          "text": "`get_sales_overview`",
+          "id": "get_sales_overview"
+        },
+        {
+          "level": 2,
+          "text": "Write tools",
+          "id": "write-tools"
+        },
+        {
+          "level": 3,
+          "text": "Customers",
+          "id": "customers"
+        },
+        {
+          "level": 3,
+          "text": "Price list",
+          "id": "price-list"
+        },
+        {
+          "level": 4,
+          "text": "`set_sales_catalog_item_components`",
+          "id": "set_sales_catalog_item_components"
+        },
+        {
+          "level": 3,
+          "text": "Orders",
+          "id": "orders"
+        },
+        {
+          "level": 4,
+          "text": "`create_sales_order`",
+          "id": "create_sales_order"
+        },
+        {
+          "level": 4,
+          "text": "`update_sales_order`",
+          "id": "update_sales_order"
+        },
+        {
+          "level": 4,
+          "text": "`set_sales_order_items`",
+          "id": "set_sales_order_items"
+        },
+        {
+          "level": 4,
+          "text": "`set_sales_order_materials`",
+          "id": "set_sales_order_materials"
+        },
+        {
+          "level": 4,
+          "text": "Reserve and issue",
+          "id": "reserve-and-issue"
+        },
+        {
+          "level": 4,
+          "text": "Expenses",
+          "id": "expenses"
+        },
+        {
+          "level": 3,
+          "text": "Documents and payments",
+          "id": "documents-and-payments"
+        },
+        {
+          "level": 4,
+          "text": "`issue_sales_document`",
+          "id": "issue_sales_document"
+        },
+        {
+          "level": 4,
+          "text": "`mark_sales_document_paid`",
+          "id": "mark_sales_document_paid"
+        },
+        {
+          "level": 4,
+          "text": "`cancel_sales_document`",
+          "id": "cancel_sales_document"
+        },
+        {
+          "level": 2,
+          "text": "What is UI-only",
+          "id": "what-is-ui-only"
+        },
+        {
+          "level": 2,
+          "text": "Deployment note",
+          "id": "deployment-note"
+        }
+      ]
+    },
+    {
       "path": "guide/sales/orders",
       "file": "guide/sales/orders.md",
       "title": "Orders & documents",
-      "description": "Customer orders with items, expenses and the quotes and invoices issued from them.",
+      "description": "Customer orders with items, stock material, costs, charts and the quotes and invoices issued from them.",
       "draft": false,
       "headings": [
         {
@@ -555,9 +739,29 @@
           "id": "currencies"
         },
         {
+          "level": 3,
+          "text": "Kits: price list items made of stock",
+          "id": "kits-price-list-items-made-of-stock"
+        },
+        {
           "level": 2,
-          "text": "Expenses and profit",
-          "id": "expenses-and-profit"
+          "text": "Costs",
+          "id": "costs"
+        },
+        {
+          "level": 3,
+          "text": "Reserve and issue",
+          "id": "reserve-and-issue"
+        },
+        {
+          "level": 2,
+          "text": "Profit",
+          "id": "profit"
+        },
+        {
+          "level": 2,
+          "text": "Sales overview charts",
+          "id": "sales-overview-charts"
         },
         {
           "level": 2,

@@ -432,14 +432,35 @@ def next_item_position(order: Order) -> int:
 
 
 def order_totals(order: Order) -> dict:
+    """Revenue, the costs split by where they come from, and the margin.
+
+    An item with stock material costs what its material costs (per unit of the item); the
+    unit cost typed on the item counts only for items without material. Material of no
+    item and the other expenses come on top.
+    """
+    from .stock import material_costs
+
     items = list(order.items.all())
-    lines = [_item_line(item) for item in items]
-    totals = compute_totals(lines, order.seller.is_vat_payer)
+    totals = compute_totals([_item_line(item) for item in items], order.seller.is_vat_payer)
+    materials = material_costs(order)
+    item_cost = sum(
+        (
+            item.quantity * to_decimal(item.unit_cost)
+            for item in items
+            if item.id not in materials["by_item"] and item.unit_cost is not None
+        ),
+        Decimal(0),
+    )
     expenses = sum((expense.amount for expense in order.expenses.all()), Decimal(0))
+    total_cost = money(item_cost) + materials["stock"]
     return {
         **totals,
+        # Stock material (all of it) and the typed costs of items without material.
+        "stock_cost": materials["stock"],
+        "item_cost": money(item_cost),
+        "total_cost": total_cost,
         "expenses": money(expenses),
-        "margin": money(totals["total_net"] - totals["total_cost"] - expenses),
+        "margin": money(totals["total_net"] - total_cost - expenses),
     }
 
 

@@ -16,10 +16,12 @@ from rest_framework.views import APIView
 
 from nextintranet_backend.permissions import AreaAccessPermission
 
-from . import services
+from . import services, stock
+from .analytics import sales_overview
 from .permissions import SALES_AREA, SalesModuleEnabled, has_sales_level, sales_enabled, sales_users
 from .models import (
     CatalogItem,
+    CatalogItemComponent,
     CatalogItemOption,
     Customer,
     DocumentType,
@@ -28,12 +30,14 @@ from .models import (
     OrderDocument,
     OrderExpense,
     OrderItem,
+    OrderMaterial,
     PaymentMethod,
     SalesSettings,
     Seller,
 )
 from .pdf import document_filename, render_document
 from .serializers import (
+    CatalogItemComponentSerializer,
     CatalogItemOptionSerializer,
     CatalogItemSerializer,
     CustomerSerializer,
@@ -43,6 +47,7 @@ from .serializers import (
     OrderExpenseSerializer,
     OrderItemSerializer,
     OrderListSerializer,
+    OrderMaterialSerializer,
     PaymentMethodSerializer,
     SellerSerializer,
 )
@@ -146,7 +151,9 @@ class CatalogItemViewSet(SalesViewMixin, viewsets.ModelViewSet):
         return context
 
     def get_queryset(self):
-        queryset = CatalogItem.objects.prefetch_related("options")
+        queryset = CatalogItem.objects.prefetch_related(
+            "options__components__component", "components__component"
+        )
         if self.action != "list":
             return queryset
         params = self.request.query_params
@@ -179,6 +186,33 @@ class CatalogItemViewSet(SalesViewMixin, viewsets.ModelViewSet):
             option.delete()
         else:
             serializer = CatalogItemOptionSerializer(option, data=request.data, partial=True)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+        return self._item(item)
+
+    # -- components: the stock material the item (or one of its options) is made of
+    @action(detail=True, methods=["post"], url_path="components")
+    def add_component(self, request, pk=None):
+        item = self.get_object()
+        serializer = CatalogItemComponentSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        option = None
+        if request.data.get("option_id") not in (None, ""):
+            option = item.options.filter(pk=request.data["option_id"]).first()
+            if option is None:
+                raise ValidationError({"detail": "The option does not belong to this item."})
+        last = item.components.order_by("-position").first()
+        serializer.save(item=item, option=option, position=(last.position + 1) if last else 1)
+        return self._item(item, status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["patch", "delete"], url_path=r"components/(?P<component_link_id>\d+)")
+    def component(self, request, pk=None, component_link_id=None):
+        item = self.get_object()
+        link = get_object_or_404(CatalogItemComponent, pk=component_link_id, item=item)
+        if request.method == "DELETE":
+            link.delete()
+        else:
+            serializer = CatalogItemComponentSerializer(link, data=request.data, partial=True)
             serializer.is_valid(raise_exception=True)
             serializer.save()
         return self._item(item)
@@ -245,6 +279,8 @@ class _IssueSerializer(serializers.Serializer):
         source="payment_method", queryset=PaymentMethod.objects.all(), required=False, allow_null=True
     )
     bank_account_id = serializers.UUIDField(required=False, allow_null=True)
+    # With an invoice: book the order's stock material out of the warehouse at the same time.
+    issue_stock = serializers.BooleanField(required=False, default=False)
 
 
 class OrderViewSet(SalesViewMixin, viewsets.ModelViewSet):
@@ -252,8 +288,12 @@ class OrderViewSet(SalesViewMixin, viewsets.ModelViewSet):
 
     def get_queryset(self):
         queryset = Order.objects.select_related(
-            "seller", "customer", "series", "created_by", "responsible", "payment_method"
-        ).prefetch_related("items__component", "expenses", "documents__payments", "seller__bank_accounts")
+            "seller", "customer", "series", "created_by", "responsible", "payment_method",
+            "stock_warehouse", "stock_reserved_by", "stock_issued_by",
+        ).prefetch_related(
+            "items__component", "items__materials", "materials__component", "materials__order_item",
+            "expenses", "documents__payments", "seller__bank_accounts",
+        )
         if self.action != "list":
             return queryset
         params = self.request.query_params
@@ -292,6 +332,25 @@ class OrderViewSet(SalesViewMixin, viewsets.ModelViewSet):
             return
         if not has_sales_level(self.request.user, "admin"):
             raise PermissionDenied("Only a sales administrator can change who is responsible for an order.")
+
+    @action(detail=False, methods=["get"], url_path="analytics")
+    def analytics(self, request):
+        """Revenue, costs and margin of invoiced orders per month, the margin share spread,
+        top customers and the pipeline, all in the base currency."""
+        queryset = Order.objects.all()
+        params = request.query_params
+        if params.get("responsible"):
+            mine = params["responsible"] == "me"
+            queryset = queryset.filter(responsible_id=request.user.id if mine else params["responsible"])
+        if params.get("seller"):
+            queryset = queryset.filter(seller_id=params["seller"])
+        if params.get("customer"):
+            queryset = queryset.filter(customer_id=params["customer"])
+        try:
+            months = int(params.get("months") or 12)
+        except ValueError:
+            raise ValidationError({"detail": "months must be a whole number."})
+        return Response(sales_overview(queryset, months))
 
     @action(detail=False, methods=["get"], url_path="responsible-users")
     def responsible_users(self, request):
@@ -335,6 +394,11 @@ class OrderViewSet(SalesViewMixin, viewsets.ModelViewSet):
                 {"detail": "The order has issued documents; cancel the order instead of deleting it."},
                 status=status.HTTP_409_CONFLICT,
             )
+        if order.stock_issued_at:
+            return Response(
+                {"detail": "The order's material is issued from stock; return it to stock before deleting the order."},
+                status=status.HTTP_409_CONFLICT,
+            )
         with transaction.atomic():
             services.delete_order_notes(order)
             order.delete()
@@ -364,7 +428,9 @@ class OrderViewSet(SalesViewMixin, viewsets.ModelViewSet):
             option_ids,
             request.data.get("option_prices"),
         )
-        OrderItem.objects.create(order=order, **fields)
+        with transaction.atomic():
+            item = OrderItem.objects.create(order=order, **fields)
+            _domain(stock.add_item_materials, order, item, catalog_item, option_ids)
         return self._detail(order, status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["patch", "delete"], url_path=r"items/(?P<item_id>\d+)")
@@ -372,6 +438,12 @@ class OrderViewSet(SalesViewMixin, viewsets.ModelViewSet):
         order = self.get_object()
         _domain(services.ensure_order_editable, order)
         item = get_object_or_404(OrderItem, pk=item_id, order=order)
+        if order.stock_issued_at and item.materials.exists() and (
+            request.method == "DELETE" or "quantity" in request.data
+        ):
+            raise ValidationError(
+                {"detail": "The item's material is already issued from stock; return it to stock first."}
+            )
         if request.method == "DELETE":
             item.delete()
         else:
@@ -388,6 +460,58 @@ class OrderViewSet(SalesViewMixin, viewsets.ModelViewSet):
         ids = [item_id for item_id in request.data.get("ids", []) if item_id in items]
         for position, item_id in enumerate(ids, start=1):
             OrderItem.objects.filter(pk=item_id).update(position=position)
+        return self._detail(order)
+
+    # -- stock material -------------------------------------------------
+    @action(detail=True, methods=["post"], url_path="materials")
+    def add_material(self, request, pk=None):
+        order = self.get_object()
+        serializer = OrderMaterialSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        order_item = None
+        if request.data.get("order_item_id") not in (None, ""):
+            order_item = order.items.filter(pk=request.data["order_item_id"]).first()
+            if order_item is None:
+                raise ValidationError({"detail": "The item does not belong to this order."})
+        _domain(
+            stock.add_material,
+            order,
+            data["component"],
+            data.get("quantity", 1),
+            order_item=order_item,
+            unit_cost=data.get("unit_cost"),
+            note=data.get("note", ""),
+        )
+        return self._detail(order, status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["patch", "delete"], url_path=r"materials/(?P<material_id>\d+)")
+    def material(self, request, pk=None, material_id=None):
+        order = self.get_object()
+        _domain(stock.ensure_material_editable, order)
+        material = get_object_or_404(OrderMaterial, pk=material_id, order=order)
+        if request.method == "DELETE":
+            material.delete()
+        else:
+            serializer = OrderMaterialSerializer(material, data=request.data, partial=True)
+            serializer.is_valid(raise_exception=True)
+            _save_changes(serializer)
+        return self._detail(order)
+
+    @action(detail=True, methods=["post"], url_path=r"stock/(?P<step>reserve|release|issue|return)")
+    def stock_step(self, request, pk=None, step=None):
+        """reserve: hold the material in the warehouse; release: drop the hold; issue: book it
+        out of stock; return: put issued material back."""
+        order = self.get_object()
+        warehouse_id = request.data.get("warehouse_id") or None
+        if step == "reserve":
+            _domain(stock.reserve_stock, order, request.user, warehouse_id)
+        elif step == "release":
+            _domain(stock.release_stock, order, request.user)
+        elif step == "issue":
+            _domain(stock.issue_stock, order, request.user, warehouse_id)
+        else:
+            _domain(stock.return_stock, order, request.user)
         return self._detail(order)
 
     # -- expenses -------------------------------------------------------
@@ -439,7 +563,14 @@ class OrderViewSet(SalesViewMixin, viewsets.ModelViewSet):
         serializer = _IssueSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         fields = dict(serializer.validated_data)
-        _domain(services.issue_document, order, fields.pop("doc_type"), user=request.user, **fields)
+        issue_stock = fields.pop("issue_stock", False)
+        doc_type = fields.pop("doc_type")
+        with transaction.atomic():
+            _domain(services.issue_document, order, doc_type, user=request.user, **fields)
+            if issue_stock and doc_type == DocumentType.INVOICE:
+                order.refresh_from_db()
+                if not order.stock_issued_at and order.materials.exists():
+                    _domain(stock.issue_stock, order, request.user)
         return self._detail(order, status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["get"], url_path=r"preview/(?P<doc_type>[a-z]+)")

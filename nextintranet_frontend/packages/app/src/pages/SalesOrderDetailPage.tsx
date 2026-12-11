@@ -486,15 +486,47 @@ function ProfitCard({ order }: { order: OrderDetail }) {
   const share = revenue > 0 ? Math.round((margin / revenue) * 100) : null
   const rows: Array<[string, string]> = [
     [order.seller.is_vat_payer ? "Revenue excl. VAT" : "Revenue", formatMoney(totals.total_net, currency)],
-    ["Cost of items", formatMoney(negative(totals.total_cost), currency)],
+    ["Stock material", formatMoney(negative(totals.stock_cost), currency)],
+    ["Other item costs", formatMoney(negative(totals.item_cost), currency)],
     ["Expenses", formatMoney(negative(totals.expenses), currency)],
   ]
+  // How the price splits into costs and margin; with a loss the costs alone fill the bar.
+  const parts = [
+    { key: "stock", label: "Stock material", value: Number(totals.stock_cost), color: "var(--chart-2)" },
+    { key: "items", label: "Other item costs", value: Number(totals.item_cost), color: "var(--chart-3)" },
+    { key: "expenses", label: "Expenses", value: Number(totals.expenses), color: "var(--chart-4)" },
+    { key: "margin", label: "Margin", value: Math.max(margin, 0), color: "var(--chart-1)" },
+  ].filter((part) => part.value > 0)
+  const whole = parts.reduce((sum, part) => sum + part.value, 0)
 
   return (
     <SectionCard
       title="Profit"
       summary={`Margin ${formatMoney(margin, currency)}${share !== null ? ` · ${share} %` : ""}`}
     >
+      {whole > 0 && (
+        <figure className="px-4 pt-3" aria-label="Split of the price into costs and margin">
+          <div className="flex h-3 w-full overflow-hidden rounded-full bg-muted">
+            {parts.map((part) => (
+              <div
+                key={part.key}
+                className="h-full border-r-2 border-card last:border-r-0"
+                style={{ width: `${(part.value / whole) * 100}%`, backgroundColor: part.color }}
+                title={`${part.label}: ${formatMoney(part.value, currency)} (${Math.round((part.value / whole) * 100)} %)`}
+              />
+            ))}
+          </div>
+          <figcaption className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+            {parts.map((part) => (
+              <span key={part.key} className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-[2px]" style={{ backgroundColor: part.color }} />
+                {part.label} {Math.round((part.value / whole) * 100)} %
+              </span>
+            ))}
+            {margin < 0 && <span className="text-rose-600">Loss: costs exceed the revenue</span>}
+          </figcaption>
+        </figure>
+      )}
       <dl className="grid grid-cols-[1fr_auto] gap-x-6 gap-y-1 px-4 py-3 text-sm">
         {rows.map(([label, value]) => (
           <div key={label} className="contents">
@@ -515,7 +547,8 @@ function ProfitCard({ order }: { order: OrderDetail }) {
         </dd>
       </dl>
       <p className="px-4 pb-3 text-xs text-muted-foreground">
-        Item costs come from the warehouse purchase price; show unit costs in the items to adjust them.
+        Stock material is priced from the warehouse (the real stock price once issued); other items use their unit
+        cost. Both and the expenses are under Costs.
       </p>
     </SectionCard>
   )

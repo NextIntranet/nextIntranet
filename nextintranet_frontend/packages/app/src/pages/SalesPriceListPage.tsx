@@ -2,16 +2,18 @@ import { Fragment, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { apiFetch } from "@nextintranet/core"
-import { ListPlus, Plus, Trash2 } from "lucide-react"
+import { ListPlus, Package, Plus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 
 import { CommitInput } from "@/components/sales/CommitField"
+import { WarehousePicker } from "@/components/sales/OrderItemPicker"
 import {
   SALES_API,
   apiErrorMessage,
   parseDecimal,
   trimDecimal,
   type CatalogItem,
+  type CatalogItemComponent,
   type CatalogItemOption,
 } from "@/components/sales/shared"
 import { CurrencySelect, convertAmount, useCurrencies, type Currency } from "@/components/sales/useCurrencies"
@@ -46,6 +48,8 @@ export function SalesPriceListPage() {
   const draftCurrency = draft.currency || baseCode
   // Items whose "add an option" row was opened by hand; items with options always show it.
   const [optionsOpen, setOptionsOpen] = useState<Set<string>>(new Set())
+  // Items whose stock component row was opened by hand; items with components always show it.
+  const [stockOpen, setStockOpen] = useState<Set<string>>(new Set())
 
   const { data: items, isLoading } = useQuery<CatalogItem[]>({
     queryKey: ["sales-catalog-items"],
@@ -71,6 +75,18 @@ export function SalesPriceListPage() {
       .then(refresh)
       .catch((error) => {
         toast.error(apiErrorMessage(error, "Failed to save the option."))
+        throw error
+      })
+
+  /** A change of the warehouse components an item (or one of its options) is made of. */
+  const componentRequest = (item: CatalogItem, path: string, method: "POST" | "PATCH" | "DELETE", body?: unknown) =>
+    apiFetch(`${SALES_API}/catalog-items/${item.id}/components/${path}`, {
+      method,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+      .then(refresh)
+      .catch((error) => {
+        toast.error(apiErrorMessage(error, "Failed to save the stock component."))
         throw error
       })
 
@@ -113,14 +129,15 @@ export function SalesPriceListPage() {
       <div>
         <h1 className="text-2xl font-semibold text-foreground">Price list</h1>
         <p className="max-w-3xl text-sm text-muted-foreground">
-          Predefined items you sell that are not warehouse components: services, fees, standard products. An item
+          Predefined items you sell: services, fees, standard products and kits. An item
           can have its own price in every currency from{" "}
           <Link to="/settings#currencies" className="text-primary hover:underline">
             Settings → Currencies
           </Link>
           ; where it has none, an order gets the price converted by the exchange rate (shown as ≈). An item can also
-          have options, extras with their own price that are ticked when it goes into an order. Every field saves
-          when you leave it.
+          have options, extras with their own price that are ticked when it goes into an order, and stock
+          components: the warehouse parts it is made of (a kit of a camera and a flash disk), which an order lists
+          in its costs, reserves and issues from stock. Every field saves when you leave it.
         </p>
       </div>
 
@@ -181,16 +198,28 @@ export function SalesPriceListPage() {
                         onCommit={(description) => patch(item, { description })}
                       />
                     )}
-                    {canEdit && item.options.length === 0 && !optionsOpen.has(item.id) && (
-                      <button
-                        type="button"
-                        className="ml-1.5 mt-0.5 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary"
-                        onClick={() => setOptionsOpen((previous) => new Set(previous).add(item.id))}
-                      >
-                        <ListPlus className="h-3.5 w-3.5" />
-                        Add options
-                      </button>
-                    )}
+                    <div className="flex flex-wrap gap-x-3">
+                      {canEdit && item.options.length === 0 && !optionsOpen.has(item.id) && (
+                        <button
+                          type="button"
+                          className="ml-1.5 mt-0.5 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary"
+                          onClick={() => setOptionsOpen((previous) => new Set(previous).add(item.id))}
+                        >
+                          <ListPlus className="h-3.5 w-3.5" />
+                          Add options
+                        </button>
+                      )}
+                      {canEdit && !hasStock(item) && !stockOpen.has(item.id) && (
+                        <button
+                          type="button"
+                          className="ml-1.5 mt-0.5 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary"
+                          onClick={() => setStockOpen((previous) => new Set(previous).add(item.id))}
+                        >
+                          <Package className="h-3.5 w-3.5" />
+                          Add stock components
+                        </button>
+                      )}
+                    </div>
                   </td>
                   <td className="px-1 py-1.5">
                     <CommitInput
@@ -270,6 +299,14 @@ export function SalesPriceListPage() {
                     itemName={item.name}
                     currencies={currencies}
                     onAdd={(body) => optionRequest(item, "", "POST", body)}
+                  />
+                )}
+                {(hasStock(item) || stockOpen.has(item.id)) && (
+                  <StockComponentsRow
+                    item={item}
+                    canEdit={canEdit}
+                    columnCount={columnCount}
+                    onRequest={(path, method, body) => componentRequest(item, path, method, body)}
                   />
                 )}
                 </Fragment>
@@ -472,6 +509,120 @@ function NewOptionRow({
           <Plus />
           Add option
         </Button>
+      </td>
+    </tr>
+  )
+}
+
+function hasStock(item: CatalogItem): boolean {
+  return item.components.length > 0 || item.options.some((option) => (option.components ?? []).length > 0)
+}
+
+/**
+ * The warehouse components an item is made of, per unit of the item: what an order that
+ * sells it lists as its stock material. A component can belong to an option, and then it
+ * comes only when the option is ticked.
+ */
+function StockComponentsRow({
+  item,
+  canEdit,
+  columnCount,
+  onRequest,
+}: {
+  item: CatalogItem
+  canEdit: boolean
+  columnCount: number
+  onRequest: (path: string, method: "POST" | "PATCH" | "DELETE", body?: unknown) => Promise<unknown>
+}) {
+  const [optionId, setOptionId] = useState("")
+  const [quantity, setQuantity] = useState("1")
+  const links: Array<{ link: CatalogItemComponent; option: CatalogItemOption | null }> = [
+    ...item.components.map((link) => ({ link, option: null })),
+    ...item.options.flatMap((option) => (option.components ?? []).map((link) => ({ link, option }))),
+  ]
+
+  return (
+    <tr className="border-b border-border/40 bg-sky-50/40 dark:bg-sky-950/10">
+      <td colSpan={columnCount} className="py-2 pl-8 pr-2">
+        <div className="mb-1 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+          <Package className="h-3.5 w-3.5" />
+          From stock, per unit
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {links.map(({ link, option }) => (
+            <span
+              key={link.id}
+              className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-background py-0.5 pl-2 pr-0.5 text-xs"
+            >
+              <Link to={`/store/component/${link.component_id}`} className="font-medium hover:text-primary hover:underline">
+                {link.component_name}
+              </Link>
+              {option && <span className="text-muted-foreground">with {option.name}</span>}
+              <span className="w-14">
+                <CommitInput
+                  aria-label={`Quantity of ${link.component_name}`}
+                  numeric
+                  value={trimDecimal(link.quantity)}
+                  disabled={!canEdit}
+                  className="py-0 text-xs"
+                  onCommit={(value) => onRequest(`${link.id}/`, "PATCH", { quantity: value })}
+                />
+              </span>
+              <span className="text-muted-foreground">×</span>
+              {canEdit && (
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="h-6 w-6"
+                  aria-label={`Remove ${link.component_name}`}
+                  onClick={() => void onRequest(`${link.id}/`, "DELETE").catch(() => undefined)}
+                >
+                  <Trash2 className="h-3 w-3" />
+                </Button>
+              )}
+            </span>
+          ))}
+          {links.length === 0 && (
+            <span className="text-xs text-muted-foreground">
+              Pick the warehouse components this item is made of. An order that sells it lists them in its costs.
+            </span>
+          )}
+        </div>
+        {canEdit && (
+          <div className="mt-2 grid max-w-3xl gap-2 sm:grid-cols-[1fr_10rem_5rem]">
+            <WarehousePicker
+              onPick={(component) =>
+                void onRequest("", "POST", {
+                  component_id: component.id,
+                  quantity: parseDecimal(quantity) ?? "1",
+                  option_id: optionId ? Number(optionId) : null,
+                })
+                  .then(() => setQuantity("1"))
+                  .catch(() => undefined)
+              }
+            />
+            <select
+              aria-label="Comes with"
+              value={optionId}
+              onChange={(event) => setOptionId(event.target.value)}
+              className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+            >
+              <option value="">Always</option>
+              {item.options.map((option) => (
+                <option key={option.id} value={option.id}>
+                  With {option.name}
+                </option>
+              ))}
+            </select>
+            <Input
+              aria-label="Quantity per unit"
+              inputMode="decimal"
+              className="text-right"
+              value={quantity}
+              onChange={(event) => setQuantity(event.target.value)}
+            />
+          </div>
+        )}
       </td>
     </tr>
   )

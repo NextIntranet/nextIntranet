@@ -1,4 +1,5 @@
-"""MCP tools for sales orders ("zakázky"): customers, orders, items, expenses and documents."""
+"""MCP tools for sales orders ("zakázky"): customers, orders, items, stock material, expenses,
+documents and the sales overview. See documentation/content/guide/sales/mcp.md."""
 import json
 import uuid
 from datetime import date
@@ -16,9 +17,11 @@ from nextintranet_warehouse.mcp_tools import _require_read as _require_mcp_read
 from nextintranet_warehouse.mcp_tools import _require_write as _require_mcp_write
 from nextintranet_warehouse.models.component import Component
 
-from . import services
+from . import services, stock
+from .analytics import sales_overview
 from .models import (
     CatalogItem,
+    CatalogItemComponent,
     Customer,
     DocumentType,
     NumberSeries,
@@ -26,12 +29,14 @@ from .models import (
     OrderDocument,
     OrderExpense,
     OrderItem,
+    OrderMaterial,
     OrderStatus,
     PaymentMethod,
     Seller,
 )
 from .permissions import SALES_DISABLED_MESSAGE, sales_enabled, sales_users
 from .serializers import (
+    CatalogItemComponentSerializer,
     CatalogItemSerializer,
     CustomerSerializer,
     NumberSeriesSerializer,
@@ -40,6 +45,7 @@ from .serializers import (
     OrderExpenseSerializer,
     OrderItemSerializer,
     OrderListSerializer,
+    OrderMaterialSerializer,
     PaymentMethodSerializer,
     SellerSerializer,
 )
@@ -90,8 +96,12 @@ def _parse_date(raw: str, field_name: str) -> date | None:
 
 def _orders():
     return Order.objects.select_related(
-        "seller", "customer", "series", "created_by", "responsible", "payment_method"
-    ).prefetch_related("items__component", "expenses", "documents__payments", "seller__bank_accounts")
+        "seller", "customer", "series", "created_by", "responsible", "payment_method",
+        "stock_warehouse", "stock_reserved_by", "stock_issued_by",
+    ).prefetch_related(
+        "items__component", "items__materials", "materials__component", "materials__order_item",
+        "expenses", "documents__payments", "seller__bank_accounts",
+    )
 
 
 def _responsible_user(username: str):
@@ -167,7 +177,45 @@ def _apply_item(order: Order, raw: dict) -> OrderItem:
     )
     if not fields.get("name"):
         raise ValueError("A new item needs a name, a catalog_item_id or a component_id.")
-    return OrderItem.objects.create(order=order, **fields)
+    created = OrderItem.objects.create(order=order, **fields)
+    # The stock material it stands for: the component itself, or what the price list item is made of.
+    _run(stock.add_item_materials, order, created, catalog_item, raw.get("option_ids") or ())
+    return created
+
+
+def _apply_material(order: Order, raw: dict) -> OrderMaterial:
+    """Create or update one stock material line from an MCP dict."""
+    if raw.get("material_id") is not None:
+        material = order.materials.filter(pk=raw["material_id"]).first()
+        if material is None:
+            raise ValueError(f"material_id {raw['material_id']} does not belong to this order.")
+        data = {key: raw[key] for key in ("quantity", "unit_cost", "note") if key in raw and raw[key] is not None}
+        if raw.get("component_id"):
+            data["component_id"] = raw["component_id"]
+        serializer = OrderMaterialSerializer(material, data=data, partial=True)
+        if not serializer.is_valid():
+            raise ValueError(json.dumps(serializer.errors, default=str))
+        serializer.save()
+        return material
+    if not raw.get("component_id"):
+        raise ValueError("A new material line needs a component_id.")
+    component = Component.objects.filter(id=raw["component_id"]).first()
+    if component is None:
+        raise ValueError(f"Component {raw['component_id']} not found.")
+    order_item = None
+    if raw.get("order_item_id") is not None:
+        order_item = order.items.filter(pk=raw["order_item_id"]).first()
+        if order_item is None:
+            raise ValueError(f"order_item_id {raw['order_item_id']} does not belong to this order.")
+    return _run(
+        stock.add_material,
+        order,
+        component,
+        raw.get("quantity", 1),
+        order_item=order_item,
+        unit_cost=raw.get("unit_cost"),
+        note=raw.get("note") or "",
+    )
 
 
 class SalesReadToolset(MCPToolset):
@@ -196,9 +244,11 @@ class SalesReadToolset(MCPToolset):
         return _json(NumberSeriesSerializer(NumberSeries.objects.all(), many=True).data)
 
     def list_sales_catalog_items(self, query: str = "", currency: str = "", limit: int = 200) -> list[dict]:
-        """List the sales price list: predefined items (services, fees, products that are not
-        warehouse components) with their unit, VAT rate, unit cost, unit prices and options
-        (optional extras with their own prices, chosen when the item is added to an order).
+        """List the sales price list: predefined items (services, fees, products and kits) with
+        their unit, VAT rate, unit cost, unit prices and options (optional extras with their
+        own prices, chosen when the item is added to an order). `components` lists the
+        warehouse components an item is made of (per unit); an option's own `components` are
+        used only when it is ticked.
 
         `prices` holds the price entered per currency, e.g. {"CZK": "1500", "EUR": "60"}. Pass
         `currency` to also get `price`: what an order in that currency would use, with
@@ -210,7 +260,9 @@ class SalesReadToolset(MCPToolset):
             limit: Maximum number of results (default 200, max 500).
         """
         _require_read(self.request)
-        queryset = CatalogItem.objects.filter(is_active=True).prefetch_related("options")
+        queryset = CatalogItem.objects.filter(is_active=True).prefetch_related(
+            "options__components__component", "components__component"
+        )
         if query:
             queryset = queryset.filter(Q(name__icontains=query) | Q(description__icontains=query))
         context = {}
@@ -261,14 +313,50 @@ class SalesReadToolset(MCPToolset):
         return _json(OrderListSerializer(queryset[:_clamp_list_limit(limit, 100, 500)], many=True).data)
 
     def get_sales_order(self, order: str) -> dict:
-        """Get a sales order with its seller, customer, items, expenses, issued documents, totals
-        (net, VAT, cost, expenses, margin) and payment state.
+        """Get a sales order with its seller, customer, items, stock material, expenses, issued
+        documents, totals and payment state.
+
+        `materials` lists the warehouse components the order uses up: quantity is per unit of
+        order_item_id for a line that came with an item, else the total (total_quantity is
+        always the total); `available` gives on_hand / free in the order's warehouse without
+        this order's own hold. `stock` says where the material is taken from (warehouse_id,
+        warehouses to choose from) and its state: none, reserved or issued. `totals` has
+        total_net, total_vat, total, stock_cost (all material), item_cost (typed unit costs
+        of items without material), total_cost (the two together), expenses and margin.
 
         Args:
             order: Order UUID or order number (e.g. 2026-001).
         """
         _require_read(self.request)
         return _order_payload(_resolve_order(order))
+
+    def get_sales_overview(self, months: int = 12, responsible: str = "", seller_id: str = "", customer_id: str = "") -> dict:
+        """The sales overview behind the charts on the Orders page, in the base currency.
+
+        Orders count in the month of their first invoice that is not cancelled; orders without
+        one are the pipeline (draft / quoted / in_progress, by count and net value). Returns
+        `totals` (revenue without VAT, stock_cost, item_cost, expenses, margin, margin_percent),
+        `monthly` rows with the same figures, `margin_buckets` (how many orders fall into
+        each margin share band: loss, 0–10 %, …, 50 % +), `top_customers` by revenue,
+        `pipeline` and `orders` (each invoiced order with revenue, margin and margin_percent,
+        largest first). Amounts of other currencies are converted with today's rates;
+        `unconverted_currencies` lists any without a rate.
+
+        Args:
+            months: How many months back, the current one included (default 12, max 60).
+            responsible: Username of a responsible user to limit the overview to.
+            seller_id: Optional seller UUID.
+            customer_id: Optional customer UUID.
+        """
+        _require_read(self.request)
+        queryset = Order.objects.all()
+        if responsible:
+            queryset = queryset.filter(responsible=_responsible_user(responsible))
+        if seller_id:
+            queryset = queryset.filter(seller_id=seller_id)
+        if customer_id:
+            queryset = queryset.filter(customer_id=customer_id)
+        return _json(sales_overview(queryset, months))
 
     def list_sales_documents(self, doc_type: str = "", status: str = "", order: str = "", limit: int = 200) -> list[dict]:
         """List issued documents (quotes, proforma invoices, invoices) with totals and a pdf_url.
@@ -446,6 +534,7 @@ class SalesWriteToolset(MCPToolset):
         internal_note: str = "",
         payment_method: str = "",
         responsible: str = "",
+        stock_warehouse_id: str = "",
     ) -> dict:
         """Update the header of a sales order or move it to another status. Empty arguments keep
         the current value.
@@ -467,6 +556,8 @@ class SalesWriteToolset(MCPToolset):
             internal_note: New internal note.
             payment_method: Name or id of the new payment method (see list_sales_payment_methods).
             responsible: Username of the user who takes over the order.
+            stock_warehouse_id: UUID of the warehouse the stock material is reserved in and
+                issued from (see `stock.warehouses` in get_sales_order).
         """
         _require_write(self.request)
         instance = _resolve_order(order)
@@ -478,6 +569,7 @@ class SalesWriteToolset(MCPToolset):
             "note": note, "internal_note": internal_note,
             "payment_method_id": _run(services.find_payment_method, payment_method).id if payment_method else "",
             "responsible_id": _responsible_user(responsible).id if responsible else "",
+            "stock_warehouse_id": stock_warehouse_id,
         }
         serializer = OrderListSerializer(instance, data={k: v for k, v in data.items() if v}, partial=True)
         if not serializer.is_valid():
@@ -498,6 +590,10 @@ class SalesWriteToolset(MCPToolset):
         unit_price is without VAT when the seller is a VAT payer; vat_rate is ignored for sellers
         who are not VAT payers.
 
+        A new item also brings its stock material (see set_sales_order_materials): a warehouse
+        item its own component, a price list item the components it is made of plus those of
+        the ticked options. Removing an item removes its material.
+
         Args:
             order: Order UUID or number.
             items: List of item definitions (see above).
@@ -517,6 +613,144 @@ class SalesWriteToolset(MCPToolset):
             if remove_item_ids:
                 instance.items.filter(pk__in=remove_item_ids).delete()
         return _order_payload(instance)
+
+    def set_sales_order_materials(
+        self, order: str, materials: list[dict], remove_material_ids: list[int] | None = None
+    ) -> dict:
+        """Add or update the stock material of a sales order (the warehouse components it uses
+        up), and optionally remove lines. Material is a cost of the order and is what gets
+        reserved and issued from stock; it is not printed on documents.
+
+        Each entry is a dict with: material_id (int, omit to create); for a new line
+        component_id (warehouse component UUID, see search_components) and optionally
+        order_item_id (the order item it belongs to: quantity then counts per unit of that
+        item); plus quantity, unit_cost (per unit, in the order currency; defaults to the last
+        purchase price, else the internal price, converted) and note.
+        Material cannot be changed once it is issued from stock.
+
+        Args:
+            order: Order UUID or number.
+            materials: List of material definitions (see above).
+            remove_material_ids: Integer ids of material lines to delete.
+        """
+        _require_write(self.request)
+        instance = _resolve_order(order)
+        _run(stock.ensure_material_editable, instance)
+        with transaction.atomic():
+            for index, raw in enumerate(materials or []):
+                if not isinstance(raw, dict):
+                    raise ValueError(f"materials[{index}] must be an object.")
+                try:
+                    _apply_material(instance, raw)
+                except ValueError as exc:
+                    raise ValueError(f"materials[{index}]: {exc}")
+            if remove_material_ids:
+                instance.materials.filter(pk__in=remove_material_ids).delete()
+        return _order_payload(instance)
+
+    def reserve_sales_order_stock(self, order: str, warehouse_id: str = "") -> dict:
+        """Reserve the order's stock material: the order holds it in its warehouse, so other
+        orders, BOMs and reservations see it as taken. The hold follows the material list as
+        it changes and ends when the material is issued or the order is cancelled.
+
+        Args:
+            order: Order UUID or number.
+            warehouse_id: Warehouse to hold the material in; the order's warehouse, else the
+                acting user's home warehouse (or the only one) when empty.
+        """
+        _require_write(self.request)
+        instance = _resolve_order(order)
+        _run(stock.reserve_stock, instance, _mcp_actor_user(self.request), warehouse_id or None)
+        return _order_payload(instance)
+
+    def release_sales_order_stock(self, order: str) -> dict:
+        """Drop the reservation of the order's stock material without issuing anything.
+
+        Args:
+            order: Order UUID or number.
+        """
+        _require_write(self.request)
+        instance = _resolve_order(order)
+        _run(stock.release_stock, instance, _mcp_actor_user(self.request))
+        return _order_payload(instance)
+
+    def issue_sales_order_stock(self, order: str, warehouse_id: str = "") -> dict:
+        """Issue the order's stock material: book every line out of the warehouse (a `sell`
+        stock operation per packet, oldest packets first) when the order is completed. Either
+        everything is issued or nothing: when a line lacks stock the error says what is
+        missing. Each line's unit_cost becomes what the stock was actually worth. Issuing ends
+        the reservation.
+
+        Args:
+            order: Order UUID or number.
+            warehouse_id: Warehouse to take the material from; the order's own when empty.
+        """
+        _require_write(self.request)
+        instance = _resolve_order(order)
+        _run(stock.issue_stock, instance, _mcp_actor_user(self.request), warehouse_id or None)
+        return _order_payload(instance)
+
+    def return_sales_order_stock(self, order: str) -> dict:
+        """Undo issuing: put the order's material back into the packets it was taken from
+        (the issue operations are set to zero and stay in the history). A reserved order
+        holds the material again.
+
+        Args:
+            order: Order UUID or number.
+        """
+        _require_write(self.request)
+        instance = _resolve_order(order)
+        _run(stock.return_stock, instance, _mcp_actor_user(self.request))
+        return _order_payload(instance)
+
+    def set_sales_catalog_item_components(
+        self, catalog_item_id: str, components: list[dict], remove_component_ids: list[int] | None = None
+    ) -> dict:
+        """Say which warehouse components a price list item is made of, e.g. a camera kit is a
+        camera and a flash disk. Adding the item to an order lists them as the order's stock
+        material, per unit of the item. A component given with option_id belongs to that
+        option and is used only when the option is ticked.
+
+        Each entry is a dict with: component_link_id (int, omit to create), component_id
+        (warehouse component UUID), quantity (per unit of the item, default 1) and option_id
+        (int, optional).
+
+        Args:
+            catalog_item_id: UUID of the price list item.
+            components: List of component definitions (see above).
+            remove_component_ids: Integer ids of component links to delete.
+        """
+        _require_write(self.request)
+        item = CatalogItem.objects.get(id=catalog_item_id)
+        with transaction.atomic():
+            for index, raw in enumerate(components or []):
+                if not isinstance(raw, dict):
+                    raise ValueError(f"components[{index}] must be an object.")
+                link = None
+                if raw.get("component_link_id") is not None:
+                    link = item.components.filter(pk=raw["component_link_id"]).first()
+                    if link is None:
+                        raise ValueError(f"components[{index}]: component_link_id does not belong to this item.")
+                data = {key: raw[key] for key in ("component_id", "quantity") if raw.get(key) is not None}
+                serializer = CatalogItemComponentSerializer(link, data=data, partial=link is not None)
+                if not serializer.is_valid():
+                    raise ValueError(f"components[{index}]: " + json.dumps(serializer.errors, default=str))
+                extra = {}
+                if "option_id" in raw:
+                    option = None
+                    if raw["option_id"] not in (None, ""):
+                        option = item.options.filter(pk=raw["option_id"]).first()
+                        if option is None:
+                            raise ValueError(f"components[{index}]: option {raw['option_id']} is not an option of this item.")
+                    extra["option"] = option
+                if link is None:
+                    last = item.components.order_by("-position").first()
+                    extra["position"] = (last.position + 1) if last else 1
+                serializer.save(item=item, **extra)
+            if remove_component_ids:
+                CatalogItemComponent.objects.filter(item=item, pk__in=remove_component_ids).delete()
+        item = CatalogItem.objects.prefetch_related("options__components__component", "components__component").get(pk=item.pk)
+        return _json(CatalogItemSerializer(item).data)
 
     def create_sales_catalog_item(
         self,
@@ -651,6 +885,7 @@ class SalesWriteToolset(MCPToolset):
         valid_until: str = "",
         payment_method: str = "",
         bank_account_id: str = "",
+        issue_stock: bool = False,
     ) -> dict:
         """Issue a document from a sales order: a frozen snapshot of the order with its own number.
 
@@ -673,12 +908,26 @@ class SalesWriteToolset(MCPToolset):
             bank_account_id: UUID of one of the seller's bank accounts (see list_sellers). When
                 empty: the seller's account for the order's currency, else the default account.
                 The amount is never converted to the account's currency.
+            issue_stock: With an invoice, also issue the order's stock material from the
+                warehouse (see issue_sales_order_stock), all in one step: when stock is short,
+                nothing is issued and no invoice is created.
         """
         _require_write(self.request)
         instance = _resolve_order(order)
         if doc_type not in DocumentType.values:
             raise ValueError(f"Invalid doc_type '{doc_type}'. Use one of: {', '.join(DocumentType.values)}.")
-        document = _run(
+        with transaction.atomic():
+            document = self._issue(instance, doc_type, number, issue_date, due_date, taxable_date, valid_until,
+                                   payment_method, bank_account_id)
+            if issue_stock and doc_type == DocumentType.INVOICE:
+                instance.refresh_from_db()
+                if not instance.stock_issued_at and instance.materials.exists():
+                    _run(stock.issue_stock, instance, _mcp_actor_user(self.request))
+        return _document_payload(document)
+
+    def _issue(self, instance, doc_type, number, issue_date, due_date, taxable_date, valid_until,
+               payment_method, bank_account_id):
+        return _run(
             services.issue_document,
             instance,
             doc_type,
@@ -691,7 +940,6 @@ class SalesWriteToolset(MCPToolset):
             payment_method=_run(services.find_payment_method, payment_method) if payment_method else None,
             bank_account_id=bank_account_id or None,
         )
-        return _document_payload(document)
 
     def mark_sales_document_paid(self, document_id: str, paid_at: str = "", amount: str = "", note: str = "") -> dict:
         """Record a payment received for a proforma invoice or an invoice. Without an amount the

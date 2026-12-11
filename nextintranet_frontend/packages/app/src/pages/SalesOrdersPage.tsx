@@ -8,6 +8,7 @@ import { toast } from "sonner"
 import { DocHelpButton } from "@/components/DocHelpButton"
 import { CustomerFormDialog } from "@/components/sales/CustomerFormDialog"
 import { CustomerSelect } from "@/components/sales/CustomerSelect"
+import { SalesChartsPanel } from "@/components/sales/SalesChartsPanel"
 import { ApproxInBase, CurrencySelect } from "@/components/sales/useCurrencies"
 import { usePaymentMethods, useResponsibleUsers } from "@/components/sales/useOrderOptions"
 import {
@@ -154,6 +155,8 @@ export function SalesOrdersPage() {
           alert={stats.overdue.count > 0}
         />
       </div>
+
+      <SalesChartsPanel mineOnly={mineOnly} />
 
       <div className="mt-5 flex flex-wrap items-center gap-2">
         {filters.map((filter) => (
