@@ -67,8 +67,9 @@ naturally, as does PCB series → board in stock → box.
 2. **Build traveler PDF.** Steps, photos and part list printable for the bench, via the
    existing fpdf2 exports and the in-app PDF viewer; 3D models as a rendered still.
 3. **Label for the produced packet.** Offer the print queue right after booking the output.
-4. **Serial numbers / per-unit tracking.** Optional per-unit checklist for builds of more
-   than one unit, serials on the output packet, link from a unit to its build and notes.
+4. **Serial numbers / per-unit tracking.** Planned separately in
+   [`serial-tracking-plan.md`](serial-tracking-plan.md) (phase 2 there covers production:
+   serials of built units, consumed pieces as children, per-unit measurements).
 5. **Required evidence on a step.** Flag a step as "needs photo" or "needs measured value";
    *Done* is blocked until the note exists.
 6. **3D model from the warehouse item.** Use a component's document of type 3D model in
