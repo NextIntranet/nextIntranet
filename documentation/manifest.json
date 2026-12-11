@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-09T18:03:00.538Z",
+  "generatedAt": "2026-12-11T15:28:21.671Z",
   "pages": [
     {
       "path": "",
@@ -356,6 +356,55 @@
       ]
     },
     {
+      "path": "guide/production/assembly-guides",
+      "file": "guide/production/assembly-guides.md",
+      "title": "Assembly guides",
+      "description": "Step-by-step build instructions in Markdown with warehouse parts, photos and 3D models; tracked builds and booking the finished product into the warehouse.",
+      "draft": false,
+      "headings": [
+        {
+          "level": 1,
+          "text": "Assembly guides",
+          "id": "assembly-guides"
+        },
+        {
+          "level": 2,
+          "text": "Writing a guide",
+          "id": "writing-a-guide"
+        },
+        {
+          "level": 2,
+          "text": "Check the printed parts",
+          "id": "check-the-printed-parts"
+        },
+        {
+          "level": 2,
+          "text": "Insert the heat-set inserts",
+          "id": "insert-the-heat-set-inserts"
+        },
+        {
+          "level": 2,
+          "text": "Running a build",
+          "id": "running-a-build"
+        },
+        {
+          "level": 2,
+          "text": "Finishing: the product goes into the warehouse",
+          "id": "finishing-the-product-goes-into-the-warehouse"
+        },
+        {
+          "level": 2,
+          "text": "PCB series end in the warehouse too",
+          "id": "pcb-series-end-in-the-warehouse-too"
+        },
+        {
+          "level": 2,
+          "text": "MCP",
+          "id": "mcp"
+        }
+      ]
+    },
+    {
       "path": "guide/production/boms",
       "file": "guide/production/boms.md",
       "title": "BOMs (production templates)",
@@ -453,8 +502,28 @@
         },
         {
           "level": 2,
+          "text": "Header from NextIntranet",
+          "id": "header-from-nextintranet"
+        },
+        {
+          "level": 2,
+          "text": "Board check",
+          "id": "board-check"
+        },
+        {
+          "level": 2,
+          "text": "Checkboxes and partial progress",
+          "id": "checkboxes-and-partial-progress"
+        },
+        {
+          "level": 2,
           "text": "Live updates",
           "id": "live-updates"
+        },
+        {
+          "level": 2,
+          "text": "Lock to the scanned part",
+          "id": "lock-to-the-scanned-part"
         },
         {
           "level": 2,

@@ -521,3 +521,107 @@ class ProductionWriteToolset(MCPToolset):
             "ibom_updated_at": template.ibom_updated_at.isoformat() if template.ibom_updated_at else None,
             "size_bytes": template.ibom_file.size if template.ibom_file else None,
         }
+
+
+class AssemblyReadToolset(MCPToolset):
+    """Read tools for Markdown assembly guides (general, non-PCB production)."""
+
+    def list_assembly_guides(self, production_id: str = "") -> list[dict]:
+        """List Markdown assembly guides (general, non-PCB production), optionally for one product.
+
+        Args:
+            production_id: Optional UUID of the production (product).
+        """
+        _require_read(self.request)
+        from nextintranet_production.models import AssemblyGuide
+
+        qs = AssemblyGuide.objects.select_related("production")
+        if production_id:
+            qs = qs.filter(production_id=production_id)
+        return [
+            {
+                "id": str(g.id),
+                "production_id": str(g.production_id),
+                "production_name": g.production.name,
+                "name": g.name,
+                "version": g.version,
+                "status": g.status,
+            }
+            for g in qs.order_by("production__name", "name")[:500]
+        ]
+
+    def get_assembly_guide(self, guide_id: str, qty: int = 1) -> dict:
+        """Get an assembly guide: its Markdown, parsed steps, material list for `qty` units and warnings.
+
+        Guide format: every "## " heading is a step. Warehouse items are written as
+        {{part:<component id> qty=<per unit>}}. Photos and 3D models (STL, 3MF, OBJ, GLB)
+        uploaded to the guide are embedded as ![Caption](file:<file name>).
+
+        Args:
+            guide_id: UUID of the guide.
+            qty: Number of units for the material totals (default 1).
+        """
+        _require_read(self.request)
+        from nextintranet_production.models import AssemblyGuide
+        from nextintranet_production.services.assembly import guide_preview
+
+        guide = AssemblyGuide.objects.select_related("production").get(id=guide_id)
+        files = list(guide.files.values_list("name", flat=True))
+        return {
+            "id": str(guide.id),
+            "production_id": str(guide.production_id),
+            "name": guide.name,
+            "version": guide.version,
+            "status": guide.status,
+            "content": guide.content,
+            "files": files,
+            **guide_preview(guide.content, qty=max(1, qty), file_names=set(files)),
+        }
+
+
+class AssemblyWriteToolset(MCPToolset):
+    """Write tools for Markdown assembly guides."""
+
+    def save_assembly_guide(
+        self,
+        production_id: str,
+        name: str,
+        content: str,
+        guide_id: str = "",
+        version: str = "",
+        status: str = "",
+    ) -> dict:
+        """Create or update a Markdown assembly guide for a product.
+
+        Format: "## " headings are steps; reference warehouse items as
+        {{part:<component id> qty=<per unit>}} (use search_components to find ids); embed
+        files uploaded to the guide as ![Caption](file:<name>). Running builds keep the
+        version they were started with.
+
+        Args:
+            production_id: UUID of the production (product).
+            name: Guide name.
+            content: Full Markdown of the guide.
+            guide_id: UUID of an existing guide to update; empty creates a new one.
+            version: Optional version label.
+            status: Optional status: draft, active or archived.
+        """
+        _require_write(self.request)
+        from nextintranet_production.models import AssemblyGuide
+        from nextintranet_production.services.assembly import guide_preview
+
+        if status and status not in {"draft", "active", "archived"}:
+            raise ValueError("status must be draft, active or archived.")
+        if guide_id:
+            guide = AssemblyGuide.objects.get(id=guide_id, production_id=production_id)
+        else:
+            guide = AssemblyGuide(production=Production.objects.get(id=production_id))
+        guide.name = name.strip()[:255] or guide.name or "Assembly guide"
+        guide.content = content or ""
+        if version:
+            guide.version = version[:50]
+        if status:
+            guide.status = status
+        guide.save()
+        preview = guide_preview(guide.content, file_names=set(guide.files.values_list("name", flat=True)))
+        return {"id": str(guide.id), "steps": len(preview["steps"]), "warnings": preview["warnings"]}

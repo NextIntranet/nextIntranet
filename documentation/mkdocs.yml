@@ -70,6 +70,7 @@ nav:
       - Overview, notes & exports: guide/production/overview.md
       - BOMs: guide/production/boms.md
       - Live iBOM viewer: guide/production/ibom.md
+      - Assembly guides: guide/production/assembly-guides.md
     - Sales:
       - Orders & documents: guide/sales/orders.md
     - Printing:

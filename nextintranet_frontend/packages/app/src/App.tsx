@@ -40,6 +40,8 @@ import { SupplierRelationPage } from './pages/SupplierRelationPage';
 import { ProductionPage } from './pages/ProductionPage';
 import { PutAwayPage } from './pages/PutAwayPage';
 import { ProductionBomPage } from './pages/ProductionBomPage';
+import { AssemblyGuidePage } from './pages/AssemblyGuidePage';
+import { AssemblyRunPage } from './pages/AssemblyRunPage';
 import { SalesOrdersPage } from './pages/SalesOrdersPage';
 import { SalesOrderDetailPage } from './pages/SalesOrderDetailPage';
 import { SalesCustomersPage } from './pages/SalesCustomersPage';
@@ -322,6 +324,8 @@ export function App() {
             path="production/bom/:bomId/:tab"
             element={<ProductionBomPage />}
           />
+          <Route path="production/guide/:guideId" element={<AssemblyGuidePage />} />
+          <Route path="production/run/:runId" element={<AssemblyRunPage />} />
           <Route
             path="production/:productId/bom/:bomId"
             element={<LegacyBomRedirect />}
