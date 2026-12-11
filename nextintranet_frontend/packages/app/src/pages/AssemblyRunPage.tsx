@@ -12,6 +12,7 @@ import {
   FileText,
   MessageSquareText,
   RotateCcw,
+  ShoppingCart,
   Trash2,
   XCircle,
 } from "lucide-react"
@@ -27,6 +28,7 @@ import {
   type RunPart,
   type RunStep,
 } from "@/components/assembly/types"
+import { useWarehouseOptions } from "@/components/ReservationSheet"
 import { NotesPanel } from "@/components/notes/NotesPanel"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -71,6 +73,97 @@ function PacketPicker({ part, value, onChange }: { part: RunPart; value: string;
         </option>
       ))}
     </select>
+  )
+}
+
+function MaterialCard({ run, closed, onChange }: { run: AssemblyRun; closed: boolean; onChange: () => void }) {
+  const queryClient = useQueryClient()
+  const warehouses = useWarehouseOptions()
+  const [warehouse, setWarehouse] = useState("")
+  const warehouseId = warehouse || run.stock_warehouse || warehouses[0]?.id || ""
+  const post = useMutation({
+    mutationFn: ({ kind, body }: { kind: "reserve" | "unreserve" | "request-missing"; body?: object }) =>
+      apiFetch<{ requested?: number }>(`/api/v1/production/assembly-runs/${run.id}/${kind}/`, {
+        method: "POST",
+        body: JSON.stringify(body || {}),
+      }),
+    onSuccess: (result, { kind }) => {
+      onChange()
+      if (kind === "request-missing") {
+        queryClient.invalidateQueries({ queryKey: ["purchase-requests"] })
+        toast.success(result.requested ? `Requested ${result.requested} parts.` : "Nothing left to request.")
+      } else toast.success(kind === "reserve" ? "Parts reserved." : "Reservation released.")
+    },
+    onError: (error) => toast.error(apiErrorMessage(error, "Unable to update the material.")),
+  })
+  if (!run.materials.length) return null
+
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base">Material</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-xs text-muted-foreground">
+              <th className="py-1 font-normal">Part</th>
+              <th className="py-1 text-right font-normal">Required</th>
+              <th className="py-1 text-right font-normal">Taken</th>
+              <th className="py-1 text-right font-normal">Available</th>
+            </tr>
+          </thead>
+          <tbody>
+            {run.materials.map((row) => (
+              <tr key={row.component} className={cn("border-t", row.missing > 0 && !closed && "text-destructive")}>
+                <td className="py-1">{row.component_name}</td>
+                <td className="py-1 text-right tabular-nums">{fmt(row.required)}</td>
+                <td className="py-1 text-right tabular-nums">{fmt(row.consumed)}</td>
+                <td className="py-1 text-right tabular-nums">
+                  {fmt(row.available)}
+                  {row.missing > 0 && !closed ? ` (missing ${fmt(row.missing)})` : ""}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {!closed ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              className="h-8 rounded-md border border-input bg-background px-2 text-sm"
+              value={warehouseId}
+              disabled={!!run.reserved_at}
+              onChange={(event) => setWarehouse(event.target.value)}
+            >
+              {warehouses.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.full_path}
+                </option>
+              ))}
+            </select>
+            {run.reserved_at ? (
+              <Button variant="outline" size="sm" onClick={() => post.mutate({ kind: "unreserve" })} disabled={post.isPending}>
+                Unreserve
+              </Button>
+            ) : (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => post.mutate({ kind: "reserve", body: { warehouse: warehouseId } })}
+                disabled={post.isPending || !warehouseId}
+                title="Hold the parts of the steps still to do in this warehouse"
+              >
+                Reserve
+              </Button>
+            )}
+            <Button variant="outline" size="sm" onClick={() => post.mutate({ kind: "request-missing" })} disabled={post.isPending}>
+              <ShoppingCart className="mr-1.5 h-3.5 w-3.5" />
+              Request missing parts
+            </Button>
+          </div>
+        ) : null}
+      </CardContent>
+    </Card>
   )
 }
 
@@ -455,6 +548,8 @@ export function AssemblyRunPage() {
           {run.intro ? <GuideMarkdown content={run.intro} files={run.files} /> : null}
         </CardContent>
       </Card>
+
+      <MaterialCard run={run} closed={closed} onChange={invalidate} />
 
       <ol className="space-y-3">
         {run.steps.map((step) => (
