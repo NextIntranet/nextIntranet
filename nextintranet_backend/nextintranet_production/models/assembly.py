@@ -64,9 +64,6 @@ class AssemblyGuide(NIModel):
     def __str__(self):
         return f"{self.production.name} - {self.name}"
 
-    @property
-    def effective_output_component(self):
-        return self.output_component or self.production.component_reference
 
 
 def guide_file_upload_path(instance, filename: str) -> str:
@@ -259,6 +256,14 @@ class AssemblyRunPart(NIModel):
 
     def __str__(self):
         return f"{self.ref} × {self.qty_per_unit}"
+
+    @property
+    def qty_required(self):
+        return float(self.qty_per_unit * self.run.qty)
+
+    @property
+    def qty_consumed(self):
+        return abs(self.stock_operation.quantity) if self.stock_operation_id else 0.0
 
 
 class ProductionOutput(NIModel):

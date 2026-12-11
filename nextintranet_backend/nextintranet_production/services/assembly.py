@@ -1,547 +1,291 @@
 """Assembly guides, tracked builds and booking the finished product into the warehouse.
 
-Guide format (Markdown):
-
-    Intro text, shown above the steps.
-
-    ## Mount the base plate
-    Take {{part:3f2a…-uuid qty=4}} and screw them into the corners.
-
-    ## Wire the switch
-    …
-
-Every level-2 heading starts a step (headings inside fenced code blocks are ignored).
-A `{{part:<ref> qty=<n>}}` token names a warehouse item and the quantity used per built
-unit; `qty` defaults to 1. `<ref>` is a component id, or anything the scanner lookup
-resolves (packet id, identifier, MPN, exact name).
+Guide format (Markdown): every `## ` heading starts a step (not inside fenced code), text
+before the first one is the intro. `{{part:<ref> qty=<n>}}` names a warehouse item and the
+quantity per built unit (default 1); `<ref>` is anything the scanner lookup resolves
+(component or packet id, identifier, MPN, exact name).
 """
-from __future__ import annotations
-
 import re
-import uuid
-from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
-from typing import Any
+from decimal import Decimal
 
 from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
 
+from nextintranet_backend.identifier_lookup import resolve_identifier_objects
 from nextintranet_warehouse.models.component import Component, Packet, PacketState, StockOperation
 from nextintranet_warehouse.models.warehouse import Warehouse
-from nextintranet_warehouse.services.activity import log_activity
 
-from ..models import (
-    AssemblyGuide,
-    AssemblyRun,
-    AssemblyRunPart,
-    AssemblyRunStep,
-    Production,
-    ProductionOutput,
-    Template,
-)
-from .bom import _fallback_packet, safe_float
+from ..models import AssemblyRun, AssemblyRunPart, AssemblyRunStep, ProductionOutput
+from .bom import _fallback_packet, revert_stock_operation, safe_float
 
 
 class AssemblyError(Exception):
     """A request that cannot be carried out; the message is shown to the user."""
 
 
-PART_TOKEN_RE = re.compile(
-    r"\{\{\s*part\s*:\s*(?P<ref>[^}]+?)(?:\s+qty\s*=\s*(?P<qty>[0-9]+(?:[.,][0-9]+)?))?\s*\}\}",
-    re.IGNORECASE,
-)
-_STEP_HEADING_RE = re.compile(r"^##\s+(?P<title>.+?)\s*#*\s*$")
-_FENCE_RE = re.compile(r"^\s*(```|~~~)")
+PART_RE = re.compile(r"\{\{\s*part\s*:\s*([^}]+?)(?:\s+qty\s*=\s*([0-9]+(?:[.,][0-9]+)?))?\s*\}\}", re.I)
+FILE_RE = re.compile(r"\]\(\s*file:([^)\s]+)")
+NO_STEPS = 'The guide has no steps. Start each step with a "## " heading.'
 
 
-@dataclass
-class ParsedPart:
-    ref: str
-    qty: Decimal
-    component: Component | None = None
+def _actor(user):
+    return user if getattr(user, "is_authenticated", False) else None
 
 
-@dataclass
-class ParsedStep:
-    position: int
-    title: str
-    body: str
-    parts: list[ParsedPart] = field(default_factory=list)
+def _component_for(ref):
+    for obj in resolve_identifier_objects(ref):
+        if isinstance(obj, Component):
+            return obj
+        if isinstance(obj, Packet):
+            return obj.component
+    return None
 
 
-@dataclass
-class ParsedGuide:
-    intro: str
-    steps: list[ParsedStep]
-    warnings: list[str]
-
-
-def _parse_qty(raw: str | None) -> Decimal:
-    if not raw:
-        return Decimal("1")
-    try:
-        value = Decimal(raw.replace(",", "."))
-    except InvalidOperation:
-        return Decimal("1")
-    return value if value > 0 else Decimal("1")
-
-
-def _resolve_refs(refs: set[str]) -> dict[str, Component | None]:
-    resolved: dict[str, Component | None] = {}
-    uuids: dict[str, uuid.UUID] = {}
-    for ref in refs:
-        try:
-            uuids[ref] = uuid.UUID(ref)
-        except ValueError:
-            pass
-    by_id = {c.id: c for c in Component.objects.filter(id__in=list(uuids.values()))}
-    for ref in refs:
-        component = by_id.get(uuids[ref]) if ref in uuids else None
-        if component is None:
-            from nextintranet_backend.identifier_lookup import resolve_identifier_objects
-
-            for obj in resolve_identifier_objects(ref):
-                if isinstance(obj, Component):
-                    component = obj
-                    break
-                if isinstance(obj, Packet):
-                    component = obj.component
-                    break
-        resolved[ref] = component
-    return resolved
-
-
-def parse_guide(content: str, *, resolve: bool = True) -> ParsedGuide:
-    """Split a guide into steps and resolve the parts each step uses."""
-    intro_lines: list[str] = []
-    steps: list[ParsedStep] = []
-    current: dict[str, Any] | None = None
-    in_fence = False
-
+def parse_guide(content, resolve=True):
+    """Return (intro, steps, warnings); a step is {position, title, body, parts}."""
+    intro, steps, in_fence = [], [], False
     for line in (content or "").replace("\r\n", "\n").split("\n"):
-        if _FENCE_RE.match(line):
+        if re.match(r"\s*(```|~~~)", line):
             in_fence = not in_fence
-        heading = None if in_fence else _STEP_HEADING_RE.match(line)
+        heading = not in_fence and re.match(r"##\s+(.+?)\s*#*\s*$", line)
         if heading:
-            current = {"title": heading.group("title").strip(), "lines": []}
-            steps.append(current)  # type: ignore[arg-type]
-            continue
-        (current["lines"] if current is not None else intro_lines).append(line)
+            steps.append({"position": len(steps) + 1, "title": heading.group(1)[:500], "lines": []})
+        else:
+            (steps[-1]["lines"] if steps else intro).append(line)
 
-    parsed_steps: list[ParsedStep] = []
-    refs: set[str] = set()
-    for index, raw in enumerate(steps, start=1):
-        body = "\n".join(raw["lines"]).strip("\n")  # type: ignore[index]
-        parts = [
-            ParsedPart(ref=match.group("ref"), qty=_parse_qty(match.group("qty")))
-            for match in PART_TOKEN_RE.finditer(body)
-        ]
-        refs.update(part.ref for part in parts)
-        parsed_steps.append(ParsedStep(position=index, title=raw["title"][:500], body=body, parts=parts))  # type: ignore[index]
-
-    resolved = _resolve_refs(refs) if refs and resolve else {}
-    warnings: list[str] = []
-    for step in parsed_steps:
-        for part in step.parts:
-            part.component = resolved.get(part.ref)
-            if resolve and part.component is None:
-                warnings.append(f"Step {step.position} ({step.title}): unknown warehouse item '{part.ref}'.")
-    if not parsed_steps:
-        warnings.append('The guide has no steps. Start each step with a "## " heading.')
-    return ParsedGuide(intro="\n".join(intro_lines).strip("\n"), steps=parsed_steps, warnings=warnings)
+    warnings, cache = [], {}
+    for step in steps:
+        step["body"] = "\n".join(step.pop("lines")).strip("\n")
+        step["parts"] = []
+        for ref, qty in PART_RE.findall(step["body"]):
+            if resolve and ref not in cache:
+                cache[ref] = _component_for(ref)
+            component = cache.get(ref)
+            if resolve and component is None:
+                warnings.append(f"Step {step['position']} ({step['title']}): unknown warehouse item '{ref}'.")
+            step["parts"].append({"ref": ref, "qty": Decimal(qty.replace(",", ".") or "1") if qty else Decimal(1), "component": component})
+    if not steps:
+        warnings.append(NO_STEPS)
+    return "\n".join(intro).strip("\n"), steps, warnings
 
 
-def _stock_by_component(component_ids) -> dict[Any, float]:
-    rows = (
-        Packet.objects.filter(component_id__in=list(component_ids), is_active=True)
-        .values("component_id")
-        .annotate(total=Sum("count"))
-    )
-    return {row["component_id"]: safe_float(row["total"]) for row in rows}
-
-
-FILE_REF_RE = re.compile(r"\]\(\s*file:(?P<name>[^)\s]+)")
-
-
-def referenced_file_names(content: str) -> list[str]:
-    return [match.group("name") for match in FILE_REF_RE.finditer(content or "")]
-
-
-def guide_preview(content: str, qty: int = 1, file_names: set[str] | None = None) -> dict[str, Any]:
-    """Parsed guide as JSON: steps, parts with names and stock, and a bill of material."""
-    parsed = parse_guide(content)
+def guide_preview(content, qty=1, file_names=None):
+    """Parsed guide for the editor: steps, material totals with stock, warnings."""
+    intro, steps, warnings = parse_guide(content)
     if file_names is not None:
-        for name in dict.fromkeys(referenced_file_names(content)):
-            if name not in file_names:
-                parsed.warnings.append(f"File '{name}' is not uploaded to this guide.")
-    component_ids = {p.component.id for s in parsed.steps for p in s.parts if p.component}
-    stock = _stock_by_component(component_ids) if component_ids else {}
+        warnings += [f"File '{n}' is not uploaded to this guide." for n in dict.fromkeys(FILE_RE.findall(content or "")) if n not in file_names]
 
-    totals: dict[Any, dict[str, Any]] = {}
-    steps = []
-    for step in parsed.steps:
-        parts = []
-        for part in step.parts:
-            component = part.component
-            parts.append(
-                {
-                    "ref": part.ref,
-                    "qty_per_unit": float(part.qty),
-                    "component_id": str(component.id) if component else None,
-                    "component_name": component.name if component else None,
-                }
-            )
-            if component:
-                row = totals.setdefault(
-                    component.id,
-                    {
-                        "component_id": str(component.id),
-                        "component_name": component.name,
-                        "unit_type": component.unit_type,
-                        "qty_per_unit": 0.0,
-                        "in_stock": stock.get(component.id, 0.0),
-                    },
-                )
-                row["qty_per_unit"] += float(part.qty)
-        steps.append({"position": step.position, "title": step.title, "body": step.body, "parts": parts})
+    totals = {}
+    for step in steps:
+        for part in step["parts"]:
+            c = part.pop("component")
+            part.update(qty_per_unit=float(part.pop("qty")), component_id=str(c.id) if c else None, component_name=c.name if c else None)
+            if c:
+                row = totals.setdefault(c.id, {"component_id": str(c.id), "component_name": c.name, "unit_type": c.unit_type, "qty_per_unit": 0.0})
+                row["qty_per_unit"] += part["qty_per_unit"]
 
-    materials = sorted(totals.values(), key=lambda row: row["component_name"].lower())
-    for row in materials:
+    stock = dict(
+        Packet.objects.filter(component_id__in=totals, is_active=True).values_list("component_id").annotate(Sum("count"))
+    )
+    for cid, row in totals.items():
+        row["in_stock"] = safe_float(stock.get(cid))
         row["qty_total"] = row["qty_per_unit"] * qty
         row["missing"] = max(0.0, row["qty_total"] - row["in_stock"])
-    return {"intro": parsed.intro, "steps": steps, "materials": materials, "warnings": parsed.warnings}
+    materials = sorted(totals.values(), key=lambda r: r["component_name"].lower())
+    return {"intro": intro, "steps": steps, "materials": materials, "warnings": warnings}
 
 
-# --------------------------------------------------------------------------- runs
+# ---------------------------------------------------------------------------- runs
 
 
 @transaction.atomic
-def create_run(guide: AssemblyGuide, *, name: str = "", qty: int = 1, planned_date=None) -> AssemblyRun:
-    parsed = parse_guide(guide.content)
-    if not parsed.steps:
-        raise AssemblyError('The guide has no steps. Start each step with a "## " heading.')
+def create_run(guide, name="", qty=1, planned_date=None):
+    _, steps, _ = parse_guide(guide.content)
+    if not steps:
+        raise AssemblyError(NO_STEPS)
     if qty < 1:
         raise AssemblyError("Quantity must be at least 1.")
-
     run = AssemblyRun.objects.create(
         guide=guide,
         production=guide.production,
         name=name.strip() or f"{guide.name} ({timezone.localdate():%Y-%m-%d})",
         qty=qty,
         planned_date=planned_date,
-        guide_version=guide.version or "",
+        guide_version=guide.version,
         content_snapshot=guide.content,
-        output_component=guide.effective_output_component,
+        output_component=guide.output_component or guide.production.component_reference,
     )
-    for step in parsed.steps:
-        run_step = AssemblyRunStep.objects.create(run=run, position=step.position, title=step.title, body=step.body)
-        for index, part in enumerate(step.parts, start=1):
-            AssemblyRunPart.objects.create(
-                step=run_step,
-                run=run,
-                position=index,
-                ref=part.ref,
-                component=part.component,
-                qty_per_unit=part.qty,
-            )
+    for s in steps:
+        step = AssemblyRunStep.objects.create(run=run, position=s["position"], title=s["title"], body=s["body"])
+        for i, p in enumerate(s["parts"], start=1):
+            AssemblyRunPart.objects.create(step=step, run=run, position=i, ref=p["ref"], component=p["component"], qty_per_unit=p["qty"])
     return run
 
 
-def _ensure_open(run: AssemblyRun) -> None:
+def _open_run(step):
+    run = AssemblyRun.objects.select_for_update().get(pk=step.run_id)
     if run.is_closed:
         raise AssemblyError(f"This run is {run.status}.")
+    return run
 
 
-def part_required_qty(part: AssemblyRunPart) -> Decimal:
-    return Decimal(part.qty_per_unit) * Decimal(part.run.qty)
-
-
-def part_consumed_qty(part: AssemblyRunPart) -> float:
-    op = part.stock_operation
-    return abs(safe_float(op.quantity)) if op is not None else 0.0
-
-
-def _consume_part(part: AssemblyRunPart, *, qty: float, packet: Packet | None, user) -> StockOperation:
-    target = packet or part.packet or _fallback_packet(part.component)
-    if target is None:
-        raise AssemblyError(f"'{part.component.name}' has no packet in the warehouse to take {qty:g} from.")
-    run, step = part.run, part.step
-    operation = StockOperation.objects.create(
-        packet=target,
-        reference=run.id,
-        operation_type="remove",
-        quantity=-qty,
-        relative_quantity=True,
-        unit_price=float(target.itemValue) if target.itemValue is not None else None,
-        description=f"Assembly: {run.name} / {step.position}. {step.title}",
-        metadata={"assembly_run_id": str(run.id), "step_id": str(step.id), "part_id": str(part.id)},
-        author=user if getattr(user, "is_authenticated", False) else None,
-    )
-    part.packet = target
-    part.stock_operation = operation
-    part.save(update_fields=["packet", "stock_operation"])
-    return operation
-
-
-def _revert_operation(operation: StockOperation | None, user, label: str) -> None:
-    """Zero a booked operation, keeping the ledger row (same as returning a PCB placement)."""
-    if operation is None or not safe_float(operation.quantity):
-        return
-    returned = abs(safe_float(operation.quantity))
-    operation.quantity = 0
-    if "(returned)" not in (operation.description or ""):
-        operation.description = f"{operation.description or ''} (returned)".strip()
-    actor = user if getattr(user, "is_authenticated", False) else None
-    operation.metadata = {
-        **(operation.metadata or {}),
-        "reverted": True,
-        "reverted_at": timezone.now().isoformat(),
-        "reverted_by": str(actor.id) if actor else None,
-    }
-    operation.save()
-    log_activity(
-        activity_type="stock_operation",
-        source="production",
-        packet=operation.packet,
-        stock_operation=operation,
-        user=actor,
-        description=label,
-        metadata={"returned_qty": returned, **(operation.metadata or {})},
-    )
-
-
-def _mark_started(run: AssemblyRun) -> None:
-    if run.status == "draft":
-        run.status = "in_progress"
-        run.started_at = run.started_at or timezone.now()
+def _set_step(step, run, status, user):
+    step.status = status
+    step.completed_at = timezone.now() if status != "pending" else None
+    step.completed_by = _actor(user) if status != "pending" else None
+    step.save(update_fields=["status", "completed_at", "completed_by"])
+    if status != "pending" and run.status == "draft":
+        run.status, run.started_at = "in_progress", timezone.now()
         run.save(update_fields=["status", "started_at"])
+    return step
 
 
 @transaction.atomic
-def complete_step(step: AssemblyRunStep, user, overrides: dict[str, dict] | None = None) -> AssemblyRunStep:
-    """Mark a step done and take its parts out of the warehouse.
+def complete_step(step, user, overrides=None):
+    """Mark a step done and take its parts out of stock.
 
-    `overrides` maps a part id to `{"packet": <packet id>, "qty": <total quantity>}`; by
-    default the full required quantity comes from the part's packet or the oldest packet
-    with stock. A quantity of 0 books nothing for that part.
+    `overrides` maps a part id to {"packet": id, "qty": total}; by default the whole required
+    quantity comes from the oldest packet with stock. Qty 0 takes nothing.
     """
-    run = AssemblyRun.objects.select_for_update().get(pk=step.run_id)
-    _ensure_open(run)
-    step = AssemblyRunStep.objects.select_for_update().get(pk=step.pk)
+    run = _open_run(step)
     if step.status == "done":
         raise AssemblyError("This step is already done.")
     overrides = {str(k): v or {} for k, v in (overrides or {}).items()}
 
-    for part in step.parts.select_related("component", "packet", "stock_operation", "run", "step"):
-        if part.component is None or (part.stock_operation and safe_float(part.stock_operation.quantity)):
+    for part in step.parts.select_related("component", "stock_operation"):
+        if part.component is None or part.qty_consumed:
             continue
+        name = part.component.name
         override = overrides.get(str(part.id), {})
-        qty = float(part_required_qty(part))
-        if override.get("qty") not in (None, ""):
-            try:
-                qty = float(override["qty"])
-            except (TypeError, ValueError):
-                raise AssemblyError(f"Invalid quantity for '{part.component.name}'.")
-            if qty < 0:
-                raise AssemblyError(f"Quantity for '{part.component.name}' cannot be negative.")
+        try:
+            qty = float(override["qty"]) if override.get("qty") not in (None, "") else float(part.qty_per_unit * run.qty)
+        except (TypeError, ValueError):
+            raise AssemblyError(f"Invalid quantity for '{name}'.")
+        if qty < 0:
+            raise AssemblyError(f"Quantity for '{name}' cannot be negative.")
         if qty == 0:
             continue
-        packet = None
         if override.get("packet"):
             packet = Packet.objects.filter(pk=override["packet"], component=part.component).first()
             if packet is None:
-                raise AssemblyError(f"The chosen packet does not hold '{part.component.name}'.")
-        _consume_part(part, qty=qty, packet=packet, user=user)
-
-    step.status = "done"
-    step.completed_at = timezone.now()
-    step.completed_by = user if getattr(user, "is_authenticated", False) else None
-    step.save(update_fields=["status", "completed_at", "completed_by"])
-    _mark_started(run)
-    return step
+                raise AssemblyError(f"The chosen packet does not hold '{name}'.")
+        else:
+            packet = _fallback_packet(part.component)
+            if packet is None:
+                raise AssemblyError(f"'{name}' has no packet in the warehouse to take {qty:g} from.")
+        part.packet = packet
+        part.stock_operation = StockOperation.objects.create(
+            packet=packet,
+            reference=run.id,
+            operation_type="remove",
+            quantity=-qty,
+            unit_price=float(packet.itemValue) if packet.itemValue is not None else None,
+            description=f"Assembly: {run.name} / {step.position}. {step.title}",
+            metadata={"assembly_run_id": str(run.id), "step_id": str(step.id), "part_id": str(part.id)},
+            author=_actor(user),
+        )
+        part.save(update_fields=["packet", "stock_operation"])
+    return _set_step(step, run, "done", user)
 
 
 @transaction.atomic
-def skip_step(step: AssemblyRunStep, user) -> AssemblyRunStep:
-    run = AssemblyRun.objects.select_for_update().get(pk=step.run_id)
-    _ensure_open(run)
+def skip_step(step, user):
+    run = _open_run(step)
     if step.status == "done":
         raise AssemblyError("Reopen the step before skipping it.")
-    step.status = "skipped"
-    step.completed_at = timezone.now()
-    step.completed_by = user if getattr(user, "is_authenticated", False) else None
-    step.save(update_fields=["status", "completed_at", "completed_by"])
-    _mark_started(run)
-    return step
+    return _set_step(step, run, "skipped", user)
 
 
 @transaction.atomic
-def reopen_step(step: AssemblyRunStep, user) -> AssemblyRunStep:
-    """Back to pending; the parts the step took are returned to their packets."""
-    run = AssemblyRun.objects.select_for_update().get(pk=step.run_id)
-    _ensure_open(run)
-    for part in step.parts.select_related("stock_operation"):
-        _revert_operation(part.stock_operation, user, "Returned assembly part")
-    step.status = "pending"
-    step.completed_at = None
-    step.completed_by = None
-    step.save(update_fields=["status", "completed_at", "completed_by"])
-    return step
+def reopen_step(step, user):
+    """Back to pending; the parts the step took go back to their packets."""
+    run = _open_run(step)
+    for part in step.parts.select_related("stock_operation__packet"):
+        revert_stock_operation(part.stock_operation, user, "Returned assembly part", keys=("assembly_run_id", "step_id", "part_id"))
+    return _set_step(step, run, "pending", user)
 
 
-def run_material_cost(run: AssemblyRun) -> float:
-    total = 0.0
-    for part in run.parts.select_related("stock_operation"):
-        op = part.stock_operation
-        if op is not None and op.unit_price:
-            total += abs(safe_float(op.quantity)) * float(op.unit_price)
-    return total
+def material_cost(operations):
+    """Value of what the operations took from stock."""
+    return sum(abs(op.quantity) * op.unit_price for op in operations if op.unit_price)
 
 
-def template_material_cost(template: Template) -> float:
-    total = 0.0
-    for line in template.components.prefetch_related("scans__stock_operation"):
-        for scan in line.scans.all():
-            op = scan.stock_operation
-            if scan.mode == "placed" and op is not None and op.unit_price:
-                total += abs(safe_float(op.quantity)) * float(op.unit_price)
-    return total
-
-
-# ------------------------------------------------------------------------ output
-
-
-def resolve_location(location_id) -> Warehouse:
-    if not location_id:
-        raise AssemblyError("Choose the location the finished product goes to.")
-    location = Warehouse.objects.filter(pk=location_id).first()
-    if location is None:
-        raise AssemblyError("Location not found.")
-    if not location.can_store_items:
-        raise AssemblyError(f"'{location.full_path}' cannot store items. Choose a storage position.")
-    return location
-
-
-def resolve_output_component(component_id, default: Component | None) -> Component:
-    if component_id:
-        component = Component.objects.filter(pk=component_id).first()
-        if component is None:
-            raise AssemblyError("Output item not found.")
-        return component
-    if default is None:
-        raise AssemblyError(
-            "No warehouse item for the finished product. Choose one, or set it on the product."
-        )
-    return default
+# -------------------------------------------------------------------------- output
 
 
 @transaction.atomic
-def stock_output(
-    *,
-    production: Production,
-    component: Component,
-    location: Warehouse,
-    quantity: float,
-    user,
-    unit_price: float | None = None,
-    template: Template | None = None,
-    run: AssemblyRun | None = None,
-    note: str = "",
-) -> ProductionOutput:
+def stock_output(*, production, quantity, user, component_id=None, location_id=None, unit_price=None, template=None, run=None, note=""):
     """Book finished products into a new packet of the output item."""
+    component = Component.objects.filter(pk=component_id).first() if component_id else (
+        (run and run.output_component) or production.component_reference
+    )
+    if component is None:
+        raise AssemblyError("Choose the warehouse item of the finished product, or set it on the product.")
+    location = Warehouse.objects.filter(pk=location_id).first() if location_id else None
+    if location is None or not location.can_store_items:
+        raise AssemblyError("Choose a storage position for the finished product.")
+    quantity = float(quantity)
     if quantity <= 0:
         raise AssemblyError("Quantity must be greater than 0.")
     if component.unit_type == "int" and quantity != int(quantity):
         raise AssemblyError(f"'{component.name}' is counted in whole pieces.")
-    source = run or template
-    source_label = f"{'Assembly' if run else 'PCB series'}: {source.name}" if source else production.name
-    actor = user if getattr(user, "is_authenticated", False) else None
 
-    packet = Packet.objects.create(
-        component=component,
-        location=location,
-        description=f"Produced — {source_label}",
-        state=PacketState.STOCKED,
-    )
+    label = f"Assembly: {run.name}" if run else f"PCB series: {template.name}"
+    unit_price = round(unit_price, 4) if unit_price else None
+    packet = Packet.objects.create(component=component, location=location, description=f"Produced — {label}")
     operation = StockOperation.objects.create(
         packet=packet,
-        reference=source.id if source else production.id,
+        reference=(run or template).id,
         operation_type="add",
-        quantity=float(quantity),
-        relative_quantity=True,
-        unit_price=round(unit_price, 4) if unit_price else None,
-        description=f"Production output — {source_label}",
-        metadata={
-            "production_id": str(production.id),
-            **({"template_id": str(template.id)} if template else {}),
-            **({"assembly_run_id": str(run.id)} if run else {}),
-        },
-        author=actor,
+        quantity=quantity,
+        unit_price=unit_price,
+        description=f"Production output — {label}",
+        metadata={"production_id": str(production.id), "source_id": str((run or template).id)},
+        author=_actor(user),
     )
     return ProductionOutput.objects.create(
-        production=production,
-        template=template,
-        assembly_run=run,
-        component=component,
-        packet=packet,
-        stock_operation=operation,
-        quantity=Decimal(str(quantity)),
-        unit_price=round(unit_price, 4) if unit_price else None,
-        note=note or "",
-        author=actor,
+        production=production, template=template, assembly_run=run, component=component, packet=packet,
+        stock_operation=operation, quantity=Decimal(str(quantity)), unit_price=unit_price, note=note, author=_actor(user),
     )
 
 
 @transaction.atomic
-def revert_output(output: ProductionOutput, user) -> ProductionOutput:
-    if output.reverted_at is not None:
+def revert_output(output, user):
+    if output.reverted_at:
         raise AssemblyError("This output was already taken back.")
-    _revert_operation(output.stock_operation, user, "Production output taken back")
+    revert_stock_operation(output.stock_operation, user, "Production output taken back", keys=("production_id", "source_id"))
     packet = output.packet
     packet.refresh_from_db()
-    if safe_float(packet.count) == 0 and not packet.operations.exclude(pk=output.stock_operation_id).exists():
+    if not packet.count and not packet.operations.exclude(pk=output.stock_operation_id).exists():
         packet.state = PacketState.RETIRED
-        packet.save(update_fields=["state", "is_active"])
+        packet.save()
     output.reverted_at = timezone.now()
     output.save(update_fields=["reverted_at"])
     return output
 
 
 @transaction.atomic
-def finish_run(
-    run: AssemblyRun,
-    user,
-    *,
-    stock: bool = True,
-    quantity: float | None = None,
-    location_id=None,
-    component_id=None,
-    note: str = "",
-) -> tuple[AssemblyRun, ProductionOutput | None]:
+def finish_run(run, user, stock=True, quantity=None, location_id=None, component_id=None, note=""):
     run = AssemblyRun.objects.select_for_update().get(pk=run.pk)
-    _ensure_open(run)
-    output = None
+    if run.is_closed:
+        raise AssemblyError(f"This run is {run.status}.")
     if stock:
-        component = resolve_output_component(component_id, run.output_component)
-        location = resolve_location(location_id or run.output_location_id)
-        qty = float(quantity) if quantity not in (None, "") else float(run.qty)
-        cost = run_material_cost(run)
+        cost = material_cost(op for op in StockOperation.objects.filter(assembly_run_parts__run=run))
         output = stock_output(
             production=run.production,
-            component=component,
-            location=location,
-            quantity=qty,
-            unit_price=(cost / run.qty) if cost and run.qty else None,
             run=run,
             user=user,
+            component_id=component_id,
+            location_id=location_id or run.output_location_id,
+            quantity=run.qty if quantity in (None, "") else quantity,
+            unit_price=cost / run.qty,
             note=note,
         )
-        run.output_component = component
-        run.output_location = location
+        run.output_component, run.output_location = output.component, output.packet.location
     run.status = "finished"
     run.started_at = run.started_at or timezone.now()
     run.finished_at = timezone.now()
-    run.finished_by = user if getattr(user, "is_authenticated", False) else None
+    run.finished_by = _actor(user)
     run.save()
-    return run, output
+    return run

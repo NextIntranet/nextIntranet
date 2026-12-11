@@ -73,17 +73,18 @@ class AssemblyTestBase(TestCase):
 
 class GuideParsingTests(AssemblyTestBase):
     def test_steps_parts_and_warnings(self):
-        parsed = svc.parse_guide(self.guide.content)
-        self.assertEqual(parsed.intro, "Printed enclosure, two halves.")
-        self.assertEqual([s.title for s in parsed.steps], ["Print check", "Assemble", "Label"])
-        assemble = parsed.steps[1]
-        self.assertEqual([(p.component, p.qty) for p in assemble.parts], [(self.screw, 4), (self.insert, Decimal("2.5"))])
-        self.assertIn("not a step", parsed.steps[0].body)
-        self.assertEqual(len(parsed.warnings), 1)
-        self.assertIn("unknown-thing", parsed.warnings[0])
+        intro, steps, warnings = svc.parse_guide(self.guide.content)
+        self.assertEqual(intro, "Printed enclosure, two halves.")
+        self.assertEqual([s["title"] for s in steps], ["Print check", "Assemble", "Label"])
+        self.assertEqual(
+            [(p["component"], p["qty"]) for p in steps[1]["parts"]], [(self.screw, 4), (self.insert, Decimal("2.5"))]
+        )
+        self.assertIn("not a step", steps[0]["body"])
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("unknown-thing", warnings[0])
 
     def test_preview_materials_and_missing_files(self):
-        preview = svc.guide_preview(self.guide.content, qty=30, file_names=set())
+        preview = svc.guide_preview(self.guide.content, 30, set())
         materials = {row["component_name"]: row for row in preview["materials"]}
         self.assertEqual(materials["M3 screw"]["qty_total"], 120)
         self.assertEqual(materials["M3 screw"]["missing"], 20)
@@ -91,13 +92,13 @@ class GuideParsingTests(AssemblyTestBase):
         self.assertTrue(any("bottom.stl" in w for w in preview["warnings"]))
 
     def test_name_resolves_part(self):
-        parsed = svc.parse_guide("## One\n{{part:M3 screw qty=2}} and {{ part: Heat insert }}")
+        _, steps, _ = svc.parse_guide("## One\n{{part:M3 screw qty=2}} and {{ part: Heat insert }}")
         self.assertEqual(
-            [(p.ref, p.component, p.qty) for p in parsed.steps[0].parts],
+            [(p["ref"], p["component"], p["qty"]) for p in steps[0]["parts"]],
             [("M3 screw", self.screw, 2), ("Heat insert", self.insert, 1)],
         )
-        parsed = svc.parse_guide(f"## One\n{{{{part:{self.screw_packet.id}}}}}")
-        self.assertEqual(parsed.steps[0].parts[0].component, self.screw)
+        _, steps, _ = svc.parse_guide(f"## One\n{{{{part:{self.screw_packet.id}}}}}")
+        self.assertEqual(steps[0]["parts"][0]["component"], self.screw)
 
 
 class AssemblyRunTests(AssemblyTestBase):
@@ -207,7 +208,11 @@ class AssemblyRunTests(AssemblyTestBase):
         photo = self.client.post(url, {"file": SimpleUploadedFile("step 1.jpg", b"\xff\xd8", content_type="image/jpeg")}, format="multipart")
         self.assertEqual(photo.json()["name"], "step-1.jpg")
         self.assertEqual(photo.json()["kind"], "image")
-        preview = self.client.get(f"/api/v1/production/assembly-guides/{self.guide.id}/preview/").json()
+        preview = self.client.post(
+            "/api/v1/production/assembly-guides/preview/",
+            {"content": self.guide.content, "guide": str(self.guide.id)},
+            format="json",
+        ).json()
         self.assertFalse(any("bottom.stl" in w for w in preview["warnings"]))
 
 

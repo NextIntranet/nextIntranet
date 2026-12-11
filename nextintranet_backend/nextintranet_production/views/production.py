@@ -66,7 +66,7 @@ from nextintranet_backend.identifier_lookup import resolve_identifier_objects
 from nextintranet_backend.iso15434 import parse_iso15434
 from nextintranet_backend.models.printList import PrintFile, PrintItem, PrintList
 from nextintranet_backend.models.userSettings import UserSetting
-from nextintranet_warehouse.models.component import Component, Packet
+from nextintranet_warehouse.models.component import Component, Packet, StockOperation
 from nextintranet_warehouse.services.activity import actor_from_request, client_info_from_request, log_activity
 from nextintranet_warehouse.services.availability import (
     default_warehouse_for_user,
@@ -1776,22 +1776,16 @@ class TemplateViewSet(viewsets.ModelViewSet):
             return Response(
                 {"error": "Only a working series produces boards."}, status=status.HTTP_409_CONFLICT
             )
+        placed = StockOperation.objects.filter(production_placed_scans__template=template)
         try:
-            component = assembly_svc.resolve_output_component(
-                request.data.get("component"), template.production.component_reference
-            )
-            location = assembly_svc.resolve_location(request.data.get("location"))
-            quantity = request.data.get("quantity")
-            quantity = float(quantity) if quantity not in (None, "") else float(template.qty_planned)
-            cost = assembly_svc.template_material_cost(template)
             output = assembly_svc.stock_output(
                 production=template.production,
-                component=component,
-                location=location,
-                quantity=quantity,
-                unit_price=(cost / template.qty_planned) if cost and template.qty_planned else None,
                 template=template,
                 user=request.user,
+                component_id=request.data.get("component"),
+                location_id=request.data.get("location"),
+                quantity=request.data.get("quantity") if request.data.get("quantity") not in (None, "") else template.qty_planned,
+                unit_price=assembly_svc.material_cost(placed) / template.qty_planned if template.qty_planned else None,
                 note=request.data.get("note") or "",
             )
         except (TypeError, ValueError):
