@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { apiFetch, getApiConfig, tokenStorage } from "@nextintranet/core"
-import Select, { type MultiValue, type StylesConfig } from "react-select"
+import type { MultiValue, StylesConfig } from "react-select"
+import Select from "@/components/ui/react-select"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"

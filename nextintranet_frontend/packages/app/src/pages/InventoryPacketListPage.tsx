@@ -9,7 +9,8 @@ import {
   ClipboardCheck,
   Package,
 } from "lucide-react"
-import Select, { type SingleValue, type StylesConfig } from "react-select"
+import type { SingleValue, StylesConfig } from "react-select"
+import Select from "@/components/ui/react-select"
 import { toast } from "sonner"
 
 import { CampaignProgressSummary } from "@/components/CampaignProgressSummary"

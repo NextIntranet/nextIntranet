@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react"
 import { apiFetch } from "@nextintranet/core"
-import AsyncSelect from "react-select/async"
+import { AsyncSelect } from "@/components/ui/react-select"
 import type { SingleValue, StylesConfig } from "react-select"
 
 import { SALES_API, formatMoney, type CatalogItem } from "./shared"
