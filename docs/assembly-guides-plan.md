@@ -62,30 +62,25 @@ naturally, as does PCB series → board in stock → box.
 ## Phase 2 — done
 
 - Build reservations: a reserved open run holds the parts of its pending steps in its warehouse
-  (`AssemblyReservationProvider`); material card with availability; *Request missing parts*.
+  (`AssemblyReservationProvider`); material card with availability; *Request missing parts*; reserving and releasing is logged in each part's activity log. When
+  builds over-reserve a warehouse, every one of them shows the shortage.
 - Build traveler PDF (`pdf_exports.build_traveler`), opened in the in-app viewer.
 - *Label* action on booked outputs (print queue).
 
 ## Later — proposed next steps
 
-1. **Reservations for builds.** Register a reservation provider for open runs (like
-   `ProductionReservationProvider` for BOMs) so a planned build holds its material, and add
-   *Request missing parts* from the material list (reuse `services/requests.py`).
-2. **Build traveler PDF.** Steps, photos and part list printable for the bench, via the
-   existing fpdf2 exports and the in-app PDF viewer; 3D models as a rendered still.
-3. **Label for the produced packet.** Offer the print queue right after booking the output.
-4. **Serial numbers / per-unit tracking.** Planned separately in
+1. **Serial numbers / per-unit tracking.** Planned separately in
    [`serial-tracking-plan.md`](serial-tracking-plan.md) (phase 2 there covers production:
    serials of built units, consumed pieces as children, per-unit measurements).
-5. **Required evidence on a step.** Flag a step as "needs photo" or "needs measured value";
+2. **Required evidence on a step.** Flag a step as "needs photo" or "needs measured value";
    *Done* is blocked until the note exists.
-6. **3D model from the warehouse item.** Use a component's document of type 3D model in
+3. **3D model from the warehouse item.** Use a component's document of type 3D model in
    `{{part:…}}` hover/preview, so a printed part shows its STL wherever it is used.
-7. **Print files.** Attach 3MF/G-code to the guide that prints a part and, later, send it to
+4. **Print files.** Attach 3MF/G-code to the guide that prints a part and, later, send it to
    a printer through the HW agent / plugin system (`printqueue.actions`).
-8. **Guide versions.** Keep a history of guide edits and show the diff between the version a
+5. **Guide versions.** Keep a history of guide edits and show the diff between the version a
    build used and the current one.
-9. **Time tracking.** Start/finish time per step to estimate labour cost next to material.
+6. **Time tracking.** Start/finish time per step to estimate labour cost next to material.
 
 ## Open questions
 

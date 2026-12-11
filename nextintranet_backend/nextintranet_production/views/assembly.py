@@ -192,7 +192,7 @@ class AssemblyRunViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
 
     @action(detail=True, methods=["post"])
     def unreserve(self, request, pk=None):
-        return self._detail(unreserve_run(self.get_object()))
+        return self._detail(unreserve_run(self.get_object(), request.user))
 
     @action(detail=True, methods=["post"], url_path="request-missing")
     def request_missing(self, request, pk=None):
