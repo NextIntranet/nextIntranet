@@ -101,15 +101,22 @@ class MCPComponentDetailSerializer(serializers.ModelSerializer):
     documents = MCPDocumentSerializer(many=True, read_only=True)
     packets = MCPPacketSerializer(many=True, read_only=True)
     suppliers = MCPSupplierRelationSerializer(many=True, read_only=True)
+    kit = serializers.SerializerMethodField()
 
     class Meta:
         model = Component
         fields = [
             "id", "name", "description", "category_name", "category_slug",
             "quantity", "unit_type", "tags", "selling_price", "internal_price",
-            "parameters", "documents", "packets", "suppliers",
+            "parameters", "documents", "packets", "suppliers", "is_kit", "kit",
             "created_at",
         ]
+
+    def get_kit(self, obj):
+        """A kit's parts, cost and per warehouse what is assembled and what the parts can make."""
+        from .services.kits import kit_detail
+
+        return kit_detail(obj)
 
 
 class MCPInventoryItemSerializer(serializers.ModelSerializer):

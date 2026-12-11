@@ -423,3 +423,44 @@ class ShortageTests(StockTestCase):
         self.assertEqual(products["Camera kit"]["quantity"], 2.0)
         self.assertEqual(products["Installation"]["margin_percent"], 60.0)
         self.assertIsNotNone(overview["monthly"][-1]["margin_percent"])
+
+
+class KitMaterialTests(StockTestCase):
+    def setUp(self):
+        from nextintranet_warehouse.services import kits
+
+        super().setUp()
+        self.set = Component.objects.create(name="Camera set", is_kit=True)
+        kits.set_part(self.set, self.camera, 1)
+        kits.set_part(self.set, self.flash, 2)
+
+    def test_kit_material_issues_assembled_first_then_parts_and_requests_parts(self):
+        from nextintranet_warehouse.models.purchase import PurchaseRequest
+
+        assembled = self.stock_up(self.set, 1, unit_price=1500)
+        self.stock_up(self.camera, 1, unit_price=1000)
+        flash = self.stock_up(self.flash, 10, unit_price=100)
+        order = services.create_order(customer=self.customer, user=self.user, stock_warehouse=self.praha)
+        stock.add_material(order, self.set, 3)
+
+        rows = {row["component_name"]: row for row in stock.material_shortages(order)}
+        self.assertEqual(rows["Camera set"]["free"], 2)  # 1 assembled + 1 from parts
+        self.assertTrue(rows["Camera set"]["is_kit"])
+        stock.request_missing_material(order, self.user)
+        # Kits are not bought: 2 sets beyond the assembled one need 2 cameras, 1 is free.
+        self.assertEqual(list(PurchaseRequest.objects.values_list("component__name", "quantity")), [("Camera", 1)])
+
+        with self.assertRaisesMessage(ValidationError, "Camera set (missing Camera: 1)"):
+            stock.issue_stock(order, self.user)
+
+        order.materials.update(quantity=2)
+        stock.issue_stock(order, self.user)
+        assembled.refresh_from_db()
+        flash.refresh_from_db()
+        self.assertEqual((assembled.count, flash.count), (0, 8))
+        material = order.materials.get()
+        self.assertEqual(material.unit_cost, D("1350.0000"))  # (1500 + 1000 + 2 × 100) / 2
+
+        stock.return_stock(order, self.user)
+        flash.refresh_from_db()
+        self.assertEqual(flash.count, 10)

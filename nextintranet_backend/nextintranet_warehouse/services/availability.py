@@ -303,6 +303,10 @@ class WarehouseStock:
     on_hand: float = 0.0
     reservations: list[ReservationEntry] = field(default_factory=list)
     incoming_entries: list[IncomingEntry] = field(default_factory=list)
+    # Kits only: how many more its free parts can make here (besides its own reservations),
+    # and the part that runs out first. `on_hand` is what was assembled in advance.
+    buildable: float = 0.0
+    limited_by: Any = None
 
     @property
     def incoming(self) -> float:
@@ -315,12 +319,14 @@ class WarehouseStock:
 
     @property
     def free(self) -> float:
-        return self.on_hand - self.reserved
+        return self.on_hand + self.buildable - self.reserved
 
     def as_dict(self) -> dict:
         return {
             "warehouse_id": str(self.warehouse_id) if self.warehouse_id else None,
             "on_hand": self.on_hand,
+            "buildable": self.buildable,
+            "limited_by": str(self.limited_by) if self.limited_by else None,
             "reserved": self.reserved,
             "free": self.free,
             "incoming": self.incoming,
@@ -345,7 +351,12 @@ class ComponentAvailability:
         if warehouse_id is None:
             return bucket
         return WarehouseStock(
-            warehouse_id, bucket.on_hand, [*bucket.reservations, *self.unscoped], list(bucket.incoming_entries)
+            warehouse_id,
+            bucket.on_hand,
+            [*bucket.reservations, *self.unscoped],
+            list(bucket.incoming_entries),
+            bucket.buildable,
+            bucket.limited_by,
         )
 
     def warehouse_ids(self) -> list:
@@ -360,8 +371,13 @@ class ComponentAvailability:
         return sum(bucket.reserved for bucket in self.stock.values()) + sum(e.quantity for e in self.unscoped)
 
     @property
+    def buildable(self) -> float:
+        """Kits: what the parts can still make, over all warehouses."""
+        return sum(bucket.buildable for bucket in self.stock.values())
+
+    @property
     def free(self) -> float:
-        return self.on_hand - self.reserved
+        return self.on_hand + self.buildable - self.reserved
 
 
 def component_availability(
@@ -374,13 +390,19 @@ def component_availability(
 
     `exclude` drops reservation entries by `(source, ref_id)` — used so a BOM line does not
     compete with its own reservation.
+
+    Kits (see `services.kits`): a kit's free stock counts what its parts can still make, and
+    the part of a kit reservation its assembled stock does not cover holds the parts.
     """
     from ..models.component import Packet, PacketState
+    from .kits import KitGraph, apply_kits, availability_scope
 
-    component_ids = [cid for cid in component_ids if cid is not None]
+    requested = list(dict.fromkeys(cid for cid in component_ids if cid is not None))
+    if not requested:
+        return {}
+    graph = KitGraph.load()
+    component_ids = list(availability_scope(graph, requested)) if graph is not None else requested
     result = {cid: ComponentAvailability(cid) for cid in component_ids}
-    if not component_ids:
-        return result
     resolver = resolver or WarehouseResolver()
     exclude = exclude or set()
 
@@ -412,13 +434,17 @@ def component_availability(
             if availability is not None:
                 availability._bucket(entry.warehouse_id).incoming_entries.append(entry)
 
+    if graph is not None:
+        apply_kits(result, graph)
+        return {cid: result[cid] for cid in requested}
     return result
 
 
 def component_totals(component_ids: Iterable) -> dict[Any, dict[str, float]]:
-    """{component_id: {on_hand, reserved}} across all warehouses."""
+    """{component_id: {on_hand, reserved, buildable}} across all warehouses (`buildable`: what
+    a kit's parts can still make)."""
     return {
-        cid: {"on_hand": availability.on_hand, "reserved": availability.reserved}
+        cid: {"on_hand": availability.on_hand, "reserved": availability.reserved, "buildable": availability.buildable}
         for cid, availability in component_availability(component_ids, include_incoming=False).items()
     }
 

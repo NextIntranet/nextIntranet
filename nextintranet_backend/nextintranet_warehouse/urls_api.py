@@ -1,4 +1,5 @@
 
+from .views.kits import KitAssembleAPIView, KitPartDetailAPIView, KitPartListAPIView, PacketDisassembleAPIView
 from django.contrib import admin
 from django.urls import path, include
 from django.contrib.auth.views import LogoutView
@@ -65,6 +66,10 @@ urlpatterns = [
     path('components/from-supplier/', ComponentCreateFromSupplierAPIView.as_view(), name='api_component_create_from_supplier'),
     path('components/', ComponentListAPIView.as_view(), name='api_warehouse_components'),
     path('component/<uuid:pk>/', ComponentDetailAPIView.as_view(), name='api_warehouse_component_detail'),
+    path('component/<uuid:pk>/kit-parts/', KitPartListAPIView.as_view(), name='api_warehouse_kit_parts'),
+    path('component/<uuid:pk>/kit-parts/<uuid:part_pk>/', KitPartDetailAPIView.as_view(), name='api_warehouse_kit_part_detail'),
+    path('component/<uuid:pk>/assemble/', KitAssembleAPIView.as_view(), name='api_warehouse_kit_assemble'),
+    path('packet/<uuid:pk>/disassemble/', PacketDisassembleAPIView.as_view(), name='api_warehouse_packet_disassemble'),
     path('component/<uuid:pk>/duplicate/', ComponentDuplicateAPIView.as_view(), name='api_warehouse_component_duplicate'),
     path('activity/', WarehouseActivityListAPIView.as_view(), name='api_warehouse_activity'),
     path('component/<uuid:pk>/activities/', ComponentActivitiesAPIView.as_view(), name='api_warehouse_component_activities'),

@@ -39,6 +39,10 @@ class Component(NIModel):
     selling_price = models.FloatField(blank=True, null=True, help_text=_('Selling price per unit for external sales.'))
     internal_price = models.FloatField(blank=True, null=True, help_text=_('Price per unit for internal use.'))
     primary_image = models.CharField(max_length=255, blank=True, null=True, help_text=_('URL of the primary image for the component.'))
+    # A kit is made of other components (`KitPart`). Its stock is what was assembled in
+    # advance plus what its free parts can still make; using it takes assembled kits first,
+    # then the parts.
+    is_kit = models.BooleanField(default=False, verbose_name=_('Kit'), help_text=_('Made of other components (its parts).'))
     # primary_image = models.ForeignKey('Document', on_delete=models.PROTECT, null=True, blank=True, related_name='primary_for', help_text=_('Primary image for the component.'))
 
     def __str__(self):
@@ -67,11 +71,12 @@ class Component(NIModel):
 
     @property
     def count(self):
-        # Stocked quantity across all warehouses minus everything reserved for it.
+        # Stocked quantity across all warehouses minus everything reserved for it; a kit
+        # also counts what its parts can still make.
         from ..services.availability import component_totals
 
         totals = component_totals([self.pk])[self.pk]
-        return Decimal(str(totals["on_hand"] - totals["reserved"]))
+        return Decimal(str(totals["on_hand"] + totals["buildable"] - totals["reserved"]))
 
     def count_warehouse(self, include_reservations=True):
         # Stocked quantity across all warehouses; include_reservations=False subtracts reservations.

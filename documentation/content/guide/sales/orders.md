@@ -151,7 +151,8 @@ wide-angle lens of the option "Wide-angle lens".
 
 When the item goes into an order, its components (and those of the ticked options)
 become the order's stock material, linked to the item. An item picked **From
-warehouse** is its own component.
+warehouse** is its own component. A component can be a warehouse [kit](../warehouse/kits.md) too: the order
+then takes assembled kits first and the kit's parts for the rest.
 
 **Is it in stock?** The add dialog lists what the line would take from stock for the
 quantity and options chosen, with what is free in the order's warehouse (your home

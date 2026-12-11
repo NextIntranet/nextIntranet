@@ -145,11 +145,11 @@ def ensure_material_editable(order: Order):
 def component_unit_cost(component, currency: str):
     """What one unit of a component costs, in `currency`: the last purchase price, else the
     internal price (both kept in the base currency)."""
+    from nextintranet_warehouse.services.kits import component_cost
+
     from .services import base_currency, convert_amount
 
-    cost = component.last_purchase_price()
-    if cost is None:
-        cost = component.internal_price
+    cost = component_cost(component)
     if cost is None:
         return None
     cost = to_decimal(cost)
@@ -323,9 +323,11 @@ def material_shortages(order: Order) -> list[dict]:
         return []
     needed: dict = {}
     names: dict = {}
+    kits: dict = {}
     for material in materials:
         needed[material.component_id] = needed.get(material.component_id, 0.0) + float(material.total_quantity)
         names[material.component_id] = material.component.name
+        kits[material.component_id] = material.component.is_kit
     availability = component_availability(
         set(needed), exclude={(SOURCE, str(material.id)) for material in materials}, include_incoming=True
     )
@@ -339,6 +341,8 @@ def material_shortages(order: Order) -> list[dict]:
             {
                 "component_id": str(component_id),
                 "component_name": names[component_id],
+                # A kit's free stock counts what its parts can make; it is requested as parts.
+                "is_kit": kits[component_id],
                 "needed": quantity,
                 "on_hand": bucket["on_hand"],
                 "free": bucket["free"],
@@ -354,21 +358,67 @@ def material_shortages(order: Order) -> list[dict]:
     return rows
 
 
+def _purchase_needs(order: Order) -> list[dict]:
+    """[{component_id, quantity}] to request for purchase: what the order lacks, with a kit
+    broken down into the plain parts it is made of (kits themselves are never bought).
+
+    A kit's demand beyond its free assembled stock needs all of its parts, so those are
+    weighed against the parts' free stock together with the order's own need of them.
+    """
+    from nextintranet_warehouse.services.availability import component_availability
+    from nextintranet_warehouse.services.kits import KitGraph
+
+    graph = KitGraph.load()
+    materials = list(order.materials.select_related("order_item"))
+    needed: dict = {}
+    for material in materials:
+        needed[material.component_id] = needed.get(material.component_id, 0.0) + float(material.total_quantity)
+    exclude = {(SOURCE, str(material.id)) for material in materials}
+    kit_ids = [cid for cid in needed if graph is not None and graph.is_kit(cid)]
+    leaf_ids = set(needed) - set(kit_ids)
+    for kit_id in kit_ids:
+        leaf_ids |= set(graph.leaves(kit_id))
+    availability = component_availability(set(needed) | leaf_ids, exclude=exclude, include_incoming=False)
+
+    def bucket(component_id):
+        stock = availability[component_id]
+        return stock.in_warehouse(order.stock_warehouse_id) if order.stock_warehouse_id else stock
+
+    demand: dict = {cid: qty for cid, qty in needed.items() if cid not in kit_ids}
+    for kit_id in kit_ids:
+        kit = bucket(kit_id)
+        assembled_free = max(kit.on_hand - kit.reserved, 0.0)
+        kits_to_make = max(needed[kit_id] - assembled_free, 0.0)
+        if kits_to_make <= 0:
+            continue
+        for leaf, per_kit in graph.leaves(kit_id, Decimal(str(kits_to_make))).items():
+            demand[leaf] = demand.get(leaf, 0.0) + float(per_kit)
+    requests = material_requests(order)
+    result = []
+    for component_id, quantity in demand.items():
+        missing = quantity - max(bucket(component_id).free, 0.0)
+        to_request = math.ceil(missing - requests.get(component_id, {}).get("ordered", 0) - 1e-9)
+        if to_request > 0:
+            result.append({"component_id": str(component_id), "quantity": to_request})
+    return result
+
+
 @transaction.atomic
 def request_missing_material(order: Order, user=None) -> list:
-    """Create or update the open purchase request of every component the order is short of."""
+    """Create or update the open purchase request of every component the order is short of;
+    a kit is requested as its parts."""
     from nextintranet_warehouse.models.purchase import PurchaseRequest
 
     order = Order.objects.select_for_update().get(pk=order.pk)
     ensure_material_editable(order)
-    shortages = [row for row in material_shortages(order) if row["to_request"] > 0]
-    if not shortages:
+    needs = _purchase_needs(order)
+    if not needs:
         raise ValidationError("Nothing is missing: the warehouse has the material or it is already ordered.")
     description = f"Sales order {order.number}" + (f" {order.title}" if order.title else "")
     if order.customer_id:
         description += f" ({order.customer.name})"
     result = []
-    for row in shortages:
+    for row in needs:
         request = PurchaseRequest.objects.filter(
             purchase__isnull=True,
             source__type=REQUEST_SOURCE,
@@ -384,7 +434,7 @@ def request_missing_material(order: Order, user=None) -> list:
                 "component_id": row["component_id"],
             },
         )
-        request.quantity = row["to_request"]
+        request.quantity = row["quantity"]
         request.target_location = order.stock_warehouse
         request.description = description
         request.save()
@@ -488,28 +538,16 @@ def _log_hold(order: Order, activity_type: str, user, verb: str):
 
 # -- issue / return --------------------------------------------------------
 
-def _packets_for(component, warehouse):
-    """Stocked packets of the component in the warehouse that still hold something, oldest first."""
-    from nextintranet_warehouse.models.component import Packet, PacketState
-
-    packets = Packet.objects.filter(component=component, state=PacketState.STOCKED, count__gt=0)
-    if warehouse is not None:
-        packets = packets.filter(
-            location__tree_id=warehouse.tree_id,
-            location__lft__gte=warehouse.lft,
-            location__rght__lte=warehouse.rght,
-        )
-    return packets.select_for_update().order_by("date_added", "id")
-
-
 @transaction.atomic
 def issue_stock(order: Order, user=None, warehouse_id=None) -> Order:
     """Book every material line out of stock, oldest packets first.
 
-    Nothing is booked when any line lacks stock: the error names what is missing. The
-    lines' unit costs become what the stock was actually worth.
+    A kit takes its assembled packets first and its parts for the rest (see
+    `nextintranet_warehouse.services.kits`). Nothing is booked when any line lacks stock:
+    the error names what is missing. The lines' unit costs become what the stock was
+    actually worth.
     """
-    from nextintranet_warehouse.models.component import StockOperation
+    from nextintranet_warehouse.services.kits import ConsumptionPlanner, book, missing_text
 
     from .services import base_currency, convert_amount, currency_rates
 
@@ -524,26 +562,18 @@ def issue_stock(order: Order, user=None, warehouse_id=None) -> Order:
     warehouse = resolve_warehouse(order, user, warehouse_id)
     _set_warehouse(order, warehouse)
 
-    # Several lines of one component draw on the same packets.
-    plans, shortages, available = [], [], {}
+    # Several lines of one component (or kits sharing parts) draw on the same packets.
+    planner = ConsumptionPlanner(warehouse, lock=True)
+    plans, shortages = [], []
     for material in materials:
         needed = to_decimal(material.total_quantity)
-        if material.component_id not in available:
-            available[material.component_id] = [
-                [packet, to_decimal(packet.count)] for packet in _packets_for(material.component, warehouse)
-            ]
-        takes, left = [], needed
-        for row in available[material.component_id]:
-            if left <= 0:
-                break
-            take = min(row[1], left)
-            if take > 0:
-                takes.append((row[0], take))
-                row[1] -= take
-                left -= take
-        if left > 0:
-            have = needed - left
-            shortages.append(f"{material.component.name}: {have.normalize():f} of {needed.normalize():f}")
+        takes, missing = planner.plan(material.component_id, needed)
+        if missing:
+            if list(missing) == [material.component_id]:
+                have = needed - missing[material.component_id]
+                shortages.append(f"{material.component.name}: {have.normalize():f} of {needed.normalize():f}")
+            else:
+                shortages.append(f"{material.component.name} (missing {missing_text(missing)})")
         plans.append((material, needed, takes))
     if shortages:
         where = f" in {warehouse.full_path}" if warehouse is not None else ""
@@ -552,21 +582,14 @@ def issue_stock(order: Order, user=None, warehouse_id=None) -> Order:
     base, rates = base_currency(), currency_rates()
     actor = _user(user)
     for material, needed, takes in plans:
-        value = Decimal(0)
-        for packet, take in takes:
-            unit_price = float(packet.itemValue) if packet.itemValue else None
-            value += take * to_decimal(packet.itemValue)
-            StockOperation.objects.create(
-                packet=packet,
-                reference=order.id,
-                operation_type="sell",
-                quantity=-float(take),
-                relative_quantity=True,
-                unit_price=unit_price,
-                description=f"Sales order {order.number}: {material.component.name}",
-                metadata={ISSUE_META_KEY: str(order.id), "material_id": material.id},
-                author=actor,
-            )
+        _operations, value = book(
+            takes,
+            "sell",
+            description=f"Sales order {order.number}: {material.component.name}",
+            metadata={ISSUE_META_KEY: str(order.id), "material_id": material.id},
+            reference=order.id,
+            author=actor,
+        )
         material.issued_quantity = needed
         fields = ["issued_quantity"]
         if value > 0 and needed > 0:

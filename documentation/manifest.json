@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-11T16:09:47.248Z",
+  "generatedAt": "2026-12-11T16:41:33.048Z",
   "pages": [
     {
       "path": "",
@@ -1238,6 +1238,50 @@
           "level": 2,
           "text": "Related topics",
           "id": "related-topics"
+        }
+      ]
+    },
+    {
+      "path": "guide/warehouse/kits",
+      "file": "guide/warehouse/kits.md",
+      "title": "Kits",
+      "description": "Components made of other components - live stock from their parts, assembling in advance, and how BOMs, reservations and sales orders use them.",
+      "draft": false,
+      "headings": [
+        {
+          "level": 1,
+          "text": "Kits",
+          "id": "kits"
+        },
+        {
+          "level": 2,
+          "text": "Parts",
+          "id": "parts"
+        },
+        {
+          "level": 2,
+          "text": "Stock: assembled and live",
+          "id": "stock-assembled-and-live"
+        },
+        {
+          "level": 3,
+          "text": "Assemble in advance and take apart",
+          "id": "assemble-in-advance-and-take-apart"
+        },
+        {
+          "level": 2,
+          "text": "Using a kit",
+          "id": "using-a-kit"
+        },
+        {
+          "level": 2,
+          "text": "Cost",
+          "id": "cost"
+        },
+        {
+          "level": 2,
+          "text": "MCP",
+          "id": "mcp"
         }
       ]
     },

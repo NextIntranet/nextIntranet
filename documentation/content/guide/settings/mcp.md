@@ -90,7 +90,7 @@ without this key.
 ### Read-only (`mcp:read` scope)
 
 - `search_components` — search by name, description, category, tag, location
-- `get_component_detail` — full component detail with parameters, documents, packets, suppliers
+- `get_component_detail` — full component detail with parameters, documents, packets, suppliers; for a kit also `is_kit` and `kit` (parts, cost, per warehouse what is assembled and what the parts can make)
 - `get_inventory_summary` — stock overview (`limit` default 200, max 500)
 - `list_categories` — categories (`include_nested` default true, `limit` default 500, max 2000)
 - `get_category` — single category (`include_nested` default true: subcategory tree)
@@ -135,6 +135,10 @@ Sales order tools (`nextintranet_invoicing`) are registered there too: `list_sel
 `cancel_sales_document` (write). Every one of them is described in [Sales MCP tools](../sales/mcp.md).
 
 ### Write (`mcp:write` scope, includes all read tools)
+
+- `set_kit_parts` — make a component a [kit](../warehouse/kits.md) and set its parts (nested kits allowed, a kit cannot contain itself)
+- `assemble_kit` — put kits together in advance from parts into a packet at a location
+- `disassemble_kit` — take assembled kits of a packet back apart into their parts
 
 - `set_currency_rate` — create a currency or update its exchange rate
 - `update_component_description` — update a component's description (alias for description-only updates)

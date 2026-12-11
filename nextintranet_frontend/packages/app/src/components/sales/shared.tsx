@@ -212,6 +212,8 @@ export interface StockWarehouse {
 export interface StockShortage {
   component_id: string
   component_name: string
+  /** Its free stock counts what its parts can make; it is requested as its parts. */
+  is_kit?: boolean
   needed: number
   on_hand: number
   free: number

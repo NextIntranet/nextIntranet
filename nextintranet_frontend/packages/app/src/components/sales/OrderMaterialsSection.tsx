@@ -118,6 +118,7 @@ function ShortagePanel({
             <Link to={`/store/component/${row.component_id}`} className="font-medium hover:underline">
               {row.component_name}
             </Link>
+            {row.is_kit && <span className="text-amber-800">(kit, its parts are requested)</span>}
             <span className="tabular-nums">
               needs {fmt(row.needed)}, {fmt(Math.max(row.free, 0))} free, <strong>{fmt(row.missing)} missing</strong>
             </span>

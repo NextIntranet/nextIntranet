@@ -1029,8 +1029,97 @@ class WarehouseReadToolset(MCPToolset):
         }
 
 
+def _kit_call(call, *args, **kwargs):
+    try:
+        return call(*args, **kwargs)
+    except DjangoValidationError as exc:
+        raise ValueError("; ".join(exc.messages))
+
+
 class WarehouseWriteToolset(MCPToolset):
     """Write tools for warehouse data modification."""
+
+    def set_kit_parts(
+        self,
+        component_id: str,
+        parts: list[dict] | None = None,
+        remove_part_ids: list[str] | None = None,
+        is_kit: bool | None = None,
+    ) -> dict:
+        """Make a component a kit and say what it is made of (e.g. "M1 screw set" = 1 screw
+        + 2 nuts). A kit is a normal component: BOMs, reservations and sales orders use it
+        like any other, and take its assembled packets first, then its parts. Its free stock
+        counts what its parts can still make. Parts may be kits themselves (not the kit
+        itself, at any depth).
+
+        Args:
+            component_id: UUID of the kit component.
+            parts: Entries {part_id (UUID), quantity (per kit, default 1), note,
+                kit_part_id (to change an existing part)}. A part already listed is updated.
+            remove_part_ids: kit_part ids (see `kit.parts[].id`) to remove.
+            is_kit: Set or clear the kit flag; adding parts sets it.
+
+        Returns the component's `kit` block: parts, cost, and per warehouse what is
+        assembled, what the parts can make and which part runs out first.
+        """
+        from .models.kit import KitPart
+        from .services.kits import kit_detail, set_part
+
+        _require_write(self.request)
+        component = Component.objects.get(id=component_id)
+        with transaction.atomic():
+            if remove_part_ids:
+                KitPart.objects.filter(kit=component, id__in=remove_part_ids).delete()
+            for index, raw in enumerate(parts or []):
+                kit_part = None
+                if raw.get("kit_part_id"):
+                    kit_part = KitPart.objects.get(kit=component, id=raw["kit_part_id"])
+                part = Component.objects.get(id=raw["part_id"]) if raw.get("part_id") else None
+                if part is None and kit_part is None:
+                    raise ValueError(f"parts[{index}]: give a part_id.")
+                try:
+                    set_part(component, part, raw.get("quantity", 1 if kit_part is None else None), raw.get("note"), kit_part)
+                except DjangoValidationError as exc:
+                    raise ValueError(f"parts[{index}]: " + "; ".join(exc.messages))
+            if is_kit is not None:
+                component.refresh_from_db()
+                component.is_kit = bool(is_kit)
+                component.save(update_fields=["is_kit"])
+        component.refresh_from_db()
+        return {"component_id": str(component.id), "name": component.name, "is_kit": component.is_kit,
+                "kit": kit_detail(component)}
+
+    def assemble_kit(self, component_id: str, count: float, location_id: str) -> dict:
+        """Put kits together in advance: the parts are booked out of the location's warehouse
+        (a nested kit's assembled stock first, then its parts) and the kits go into a packet
+        at the location, priced at what the parts were worth. Fails, booking nothing, when
+        parts are short.
+
+        Args:
+            component_id: UUID of the kit.
+            count: How many kits.
+            location_id: Storage location for the assembled kits (UUID).
+        """
+        from .services.kits import assemble, kit_detail
+
+        _require_write(self.request)
+        kit = Component.objects.get(id=component_id)
+        packet = _kit_call(assemble, kit, count, _require_storage_location(location_id), _mcp_actor_user(self.request))
+        return {"packet_id": str(packet.id), "packet_count": float(packet.count), "kit": kit_detail(kit)}
+
+    def disassemble_kit(self, packet_id: str, count: float) -> dict:
+        """Take assembled kits apart: they leave the packet and their parts go into packets
+        at the same location.
+
+        Args:
+            packet_id: UUID of a packet of the kit.
+            count: How many kits to take apart.
+        """
+        from .services.kits import disassemble, kit_detail
+
+        _require_write(self.request)
+        packet = _kit_call(disassemble, Packet.objects.get(id=packet_id), count, _mcp_actor_user(self.request))
+        return {"packet_id": str(packet.id), "packet_count": float(packet.count), "kit": kit_detail(packet.component)}
 
     def update_component_description(
         self,

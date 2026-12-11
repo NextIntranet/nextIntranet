@@ -191,7 +191,7 @@ class ComponentCreateSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Component
-        fields = ['id', 'name', 'description', 'category', 'tags', 'unit_type']
+        fields = ['id', 'name', 'description', 'category', 'tags', 'unit_type', 'is_kit']
         read_only_fields = ['id']
 
     def create(self, validated_data):
@@ -222,7 +222,7 @@ class ComponentListSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'name', 'description', 'category',
             'primary_image_url', 'inventory_summary',
-            'selling_price', 'internal_price', 'unit_type',
+            'selling_price', 'internal_price', 'unit_type', 'is_kit',
         ]
 
     def get_primary_image_url(self, instance):
@@ -271,6 +271,11 @@ class ComponentListSerializer(serializers.ModelSerializer):
         ordered_quantity = getattr(instance, '_purchase_ordered_quantity', None)
 
         if total_quantity is not None:
+            kit_extra = {}
+            if instance.is_kit:
+                # A kit's stock also counts what its parts can still make.
+                availability = component_availability([instance.pk], include_incoming=False)[instance.pk]
+                kit_extra = {'buildable_quantity': availability.buildable, 'reserved_quantity': availability.reserved}
             return {
                 'total_quantity': float(total_quantity),
                 'home_quantity': float(home_quantity) if home_quantity is not None else None,
@@ -278,6 +283,7 @@ class ComponentListSerializer(serializers.ModelSerializer):
                 'purchase_quantity': float(purchase_quantity or 0),
                 'purchase_requested_quantity': float(purchase_quantity or 0),
                 'purchase_ordered_quantity': float(ordered_quantity or 0),
+                **kit_extra,
             }
 
         # Fallback: compute in Python (shouldn't happen with optimized queryset)
@@ -320,6 +326,7 @@ class ComponentSerializer(serializers.ModelSerializer):
     inventory_summary = serializers.SerializerMethodField()
     external_identifiers = serializers.SerializerMethodField()
     last_modified_at = serializers.SerializerMethodField()
+    kit = serializers.SerializerMethodField()
 
     category = serializers.PrimaryKeyRelatedField(
         queryset=Category.objects.all()
@@ -381,6 +388,11 @@ class ComponentSerializer(serializers.ModelSerializer):
             timestamps.append(document.created_at)
         return max(timestamps)
 
+    def get_kit(self, instance):
+        from ..services.kits import kit_detail
+
+        return kit_detail(instance)
+
     def get_inventory_summary(self, instance):
         availability = component_availability([instance.pk])[instance.pk]
         total_quantity = availability.on_hand
@@ -416,6 +428,7 @@ class ComponentSerializer(serializers.ModelSerializer):
             'total_quantity': float(total_quantity),
             'home_quantity': float(home_quantity) if home_location_ids else None,
             'reserved_quantity': float(reserved_quantity),
+            'buildable_quantity': float(availability.buildable),
             'purchase_quantity': float(purchase_quantity),
             'purchase_requested_quantity': float(purchase_quantity),
             'purchase_ordered_quantity': float(ordered_quantity),

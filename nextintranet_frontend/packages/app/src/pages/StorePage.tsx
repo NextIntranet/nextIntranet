@@ -39,7 +39,11 @@ interface Component {
     purchase_quantity: number;
     purchase_requested_quantity?: number;
     purchase_ordered_quantity?: number;
+    /** Kits: what their parts can still make, besides the assembled ones. */
+    buildable_quantity?: number;
   };
+  /** Made of other components. */
+  is_kit?: boolean;
   internal_price?: number;
   selling_price?: number;
   currency?: string;
@@ -604,6 +608,14 @@ export function StorePage() {
               <span className="flex items-center gap-1" title="Stocked in all warehouses">
                 🌐 {inv.total_quantity}
               </span>
+              {row.original.is_kit ? (
+                <span
+                  className="flex items-center gap-1 rounded bg-indigo-100 px-1.5 py-0.5 font-semibold text-indigo-700"
+                  title="A kit: assembled ones plus what its free parts can still make"
+                >
+                  kit +{inv.buildable_quantity ?? 0} from parts
+                </span>
+              ) : null}
               <span className="flex items-center gap-1" title="Reserved in all warehouses (manual reservations and reserved BOMs)">
                 🔒 {inv.reserved_quantity}
               </span>

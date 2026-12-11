@@ -86,8 +86,12 @@ def line_deducted_total(line: TemplateComponent) -> float:
     """
     total = 0.0
     for scan in line.scans.select_related("stock_operation").filter(mode="placed"):
-        if scan.stock_operation is not None:
-            total += abs(safe_float(scan.stock_operation.quantity))
+        operation = scan.stock_operation
+        if operation is not None and safe_float(operation.quantity):
+            # A kit placed from its parts books several operations; the first one says
+            # how many kits that was.
+            kit_units = (operation.metadata or {}).get("kit_units")
+            total += safe_float(kit_units) if kit_units is not None else abs(safe_float(operation.quantity))
     return total
 
 
@@ -119,6 +123,10 @@ def consume_for_placed_scan(scan, template, line, packet: Packet | None, user) -
     component but not to a bag, falls back to FIFO. A bag holding less than the placed
     quantity goes negative on purpose — the parts are physically gone either way.
     """
+    if packet is None and line.component.is_kit:
+        kit_operation = _consume_kit(scan, template, line, user)
+        if kit_operation is not None:
+            return kit_operation
     target = packet or _fallback_packet(line.component)
     if target is None:
         raise ValueError(
@@ -143,6 +151,40 @@ def consume_for_placed_scan(scan, template, line, packet: Packet | None, user) -
     scan.stock_operation = operation
     scan.save(update_fields=["stock_operation"])
     return operation
+
+
+def _consume_kit(scan, template, line, user) -> StockOperation | None:
+    """Place a kit nobody scanned a bag of: assembled kits first, the parts for the rest, in
+    the BOM's warehouse. Returns the first operation (linked to the scan, with `kit_units`);
+    all of them carry the scan id, so undoing the placement zeroes them together. None when
+    the stock does not cover it, so the caller falls back to driving a packet negative."""
+    from nextintranet_warehouse.services.kits import ConsumptionPlanner, book
+
+    planner = ConsumptionPlanner(template.stock_warehouse, lock=True)
+    if not planner.is_kit(line.component_id):
+        return None
+    takes, missing = planner.plan(line.component_id, safe_decimal(scan.qty))
+    if missing or not takes:
+        return None
+    operations, _value = book(
+        takes,
+        "remove",
+        description=f"Production placed: {template.name} / {line.ref_group or line.value or line.id} (kit {line.component.name})",
+        metadata={
+            "production_id": str(template.id),
+            "line_id": str(line.id),
+            "scan_id": str(scan.id),
+            "kit_id": str(line.component_id),
+        },
+        reference=template.id,
+        author=user,
+    )
+    first = operations[0]
+    first.metadata = {**(first.metadata or {}), "kit_units": safe_float(scan.qty)}
+    first.save(update_fields=["metadata"])
+    scan.stock_operation = first
+    scan.save(update_fields=["stock_operation"])
+    return first
 
 
 def correct_bag_count_after_placement(
@@ -192,6 +234,13 @@ def revert_placed_scan_stock(scan, user) -> StockOperation | None:
     operation = scan.stock_operation
     if operation is None or not safe_float(operation.quantity):
         return None
+
+    # A kit placed from its parts: the other operations of the scan go back with it.
+    for other in StockOperation.objects.filter(metadata__scan_id=str(scan.id)).exclude(pk=operation.pk).exclude(quantity=0):
+        other.quantity = 0
+        other.description = f"{other.description or ''} (returned)".strip()
+        other.metadata = {**(other.metadata or {}), "reverted": True, "reverted_at": timezone.now().isoformat()}
+        other.save()
 
     returned_qty = abs(safe_float(operation.quantity))
     operation.quantity = 0

@@ -98,6 +98,7 @@ import { ActivityLogTable, type PaginatedActivities } from "@/components/Activit
 import { MarkdownView } from "@/components/MarkdownView"
 import { RequestComponentSheet } from "@/components/RequestComponentSheet"
 import { ReservationSheet } from "@/components/ReservationSheet"
+import { KitSection, type KitDetail } from "@/components/KitSection"
 import { packetStateLabel } from "@/lib/packetState"
 
 interface Category {
@@ -201,6 +202,8 @@ interface Component {
     total_quantity: number
     home_quantity?: number | null
     reserved_quantity: number
+    /** Kits: what the free parts can still make. */
+    buildable_quantity?: number
     purchase_quantity: number
     purchase_requested_quantity?: number
     purchase_ordered_quantity?: number
@@ -215,6 +218,9 @@ interface Component {
   documents?: Document[]
   suppliers?: SupplierRelation[]
   external_identifiers?: ExternalIdentifier[]
+  /** Made of other components; see `kit`. */
+  is_kit?: boolean
+  kit?: KitDetail | null
 }
 
 interface ComponentHistoryEntry {
@@ -238,6 +244,9 @@ interface StockReservation {
   /** Sales orders that hold material: where the hold comes from. */
   sales_order_id?: string
   reserved_by?: string | null
+  /** Held as a part of this kit: the kit's reservation its assembled stock does not cover. */
+  via_kit?: string
+  via_kit_ids?: string[]
 }
 
 interface WarehouseStock {
@@ -247,6 +256,8 @@ interface WarehouseStock {
   reserved: number
   free: number
   incoming?: number
+  /** Kits: what the parts can still make here (`on_hand` is what was assembled). */
+  buildable?: number
   reservations: StockReservation[]
 }
 
@@ -2398,6 +2409,16 @@ export function ComponentDetailPage() {
                               )}
                             </dd>
                           </div>
+                          {component.is_kit ? (
+                            <div className="flex justify-between gap-2">
+                              <dt className="text-muted-foreground" title="What the free parts can still make">
+                                From parts
+                              </dt>
+                              <dd className="font-semibold text-foreground">
+                                {component.inventory_summary?.buildable_quantity ?? 0}
+                              </dd>
+                            </div>
+                          ) : null}
                           <div className="flex justify-between gap-2">
                             <dt className="text-muted-foreground">Reserved</dt>
                             <dd className="font-semibold text-foreground">
@@ -2409,7 +2430,8 @@ export function ComponentDetailPage() {
                             <dd className="font-semibold text-foreground">
                               {Math.max(
                                 0,
-                                (component.inventory_summary?.total_quantity ?? 0) -
+                                (component.inventory_summary?.total_quantity ?? 0) +
+                                  (component.inventory_summary?.buildable_quantity ?? 0) -
                                   (component.inventory_summary?.reserved_quantity ?? 0),
                               )}
                             </dd>
@@ -2549,6 +2571,14 @@ export function ComponentDetailPage() {
           </div>
 
           <div className="space-y-10">
+          <KitSection
+            componentId={component.id}
+            componentName={component.name}
+            isKit={Boolean(component.is_kit)}
+            kit={component.kit}
+            packets={component.packets ?? []}
+            canEdit={Boolean(canEdit)}
+          />
           <section className="space-y-4">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="space-y-1">
@@ -3761,6 +3791,7 @@ function WarehouseStockTable({ warehouses }: { warehouses: WarehouseStock[] }) {
               </span>
               <span className="text-muted-foreground">
                 {stock.on_hand} on hand
+                {(stock.buildable ?? 0) > 0 ? <> + {stock.buildable} from parts</> : null}
                 {stock.reserved > 0 ? <>, {stock.reserved} reserved</> : null}
               </span>
               {(stock.incoming ?? 0) > 0 ? (
@@ -3789,7 +3820,7 @@ function WarehouseStockTable({ warehouses }: { warehouses: WarehouseStock[] }) {
                       ? entry.label
                       : entry.label || entry.reserved_by || "Manual reservation"
                   return (
-                    <li key={`${entry.source}:${entry.ref_id}`} className="flex items-center gap-1.5">
+                    <li key={`${entry.source}:${entry.ref_id}:${(entry.via_kit_ids ?? []).join("/")}`} className="flex items-center gap-1.5">
                       <Lock className="h-3 w-3 shrink-0" aria-hidden />
                       <span className="font-semibold text-foreground">{entry.quantity}</span>
                       <span className="rounded bg-muted px-1 text-[10px] uppercase">{entry.source}</span>

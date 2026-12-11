@@ -76,3 +76,46 @@ class PlacementBagCountTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(StockOperation.objects.filter(packet=self.packet).count(), 1)
         self.assertFalse(TemplateComponentScan.objects.filter(template=self.bom).exists())
+
+
+class KitPlacementTests(TestCase):
+    """A BOM line linked to a kit: placing takes assembled kits first, then the parts."""
+
+    def setUp(self):
+        from nextintranet_warehouse.services import kits
+
+        self.user = get_user_model().objects.create_superuser("admin", "admin@example.com", "pw")
+        self.praha = Warehouse.objects.create(name="Praha", is_warehouse=True)
+        shelf = Warehouse.objects.create(name="Shelf", parent=self.praha, can_store_items=True)
+        self.screw = Component.objects.create(name="Screw M1")
+        self.nut = Component.objects.create(name="Nut M1")
+        self.kit = Component.objects.create(name="M1 set", is_kit=True)
+        kits.set_part(self.kit, self.screw, 1)
+        kits.set_part(self.kit, self.nut, 2)
+        self.packets = {}
+        for component, count in ((self.kit, 1), (self.screw, 10), (self.nut, 10)):
+            packet = Packet.objects.create(component=component, location=shelf)
+            StockOperation.objects.create(packet=packet, operation_type="add", quantity=count)
+            self.packets[component.name] = packet
+        product = Production.objects.create(name="Board", folder=ProductionFolder.objects.create(name="F"))
+        self.bom = Template.objects.create(production=product, name="Series", qty_planned=1, stock_warehouse=self.praha)
+        self.line = TemplateComponent.objects.create(template=self.bom, component=self.kit, refs=["H1"], qty_per_board=3)
+
+    def count(self, name):
+        packet = self.packets[name]
+        packet.refresh_from_db()
+        return float(packet.count)
+
+    def test_kit_placement_and_undo(self):
+        from .services.bom import consume_for_placed_scan, line_deducted_total, revert_placed_scan_stock
+
+        scan = TemplateComponentScan.objects.create(
+            template=self.bom, template_component=self.line, mode="placed", barcode="x", qty=3
+        )
+        consume_for_placed_scan(scan, self.bom, self.line, None, self.user)
+        self.assertEqual((self.count("M1 set"), self.count("Screw M1"), self.count("Nut M1")), (0, 8, 6))
+        self.assertEqual(line_deducted_total(self.line), 3)
+
+        revert_placed_scan_stock(scan, self.user)
+        self.assertEqual((self.count("M1 set"), self.count("Screw M1"), self.count("Nut M1")), (1, 10, 10))
+        self.assertEqual(line_deducted_total(self.line), 0)
