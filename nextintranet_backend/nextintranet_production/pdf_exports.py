@@ -10,7 +10,7 @@ from nextintranet_backend.reports.pdf import FONT, Column, ReportPDF, Row, fmt_d
 from nextintranet_backend.services.mentions import plain_text
 
 from .models.production import Template
-from .services.assembly import PART_RE
+from .services.assembly import PART_RE, parse_guide
 from .services.bom import bom_availability_rows, line_deducted_total, line_needed_total, safe_float
 from .services.summary import template_summary
 
@@ -395,6 +395,9 @@ def build_traveler(run) -> ReportPDF:
         ("Product", run.production.name), ("Run", run.name), ("Units", f"{run.qty}×"),
         ("Guide", guide), ("Date", fmt_datetime(run.planned_date or run.created_at)), ("Status", run.get_status_display()),
     ])
+    intro = parse_guide(run.content_snapshot, resolve=False)[0]
+    if intro:
+        pdf.paragraph(plain_text(intro))
     steps = list(run.steps.prefetch_related("parts__component", "completed_by"))
     totals = {}
     for step in steps:
