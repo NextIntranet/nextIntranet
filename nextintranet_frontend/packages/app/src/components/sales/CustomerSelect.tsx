@@ -1,7 +1,8 @@
 import { useMemo } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { apiFetch } from "@nextintranet/core"
-import Select, { type SingleValue, type StylesConfig } from "react-select"
+import type { SingleValue, StylesConfig } from "react-select"
+import Select from "@/components/ui/react-select"
 
 import { SALES_API, type Customer } from "./shared"
 
