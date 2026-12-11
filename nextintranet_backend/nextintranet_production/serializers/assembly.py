@@ -8,7 +8,7 @@ from nextintranet_production.models import (
     AssemblyRunStep,
     ProductionOutput,
 )
-from nextintranet_production.services.assembly import parse_guide, part_consumed_qty, part_required_qty
+from nextintranet_production.services.assembly import parse_guide
 
 
 def _user_name(user):
@@ -91,8 +91,8 @@ class AssemblyRunPartSerializer(serializers.ModelSerializer):
     component_name = serializers.CharField(source='component.name', read_only=True, default=None)
     unit_type = serializers.CharField(source='component.unit_type', read_only=True, default=None)
     packet_serial = serializers.CharField(source='packet.serial_code', read_only=True, default=None)
-    qty_required = serializers.SerializerMethodField()
-    qty_consumed = serializers.SerializerMethodField()
+    qty_required = serializers.FloatField(read_only=True)
+    qty_consumed = serializers.FloatField(read_only=True)
 
     class Meta:
         model = AssemblyRunPart
@@ -102,11 +102,6 @@ class AssemblyRunPartSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
-    def get_qty_required(self, obj):
-        return float(part_required_qty(obj))
-
-    def get_qty_consumed(self, obj):
-        return part_consumed_qty(obj)
 
 
 class AssemblyRunStepSerializer(serializers.ModelSerializer):
@@ -168,7 +163,7 @@ class AssemblyRunSerializer(serializers.ModelSerializer):
         return _user_name(obj.finished_by)
 
     def get_intro(self, obj):
-        return parse_guide(obj.content_snapshot or '', resolve=False).intro
+        return parse_guide(obj.content_snapshot, resolve=False)[0]
 
     def get_files(self, obj):
         return AssemblyGuideFileSerializer(obj.guide.files.all(), many=True).data

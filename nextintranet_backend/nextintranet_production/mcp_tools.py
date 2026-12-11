@@ -575,7 +575,7 @@ class AssemblyReadToolset(MCPToolset):
             "status": guide.status,
             "content": guide.content,
             "files": files,
-            **guide_preview(guide.content, qty=max(1, qty), file_names=set(files)),
+            **guide_preview(guide.content, max(1, qty), set(files)),
         }
 
 
@@ -623,5 +623,5 @@ class AssemblyWriteToolset(MCPToolset):
         if status:
             guide.status = status
         guide.save()
-        preview = guide_preview(guide.content, file_names=set(guide.files.values_list("name", flat=True)))
+        preview = guide_preview(guide.content, 1, set(guide.files.values_list("name", flat=True)))
         return {"id": str(guide.id), "steps": len(preview["steps"]), "warnings": preview["warnings"]}

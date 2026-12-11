@@ -183,17 +183,18 @@ def correct_bag_count_after_placement(
     )
 
 
-def revert_placed_scan_stock(scan, user) -> StockOperation | None:
-    """Return the stock a placed scan deducted, keeping the ledger row as evidence.
+def revert_stock_operation(operation, user, description: str, keys=()) -> StockOperation | None:
+    """Return what an operation took, keeping the ledger row as evidence.
 
     The operation is zeroed rather than deleted: something did happen with that part,
-    and the packet history should keep saying so. Idempotent.
+    and the packet history should keep saying so. Idempotent. `keys` picks metadata
+    copied into the activity log.
     """
-    operation = scan.stock_operation
     if operation is None or not safe_float(operation.quantity):
         return None
 
     returned_qty = abs(safe_float(operation.quantity))
+    actor = user if user is not None and getattr(user, "is_authenticated", False) else None
     operation.quantity = 0
     if "(returned)" not in (operation.description or ""):
         operation.description = f"{operation.description or ''} (returned)".strip()
@@ -201,7 +202,7 @@ def revert_placed_scan_stock(scan, user) -> StockOperation | None:
         **(operation.metadata or {}),
         "reverted": True,
         "reverted_at": timezone.now().isoformat(),
-        "reverted_by": str(user.id) if user is not None and getattr(user, "is_authenticated", False) else None,
+        "reverted_by": str(actor.id) if actor else None,
     }
     operation.save()
 
@@ -211,18 +212,18 @@ def revert_placed_scan_stock(scan, user) -> StockOperation | None:
         source="production",
         packet=operation.packet,
         stock_operation=operation,
-        user=user if user is not None and getattr(user, "is_authenticated", False) else None,
-        description="Returned production placement",
-        metadata={
-            "returned_qty": returned_qty,
-            **{
-                key: value
-                for key, value in (operation.metadata or {}).items()
-                if key in {"production_id", "line_id", "scan_id"}
-            },
-        },
+        user=actor,
+        description=description,
+        metadata={"returned_qty": returned_qty, **{k: v for k, v in operation.metadata.items() if k in keys}},
     )
     return operation
+
+
+def revert_placed_scan_stock(scan, user) -> StockOperation | None:
+    """Return the stock a placed scan deducted."""
+    return revert_stock_operation(
+        scan.stock_operation, user, "Returned production placement", keys=("production_id", "line_id", "scan_id")
+    )
 
 
 def bom_availability_rows(
