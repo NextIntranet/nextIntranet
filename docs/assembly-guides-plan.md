@@ -59,7 +59,14 @@ naturally, as does PCB series → board in stock → box.
 | MCP | `list_assembly_guides`, `get_assembly_guide`, `save_assembly_guide` |
 | Docs | `guide/production/assembly-guides.md` |
 
-## Phase 2 — proposed next steps
+## Phase 2 — done
+
+- Build reservations: a reserved open run holds the parts of its pending steps in its warehouse
+  (`AssemblyReservationProvider`); material card with availability; *Request missing parts*.
+- Build traveler PDF (`pdf_exports.build_traveler`), opened in the in-app viewer.
+- *Label* action on booked outputs (print queue).
+
+## Later — proposed next steps
 
 1. **Reservations for builds.** Register a reservation provider for open runs (like
    `ProductionReservationProvider` for BOMs) so a planned build holds its material, and add
