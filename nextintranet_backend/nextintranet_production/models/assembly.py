@@ -171,6 +171,24 @@ class AssemblyRun(NIModel):
         related_name='finished_assembly_runs',
         verbose_name=_('Finished by'),
     )
+    stock_warehouse = models.ForeignKey(
+        'nextintranet_warehouse.Warehouse',
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name='reserving_assembly_runs',
+        verbose_name=_('Stock warehouse'),
+        help_text=_('Warehouse the run draws its parts from.'),
+    )
+    reserved_at = models.DateTimeField(blank=True, null=True, verbose_name=_('Reserved at'))
+    reserved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name='reserved_assembly_runs',
+        verbose_name=_('Reserved by'),
+    )
 
     class Meta:
         verbose_name = _('Assembly run')

@@ -253,3 +253,33 @@ def transfer_line(line: TemplateComponent, user=None, source_warehouse_id=None, 
     transfer.save()
     return transfer
 
+
+
+def request_missing_run(run, user=None) -> list[PurchaseRequest]:
+    """Request what an assembly run still needs and cannot get in its warehouse.
+
+    One open request per component and run; requests already on a purchase count as ordered.
+    """
+    from .reservations import run_material
+
+    if run.is_closed:
+        raise RequestError("Run is closed.")
+    created = []
+    for row in run_material(run):
+        source = {"type": SOURCE_TYPE, "run_id": str(run.id), "component_id": str(row["component"])}
+        mine = PurchaseRequest.objects.filter(source__type=SOURCE_TYPE, source__run_id=str(run.id), component_id=row["component"])
+        ordered = sum(r.quantity for r in mine if r.purchase_id)
+        missing = math.ceil(row["missing"] - ordered - 1e-9)
+        if missing <= 0:
+            continue
+        request = mine.filter(purchase__isnull=True).first() or PurchaseRequest(
+            component_id=row["component"],
+            requested_by=user if getattr(user, "is_authenticated", False) else None,
+            source=source,
+        )
+        request.quantity = missing
+        request.target_location = run.stock_warehouse
+        request.description = f"{run.production.name} / {run.name}"
+        request.save()
+        created.append(request)
+    return created
