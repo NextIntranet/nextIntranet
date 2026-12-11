@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronRight,
   CircleSlash,
+  FileText,
   MessageSquareText,
   RotateCcw,
   Trash2,
@@ -17,6 +18,7 @@ import {
 
 import { GuideMarkdown } from "@/components/assembly/GuideMarkdown"
 import { StatusPill } from "@/components/assembly/AssemblyGuidesCard"
+import { usePdfViewer } from "@/components/pdf/PdfViewer"
 import { OutputForm, OutputList } from "@/components/assembly/ProductOutputPanel"
 import {
   RUN_STATUS_LABEL,
@@ -278,6 +280,7 @@ function StepCard({
 export function AssemblyRunPage() {
   const { runId = "" } = useParams<{ runId: string }>()
   const navigate = useNavigate()
+  const { viewPdf } = usePdfViewer()
   const queryClient = useQueryClient()
   const runKey = ["assembly-run", runId]
   const { data: run, isLoading } = useQuery<AssemblyRun>({
@@ -358,6 +361,14 @@ export function AssemblyRunPage() {
           {run.production_name}
         </Link>
         <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => viewPdf({ title: `Traveler - ${run.name}`, path: `/api/v1/production/assembly-runs/${run.id}/traveler/` })}
+          >
+            <FileText className="mr-1 h-4 w-4" />
+            Traveler PDF
+          </Button>
           {closed ? (
             <Button variant="outline" size="sm" onClick={() => runAction.mutate({ kind: "reopen" })}>
               <RotateCcw className="mr-1 h-4 w-4" />

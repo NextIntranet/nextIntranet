@@ -1,7 +1,9 @@
+import io
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
+from PIL import Image
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -11,6 +13,7 @@ from nextintranet_warehouse.models.warehouse import Warehouse
 
 from .models import (
     AssemblyGuide,
+    AssemblyGuideFile,
     AssemblyRun,
     Production,
     ProductionFolder,
@@ -214,6 +217,23 @@ class AssemblyRunTests(AssemblyTestBase):
             format="json",
         ).json()
         self.assertFalse(any("bottom.stl" in w for w in preview["warnings"]))
+
+    @override_settings(STORAGES={
+        "default": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    })
+    def test_traveler_pdf(self):
+        png = io.BytesIO()
+        Image.new("RGB", (40, 30), "red").save(png, "PNG")
+        self.guide.content += "\n![Photo](file:photo.png)\n- **bold** item\n"
+        self.guide.save()
+        for name, data in (("photo.png", png.getvalue()), ("bottom.stl", b"solid x")):
+            AssemblyGuideFile.objects.create(guide=self.guide, name=name, file=SimpleUploadedFile(name, data))
+        run = svc.create_run(self.guide, qty=2)
+        response = self.client.get(f"/api/v1/production/assembly-runs/{run.id}/traveler/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertTrue(b"".join(response.streaming_content).startswith(b"%PDF"))
 
 
 class PcbOutputTests(AssemblyTestBase):
