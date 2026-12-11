@@ -514,6 +514,30 @@ class OrderViewSet(SalesViewMixin, viewsets.ModelViewSet):
             _domain(stock.return_stock, order, request.user)
         return self._detail(order)
 
+    @action(detail=True, methods=["post"], url_path="stock/request-missing")
+    def stock_request_missing(self, request, pk=None):
+        """Purchase requests for every component the warehouse is short of."""
+        order = self.get_object()
+        _domain(stock.request_missing_material, order, request.user)
+        return self._detail(order)
+
+    @action(detail=True, methods=["post"], url_path="stock/check")
+    def stock_check(self, request, pk=None):
+        """What a new line would take from stock and whether the warehouse has it, before adding:
+        `catalog_item_id` (+ `option_ids`) or `component_id`, and `quantity`."""
+        order = self.get_object()
+        catalog_item = component = None
+        if request.data.get("catalog_item_id"):
+            catalog_item = get_object_or_404(CatalogItem, pk=request.data["catalog_item_id"])
+        elif request.data.get("component_id"):
+            from nextintranet_warehouse.models.component import Component
+
+            component = get_object_or_404(Component, pk=request.data["component_id"])
+        else:
+            raise ValidationError({"detail": "Give a catalog_item_id or a component_id."})
+        parts = stock.item_parts(catalog_item, request.data.get("option_ids") or (), component)
+        return Response(_domain(stock.check_parts, order, parts, request.data.get("quantity") or 1, request.user))
+
     # -- expenses -------------------------------------------------------
     @action(detail=True, methods=["post"], url_path="expenses")
     def add_expense(self, request, pk=None):

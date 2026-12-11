@@ -10,6 +10,7 @@ the warehouse. The material goes through two steps:
 2. **Issue** — on completion every line is booked out of stock (`sell` operations, oldest
    packets first) and its cost becomes the real stock price. **Return to stock** undoes it.
 """
+import math
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
@@ -191,16 +192,25 @@ def add_item_materials(order: Order, item: OrderItem, catalog_item: CatalogItem 
     """
     if order.stock_issued_at:
         return []
-    created = []
+    return [
+        add_material(order, component, per_unit, order_item=item)
+        for component, per_unit in item_parts(catalog_item, option_ids, item.component)
+    ]
+
+
+def item_parts(catalog_item: CatalogItem | None = None, option_ids=(), component=None):
+    """[(component, quantity per unit)] a line takes from stock: what the price list item and
+    its ticked options are made of, else the warehouse component itself."""
     if catalog_item is not None:
         wanted = {str(option_id) for option_id in option_ids or ()}
-        for link in catalog_item.components.select_related("component"):
-            if link.option_id is not None and str(link.option_id) not in wanted:
-                continue
-            created.append(add_material(order, link.component, link.quantity, order_item=item))
-    elif item.component_id:
-        created.append(add_material(order, item.component, 1, order_item=item))
-    return created
+        return [
+            (link.component, link.quantity)
+            for link in catalog_item.components.select_related("component")
+            if link.option_id is None or str(link.option_id) in wanted
+        ]
+    if component is not None:
+        return [(component, Decimal(1))]
+    return []
 
 
 def material_costs(order: Order) -> dict:
@@ -255,6 +265,176 @@ def stock_state(order: Order) -> str:
     if order.stock_reserved_at and order.status != OrderStatus.CANCELLED:
         return "reserved"
     return "none"
+
+
+# -- shortages and purchase requests ----------------------------------------
+#
+# What the order needs and the warehouse cannot give can be requested for purchase. A request
+# is a PurchaseRequest tagged `source = {"type": "sales", "order_id", "component_id"}`; an order
+# has at most one *open* request per component (not yet on a purchase), and asking again
+# updates it. Requests on a purchase that is not completed yet count as ordered: that stock is
+# on its way and is not requested again.
+
+REQUEST_SOURCE = "sales"
+
+
+def _bucket(stock, warehouse_id):
+    """On hand / free / incoming of one component in the warehouse, or everywhere without one."""
+    if stock is None:
+        return {"on_hand": 0.0, "free": 0.0, "incoming": 0.0}
+    if warehouse_id:
+        bucket = stock.in_warehouse(warehouse_id)
+        return {"on_hand": bucket.on_hand, "free": bucket.free, "incoming": bucket.incoming}
+    return {
+        "on_hand": stock.on_hand,
+        "free": stock.free,
+        "incoming": sum(bucket.incoming for bucket in stock.stock.values()),
+    }
+
+
+def material_requests(order: Order) -> dict:
+    """{component id: {"requested": open request quantity, "ordered": on a running purchase,
+    "request_id": the open request}} of the order's purchase requests."""
+    from nextintranet_warehouse.models.purchase import PurchaseRequest, PurchaseStatus
+
+    result: dict = {}
+    requests = PurchaseRequest.objects.filter(source__type=REQUEST_SOURCE, source__order_id=str(order.pk)).select_related(
+        "purchase"
+    )
+    for request in requests:
+        entry = result.setdefault(request.component_id, {"requested": 0, "ordered": 0, "request_id": None})
+        if request.purchase_id is None:
+            entry["requested"] += request.quantity
+            entry["request_id"] = str(request.id)
+        elif request.purchase.status != PurchaseStatus.COMPLETED:
+            entry["ordered"] += request.quantity
+    return result
+
+
+def material_shortages(order: Order) -> list[dict]:
+    """Per component of the not yet issued material: what is needed, what the warehouse has
+    free besides this order, what is on its way and what is still missing."""
+    from nextintranet_warehouse.services.availability import component_availability
+
+    if order.stock_issued_at:
+        return []
+    materials = list(order.materials.select_related("component", "order_item"))
+    if not materials:
+        return []
+    needed: dict = {}
+    names: dict = {}
+    for material in materials:
+        needed[material.component_id] = needed.get(material.component_id, 0.0) + float(material.total_quantity)
+        names[material.component_id] = material.component.name
+    availability = component_availability(
+        set(needed), exclude={(SOURCE, str(material.id)) for material in materials}, include_incoming=True
+    )
+    requests = material_requests(order)
+    rows = []
+    for component_id, quantity in needed.items():
+        bucket = _bucket(availability.get(component_id), order.stock_warehouse_id)
+        request = requests.get(component_id, {})
+        missing = max(0.0, quantity - max(bucket["free"], 0.0))
+        rows.append(
+            {
+                "component_id": str(component_id),
+                "component_name": names[component_id],
+                "needed": quantity,
+                "on_hand": bucket["on_hand"],
+                "free": bucket["free"],
+                "incoming": bucket["incoming"],
+                "missing": missing,
+                "requested": request.get("requested", 0),
+                "ordered": request.get("ordered", 0),
+                "request_id": request.get("request_id"),
+                # What a purchase request would still have to cover.
+                "to_request": max(0, math.ceil(missing - request.get("ordered", 0) - 1e-9)),
+            }
+        )
+    return rows
+
+
+@transaction.atomic
+def request_missing_material(order: Order, user=None) -> list:
+    """Create or update the open purchase request of every component the order is short of."""
+    from nextintranet_warehouse.models.purchase import PurchaseRequest
+
+    order = Order.objects.select_for_update().get(pk=order.pk)
+    ensure_material_editable(order)
+    shortages = [row for row in material_shortages(order) if row["to_request"] > 0]
+    if not shortages:
+        raise ValidationError("Nothing is missing: the warehouse has the material or it is already ordered.")
+    description = f"Sales order {order.number}" + (f" {order.title}" if order.title else "")
+    if order.customer_id:
+        description += f" ({order.customer.name})"
+    result = []
+    for row in shortages:
+        request = PurchaseRequest.objects.filter(
+            purchase__isnull=True,
+            source__type=REQUEST_SOURCE,
+            source__order_id=str(order.pk),
+            source__component_id=row["component_id"],
+        ).first() or PurchaseRequest(
+            component_id=row["component_id"],
+            requested_by=_user(user),
+            source={
+                "type": REQUEST_SOURCE,
+                "order_id": str(order.pk),
+                "order_number": order.number,
+                "component_id": row["component_id"],
+            },
+        )
+        request.quantity = row["to_request"]
+        request.target_location = order.stock_warehouse
+        request.description = description
+        request.save()
+        result.append(request)
+    return result
+
+
+def check_parts(order: Order, parts, quantity=1, user=None) -> dict:
+    """Whether the warehouse can give what a new line would take, before it is added.
+
+    `parts` is [(component, per unit)] (see `item_parts`). Free stock is counted in the order's
+    warehouse (else the user's home one, else everywhere), besides other holds and besides
+    what this order already needs of the same component.
+    """
+    from nextintranet_warehouse.models.warehouse import Warehouse
+    from nextintranet_warehouse.services.availability import component_availability, default_warehouse_for_user
+
+    warehouse_id = order.stock_warehouse_id or default_warehouse_for_user(_user(user))
+    quantity = float(to_decimal(quantity, "1"))
+    taken: dict = {}
+    if not order.stock_issued_at:
+        for material in order.materials.select_related("order_item"):
+            taken[material.component_id] = taken.get(material.component_id, 0.0) + float(material.total_quantity)
+    exclude = {(SOURCE, str(material_id)) for material_id in order.materials.values_list("id", flat=True)}
+    availability = component_availability({component.pk for component, _ in parts}, exclude=exclude)
+    lines = []
+    for component, per_unit in parts:
+        bucket = _bucket(availability.get(component.pk), warehouse_id)
+        free = bucket["free"] - taken.get(component.pk, 0.0)
+        needed = float(per_unit) * quantity
+        taken[component.pk] = taken.get(component.pk, 0.0) + needed
+        lines.append(
+            {
+                "component_id": str(component.pk),
+                "component_name": component.name,
+                "per_unit": float(per_unit),
+                "needed": needed,
+                "on_hand": bucket["on_hand"],
+                "free": free,
+                "incoming": bucket["incoming"],
+                "enough": free >= needed - 1e-9,
+            }
+        )
+    warehouse = Warehouse.objects.filter(pk=warehouse_id).first() if warehouse_id else None
+    return {
+        "warehouse_id": str(warehouse_id) if warehouse_id else None,
+        "warehouse_name": warehouse.full_path if warehouse else None,
+        "lines": lines,
+        "enough": all(line["enough"] for line in lines),
+    }
 
 
 # -- reserve / release -----------------------------------------------------

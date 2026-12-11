@@ -126,11 +126,11 @@ direct link to the raw file, e.g. a raw GitHub URL or a KiBot output.
 
 Sales order tools (`nextintranet_invoicing`) are registered there too: `list_sellers`,
 `list_number_series`, `list_sales_payment_methods`, `list_customers`, `list_sales_catalog_items`, `list_sales_orders`,
-`get_sales_order`, `list_sales_documents`, `get_sales_overview` (read) and `create_customer`, `update_customer`,
+`get_sales_order`, `list_sales_documents`, `get_sales_overview`, `check_sales_order_stock` (read) and `create_customer`, `update_customer`,
 `create_sales_catalog_item`, `update_sales_catalog_item`, `set_sales_catalog_item_components`,
 `create_sales_order`, `update_sales_order`, `set_sales_order_items`, `set_sales_order_materials`,
 `reserve_sales_order_stock`, `release_sales_order_stock`, `issue_sales_order_stock`,
-`return_sales_order_stock`, `add_sales_order_expense`,
+`return_sales_order_stock`, `request_missing_sales_order_material`, `add_sales_order_expense`,
 `delete_sales_order_expense`, `issue_sales_document`, `mark_sales_document_paid`,
 `cancel_sales_document` (write). Every one of them is described in [Sales MCP tools](../sales/mcp.md).
 

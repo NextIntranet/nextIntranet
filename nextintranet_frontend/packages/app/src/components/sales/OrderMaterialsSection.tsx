@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Link } from "react-router-dom"
-import { Lock, PackageCheck, PackageMinus, PackageOpen, Trash2, Undo2, Warehouse } from "lucide-react"
+import { Lock, PackageCheck, PackageMinus, PackageOpen, ShoppingCart, Trash2, TriangleAlert, Undo2, Warehouse } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -15,6 +15,7 @@ import {
   trimDecimal,
   type OrderDetail,
   type OrderMaterial,
+  type StockShortage,
   type StockState,
 } from "./shared"
 
@@ -68,6 +69,68 @@ function Availability({ material, state }: { material: OrderMaterial; state: Sto
   )
 }
 
+const fmt = (value: number) => String(Math.round(value * 1000) / 1000)
+
+/** Components the warehouse is short of, what is on its way and what was requested. */
+function ShortagePanel({
+  shortages,
+  warehouseName,
+  canRequest,
+  busy,
+  onRequest,
+}: {
+  shortages: StockShortage[]
+  warehouseName: string | null
+  canRequest: boolean
+  busy: boolean
+  onRequest: () => void
+}) {
+  const toRequest = shortages.some((row) => row.to_request > 0)
+  return (
+    <div className="border-b border-border/60 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+      <div className="flex flex-wrap items-center gap-2">
+        <TriangleAlert className="h-4 w-4 shrink-0" />
+        <span className="font-medium">
+          Not enough free stock{warehouseName ? ` in ${warehouseName}` : ""}. Issuing needs all of it on hand.
+        </span>
+        <span className="ml-auto flex items-center gap-2">
+          <Link to="/store/purchase-requests" className="underline-offset-2 hover:underline">
+            Purchase requests
+          </Link>
+          {canRequest && toRequest && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 border-amber-300 bg-white text-amber-900 hover:bg-amber-100"
+              disabled={busy}
+              title="Create or update a purchase request for what is missing, to be delivered to the order's warehouse"
+              onClick={onRequest}
+            >
+              <ShoppingCart />
+              Request missing
+            </Button>
+          )}
+        </span>
+      </div>
+      <ul className="mt-1.5 space-y-0.5 pl-6">
+        {shortages.map((row) => (
+          <li key={row.component_id} className="flex flex-wrap gap-x-2">
+            <Link to={`/store/component/${row.component_id}`} className="font-medium hover:underline">
+              {row.component_name}
+            </Link>
+            <span className="tabular-nums">
+              needs {fmt(row.needed)}, {fmt(Math.max(row.free, 0))} free, <strong>{fmt(row.missing)} missing</strong>
+            </span>
+            {row.incoming > 0 && <span className="tabular-nums text-amber-800">· {fmt(row.incoming)} on its way</span>}
+            {row.ordered > 0 && <span className="tabular-nums text-emerald-800">· {row.ordered} ordered</span>}
+            {row.requested > 0 && <span className="tabular-nums text-indigo-800">· {row.requested} requested</span>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 /**
  * The warehouse components the order uses up. Items from the warehouse and price list kits
  * bring theirs when they are added; more can be added by hand. The order reserves them in
@@ -87,9 +150,7 @@ export function OrderMaterialsSection({ order, canEdit }: { order: OrderDetail; 
     action.mutate({ path: `stock/${name}/`, method: "POST", body: {} })
   }
 
-  const short = materials.filter(
-    (material) => material.available && material.available.free < Number(material.total_quantity),
-  )
+  const shortages = stock.shortages.filter((row) => row.missing > 0)
   const needsWarehouse = stock.warehouses.length > 1 && !stock.warehouse_id
 
   return (
@@ -184,11 +245,14 @@ export function OrderMaterialsSection({ order, canEdit }: { order: OrderDetail; 
         </div>
       </div>
 
-      {short.length > 0 && stock.state !== "issued" && (
-        <div className="border-b border-border/60 bg-amber-50 px-4 py-2 text-xs text-amber-900">
-          Not enough free stock{stock.warehouse_name ? ` in ${stock.warehouse_name}` : ""} for{" "}
-          {short.map((material) => material.component_name).join(", ")}. Issuing needs all of it on hand.
-        </div>
+      {shortages.length > 0 && stock.state !== "issued" && (
+        <ShortagePanel
+          shortages={shortages}
+          warehouseName={stock.warehouse_name}
+          canRequest={editable}
+          busy={action.isPending}
+          onRequest={() => action.mutate({ path: "stock/request-missing/", method: "POST", body: {} })}
+        />
       )}
 
       <div className="overflow-x-auto">

@@ -27,7 +27,7 @@ from .models import (
     SellerBankAccount,
 )
 from .permissions import has_sales_level
-from .stock import material_availability, stock_state, warehouse_choices
+from .stock import material_availability, material_shortages, stock_state, warehouse_choices
 from .services import (
     next_order_number,
     order_totals,
@@ -551,4 +551,6 @@ class OrderDetailSerializer(OrderListSerializer):
             "issued_at": obj.stock_issued_at,
             "issued_by_name": user_name(obj.stock_issued_by) or None,
             "warehouses": warehouse_choices(),
+            # Per component: needed, free besides this order, on its way, missing, requested.
+            "shortages": material_shortages(obj),
         }

@@ -30,6 +30,21 @@ import {
   type OrderItem,
 } from "./shared"
 
+/** After a line is added: say which of its stock material the warehouse does not have. */
+function warnShortage(order: OrderDetail) {
+  const item = order.items.reduce<OrderItem | null>((last, item) => (!last || item.id > last.id ? item : last), null)
+  if (!item || order.stock.state === "issued") return
+  const components = new Set(order.materials.filter((m) => m.order_item_id === item.id).map((m) => m.component_id))
+  const short = order.stock.shortages.filter((row) => components.has(row.component_id) && row.missing > 0)
+  if (short.length === 0) return
+  const where = order.stock.warehouse_name ? ` in ${order.stock.warehouse_name}` : ""
+  toast.warning(`Not enough stock${where}`, {
+    description: `${short
+      .map((row) => `${row.component_name}: ${Math.max(row.free, 0)} of ${row.needed} free`)
+      .join(", ")}. Request the missing parts under Costs.`,
+  })
+}
+
 const headClass = "px-2 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
 
 export function OrderItemsCard({
@@ -67,6 +82,7 @@ export function OrderItemsCard({
       {
         onSuccess: (updated) => {
           if (focus) setFocusItemId(updated.items[updated.items.length - 1]?.id ?? null)
+          else warnShortage(updated)
         },
       },
     )
@@ -129,8 +145,9 @@ export function OrderItemsCard({
     action.mutate(
       { path: "items/", method: "POST", body },
       {
-        onSuccess: () => {
+        onSuccess: (updated) => {
           setPending(null)
+          warnShortage(updated)
           if (rememberPrices.length === 0) return
           Promise.all(
             rememberPrices.map(({ path, price }) =>
@@ -412,6 +429,7 @@ export function OrderItemsCard({
       )}
 
       <AddItemDialog
+        orderId={order.id}
         currency={order.currency}
         pending={pending}
         busy={action.isPending}

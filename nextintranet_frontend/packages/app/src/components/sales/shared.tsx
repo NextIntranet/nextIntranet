@@ -208,6 +208,41 @@ export interface StockWarehouse {
 }
 
 /** Where the order's material is taken from and how far it got. */
+/** One component of the order: needed, free besides the order, on its way, missing, requested. */
+export interface StockShortage {
+  component_id: string
+  component_name: string
+  needed: number
+  on_hand: number
+  free: number
+  incoming: number
+  missing: number
+  /** On the order's open purchase request. */
+  requested: number
+  /** On a purchase that is not completed yet. */
+  ordered: number
+  request_id: string | null
+  /** What a purchase request would still have to cover. */
+  to_request: number
+}
+
+/** What a new line would take from stock, before it is added. */
+export interface StockCheck {
+  warehouse_id: string | null
+  warehouse_name: string | null
+  enough: boolean
+  lines: {
+    component_id: string
+    component_name: string
+    per_unit: number
+    needed: number
+    on_hand: number
+    free: number
+    incoming: number
+    enough: boolean
+  }[]
+}
+
 export interface OrderStock {
   state: StockState
   warehouse_id: string | null
@@ -217,6 +252,7 @@ export interface OrderStock {
   issued_at: string | null
   issued_by_name: string | null
   warehouses: StockWarehouse[]
+  shortages: StockShortage[]
 }
 
 export interface OrderExpense {

@@ -320,7 +320,9 @@ class SalesReadToolset(MCPToolset):
         order_item_id for a line that came with an item, else the total (total_quantity is
         always the total); `available` gives on_hand / free in the order's warehouse without
         this order's own hold. `stock` says where the material is taken from (warehouse_id,
-        warehouses to choose from) and its state: none, reserved or issued. `totals` has
+        warehouses to choose from), its state (none, reserved or issued) and `shortages`: per
+        component needed, free besides this order, incoming, missing, requested (open purchase
+        request), ordered (on a running purchase) and to_request. `totals` has
         total_net, total_vat, total, stock_cost (all material), item_cost (typed unit costs
         of items without material), total_cost (the two together), expenses and margin.
 
@@ -330,6 +332,40 @@ class SalesReadToolset(MCPToolset):
         _require_read(self.request)
         return _order_payload(_resolve_order(order))
 
+    def check_sales_order_stock(
+        self,
+        order: str,
+        catalog_item_id: str = "",
+        option_ids: list[int] | None = None,
+        component_id: str = "",
+        quantity: float = 1,
+    ) -> dict:
+        """Before adding a line: what it would take from stock and whether the warehouse has it.
+
+        Free stock is counted in the order's warehouse (else the acting user's home warehouse,
+        else everywhere), besides other holds and besides what the order already needs of the
+        same component. Returns warehouse_id, warehouse_name, `enough` and `lines`
+        (component_id, component_name, per_unit, needed, on_hand, free, incoming, enough).
+
+        Args:
+            order: Order UUID or number.
+            catalog_item_id: Price list item; its components plus those of the ticked options.
+            option_ids: Ticked options of the price list item.
+            component_id: Warehouse component, when not a price list item.
+            quantity: Quantity of the line.
+        """
+        _require_read(self.request)
+        instance = _resolve_order(order)
+        catalog_item = component = None
+        if catalog_item_id:
+            catalog_item = CatalogItem.objects.get(id=catalog_item_id)
+        elif component_id:
+            component = Component.objects.get(id=component_id)
+        else:
+            raise ValueError("Give a catalog_item_id or a component_id.")
+        parts = stock.item_parts(catalog_item, option_ids or (), component)
+        return _json(_run(stock.check_parts, instance, parts, quantity, _mcp_actor_user(self.request)))
+
     def get_sales_overview(self, months: int = 12, responsible: str = "", seller_id: str = "", customer_id: str = "") -> dict:
         """The sales overview behind the charts on the Orders page, in the base currency.
 
@@ -338,7 +374,9 @@ class SalesReadToolset(MCPToolset):
         `totals` (revenue without VAT, stock_cost, item_cost, expenses, margin, margin_percent),
         `monthly` rows with the same figures, `margin_buckets` (how many orders fall into
         each margin share band: loss, 0–10 %, …, 50 % +), `top_customers` by revenue,
-        `pipeline` and `orders` (each invoiced order with revenue, margin and margin_percent,
+        `products` (the ten best selling items by name: orders, quantity, revenue, cost,
+        margin and margin_percent before order expenses; `products_count` says how many there
+        are), `pipeline` and `orders` (each invoiced order with revenue, margin and margin_percent,
         largest first). Amounts of other currencies are converted with today's rates;
         `unconverted_currencies` lists any without a rate.
 
@@ -701,6 +739,21 @@ class SalesWriteToolset(MCPToolset):
         _require_write(self.request)
         instance = _resolve_order(order)
         _run(stock.return_stock, instance, _mcp_actor_user(self.request))
+        return _order_payload(instance)
+
+    def request_missing_sales_order_material(self, order: str) -> dict:
+        """Create purchase requests for the stock material the order's warehouse is short of.
+
+        One open request per component (asking again updates it, with the order's warehouse
+        as the target); the quantity is what is missing minus what is already ordered on a
+        running purchase. See `stock.shortages` in the result.
+
+        Args:
+            order: Order UUID or number.
+        """
+        _require_write(self.request)
+        instance = _resolve_order(order)
+        _run(stock.request_missing_material, instance, _mcp_actor_user(self.request))
         return _order_payload(instance)
 
     def set_sales_catalog_item_components(

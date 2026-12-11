@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { apiFetch } from "@nextintranet/core"
 import { TriangleAlert } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -6,7 +8,17 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input"
 
 import type { WarehouseComponent } from "./OrderItemPicker"
-import { Field, formatMoney, parseDecimal, type CatalogItem, type CatalogItemOption } from "./shared"
+import { cn } from "@/lib/utils"
+
+import {
+  Field,
+  SALES_API,
+  formatMoney,
+  parseDecimal,
+  type CatalogItem,
+  type CatalogItemOption,
+  type StockCheck,
+} from "./shared"
 import { convertAmount, useCurrencies } from "./useCurrencies"
 
 /** Something picked for an order that needs a decision before it becomes a line. */
@@ -42,12 +54,14 @@ function listedOptionPrice(option: CatalogItemOption, currency: string): string 
  * which options apply, and what the price is when none was entered for the order's currency.
  */
 export function AddItemDialog({
+  orderId,
   currency,
   pending,
   busy,
   onClose,
   onAdd,
 }: {
+  orderId: string
   currency: string
   pending: PendingItem | null
   busy?: boolean
@@ -95,6 +109,29 @@ export function AddItemDialog({
   const anyConverted = base.converted || chosen.some((option) => option.price?.converted)
   // A ticked option must not go into the order for free just because nobody priced it.
   const withoutPrice = chosen.filter((option) => parseDecimal(optionPrice(option)) === null)
+
+  // What the line would take from stock and whether the warehouse has it, as the user decides.
+  const checkQuantity = parseDecimal(quantity) ?? "1"
+  const chosenIds = chosen.map((option) => option.id)
+  const hasParts =
+    pending?.kind === "component" ||
+    (pending?.kind === "catalog" &&
+      (pending.item.components.length > 0 || chosen.some((option) => (option.components ?? []).length > 0)))
+  const stockCheck = useQuery({
+    queryKey: ["sales-stock-check", orderId, pending?.kind === "catalog" ? pending.item.id : pending?.component.id, chosenIds, checkQuantity],
+    enabled: Boolean(pending) && hasParts,
+    staleTime: 15_000,
+    placeholderData: (previous) => previous,
+    queryFn: () =>
+      apiFetch<StockCheck>(`${SALES_API}/orders/${orderId}/stock/check/`, {
+        method: "POST",
+        body: JSON.stringify(
+          pending?.kind === "catalog"
+            ? { catalog_item_id: pending.item.id, option_ids: chosenIds, quantity: checkQuantity }
+            : { component_id: pending?.kind === "component" ? pending.component.id : null, quantity: checkQuantity },
+        ),
+      }),
+  })
 
   useEffect(() => {
     setSelected(new Set())
@@ -222,26 +259,7 @@ export function AddItemDialog({
             </fieldset>
           )}
 
-          {pending.kind === "catalog" && (() => {
-            const parts = [
-              ...pending.item.components,
-              ...chosen.flatMap((option) => option.components ?? []),
-            ]
-            if (parts.length === 0) return null
-            return (
-              <div className="rounded-md border border-border/70 bg-muted/30 px-3 py-2 text-sm">
-                <div className="mb-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  Takes from stock, per unit
-                </div>
-                {parts.map((part) => (
-                  <div key={part.id} className="flex justify-between gap-3">
-                    <span className="truncate">{part.component_name}</span>
-                    <span className="tabular-nums text-muted-foreground">{Number(part.quantity)} ×</span>
-                  </div>
-                ))}
-              </div>
-            )
-          })()}
+          {hasParts && <StockCheckBox check={stockCheck.data} loading={stockCheck.isLoading} />}
 
           {withoutPrice.length > 0 && (
             <div className="flex gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
@@ -314,5 +332,53 @@ export function AddItemDialog({
         </form>
       </DialogContent>
     </Dialog>
+  )
+}
+
+const fmt = (value: number) => String(Math.round(value * 1000) / 1000)
+
+/** What the new line takes from stock, with what the warehouse has free for it. */
+function StockCheckBox({ check, loading }: { check: StockCheck | undefined; loading: boolean }) {
+  if (!check) {
+    return (
+      <div className="rounded-md border border-border/70 bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
+        {loading ? "Checking stock…" : "Stock could not be checked."}
+      </div>
+    )
+  }
+  return (
+    <div
+      className={cn(
+        "rounded-md border px-3 py-2 text-sm",
+        check.enough ? "border-border/70 bg-muted/30" : "border-amber-300 bg-amber-50",
+      )}
+    >
+      <div className="mb-1 flex justify-between gap-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        <span>Takes from stock</span>
+        <span className="normal-case">{check.warehouse_name ? `free in ${check.warehouse_name}` : "free"}</span>
+      </div>
+      {check.lines.map((line) => (
+        <div key={line.component_id} className="flex items-center justify-between gap-3">
+          <span className="min-w-0 truncate">
+            <span className="tabular-nums text-muted-foreground">{fmt(line.needed)} ×</span> {line.component_name}
+          </span>
+          <span
+            className={cn(
+              "shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium tabular-nums",
+              line.enough ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800",
+            )}
+            title={`${fmt(line.on_hand)} on hand${line.incoming > 0 ? `, ${fmt(line.incoming)} on its way` : ""}`}
+          >
+            {line.enough ? `${fmt(line.free)} free` : `only ${fmt(Math.max(line.free, 0))} free`}
+            {!line.enough && line.incoming > 0 ? ` · ${fmt(line.incoming)} coming` : ""}
+          </span>
+        </div>
+      ))}
+      {!check.enough && (
+        <div className="mt-1.5 text-xs text-amber-900">
+          You can still add it; the missing parts can be requested for purchase under Costs.
+        </div>
+      )}
+    </div>
   )
 }

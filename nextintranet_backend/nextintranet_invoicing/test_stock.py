@@ -324,3 +324,102 @@ class McpStockTests(StockTestCase):
         self.assertEqual(read.get_sales_order(order["number"])["stock"]["state"], "issued")
         overview = read.get_sales_overview(months=1)
         self.assertEqual(overview["totals"]["orders"], 1)
+
+
+class ShortageTests(StockTestCase):
+    def test_shortages_and_purchase_requests(self):
+        from nextintranet_warehouse.models.component import Supplier
+        from nextintranet_warehouse.models.purchase import Purchase, PurchaseRequest
+
+        self.stock_up(self.camera, 1)
+        order = services.create_order(customer=self.customer, user=self.user, stock_warehouse=self.praha)
+        self.add_kit(order, quantity=3)  # 3 cameras, 6 flash disks
+
+        rows = {row["component_name"]: row for row in stock.material_shortages(order)}
+        self.assertEqual(rows["Camera"]["missing"], 2)
+        self.assertEqual(rows["Flash disk"]["missing"], 6)
+        self.assertEqual(rows["Camera"]["to_request"], 2)
+
+        created = stock.request_missing_material(order, self.user)
+        self.assertEqual(len(created), 2)
+        camera_request = PurchaseRequest.objects.get(component=self.camera)
+        self.assertEqual(camera_request.quantity, 2)
+        self.assertEqual(camera_request.target_location, self.praha)
+        self.assertEqual(camera_request.source["order_number"], order.number)
+
+        # Asking again updates the open request instead of adding one.
+        OrderItem.objects.filter(order=order).update(quantity=4)
+        stock.request_missing_material(order, self.user)
+        self.assertEqual(PurchaseRequest.objects.filter(component=self.camera).count(), 1)
+        camera_request.refresh_from_db()
+        self.assertEqual(camera_request.quantity, 3)
+
+        # Once on a purchase, the request counts as ordered and is not asked for again.
+        camera_request.purchase = Purchase.objects.create(supplier=Supplier.objects.create(name="Shop"))
+        camera_request.save()
+        rows = {row["component_name"]: row for row in stock.material_shortages(order)}
+        self.assertEqual(rows["Camera"]["ordered"], 3)
+        self.assertEqual(rows["Camera"]["to_request"], 0)
+
+        PurchaseRequest.objects.filter(component=self.flash).update(purchase=camera_request.purchase)
+        with self.assertRaisesMessage(ValidationError, "Nothing is missing"):
+            stock.request_missing_material(order, self.user)
+
+    def test_check_before_adding(self):
+        self.stock_up(self.camera, 3)
+        self.stock_up(self.flash, 3)
+        item, option = self.kit()
+        order = services.create_order(customer=self.customer, user=self.user, stock_warehouse=self.praha)
+        stock.add_material(order, self.flash, 2)  # the order already needs two of the three
+
+        result = stock.check_parts(order, stock.item_parts(item, [option.id]), quantity=2, user=self.user)
+        lines = {line["component_name"]: line for line in result["lines"]}
+        self.assertEqual(result["warehouse_name"], "Praha")
+        self.assertTrue(lines["Camera"]["enough"])
+        self.assertEqual(lines["Flash disk"]["free"], 1)
+        self.assertEqual(lines["Flash disk"]["needed"], 4)
+        self.assertFalse(lines["Flash disk"]["enough"])
+        self.assertFalse(lines["Lens"]["enough"])
+        self.assertFalse(result["enough"])
+
+    def test_check_and_request_over_the_api_and_mcp(self):
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+        order = services.create_order(customer=self.customer, user=self.user, stock_warehouse=self.praha)
+        url = f"/api/v1/invoicing/orders/{order.id}/"
+
+        checked = client.post(f"{url}stock/check/", {"component_id": str(self.lens.id), "quantity": "2"}, format="json")
+        self.assertEqual(checked.status_code, 200, checked.content)
+        self.assertEqual(checked.data["lines"][0]["needed"], 2)
+        self.assertFalse(checked.data["enough"])
+
+        client.post(f"{url}items/", {"component_id": str(self.lens.id), "quantity": "2"}, format="json")
+        requested = client.post(f"{url}stock/request-missing/")
+        self.assertEqual(requested.status_code, 200, requested.content)
+        self.assertEqual(requested.data["stock"]["shortages"][0]["requested"], 2)
+        again = client.post(f"{url}stock/request-missing/")
+        self.assertEqual(again.status_code, 200)
+
+        tools = SalesWriteToolset(request=SimpleNamespace(auth=ServiceToken(scopes=["mcp:write"], created_by=self.user)))
+        read = SalesReadToolset(request=SimpleNamespace(auth=ServiceToken(scopes=["mcp:read"], created_by=self.user)))
+        check = read.check_sales_order_stock(order.number, component_id=str(self.camera.id))
+        self.assertEqual(check["lines"][0]["component_name"], "Camera")
+        payload = tools.request_missing_sales_order_material(order.number)
+        self.assertEqual(payload["stock"]["shortages"][0]["requested"], 2)
+
+    def test_overview_by_product(self):
+        self.stock_up(self.camera, 5, unit_price=1000)
+        self.stock_up(self.flash, 10, unit_price=100)
+        order = services.create_order(customer=self.customer, user=self.user, stock_warehouse=self.praha)
+        self.add_kit(order, quantity=2)
+        OrderItem.objects.create(order=order, name="Installation", quantity=1, unit_price=D("1000"), unit_cost=D("400"))
+        services.issue_document(order, "invoice")
+
+        overview = sales_overview(months=1)
+        products = {row["name"]: row for row in overview["products"]}
+        self.assertEqual(overview["products_count"], 2)
+        self.assertEqual(products["Camera kit"]["revenue"], D("10000.00"))
+        self.assertEqual(products["Camera kit"]["cost"], D("2400.00"))  # 2 × (1000 + 2 × 100)
+        self.assertEqual(products["Camera kit"]["quantity"], 2.0)
+        self.assertEqual(products["Installation"]["margin_percent"], 60.0)
+        self.assertIsNotNone(overview["monthly"][-1]["margin_percent"])

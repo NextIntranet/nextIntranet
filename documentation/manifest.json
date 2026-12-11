@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-11T15:18:42.744Z",
+  "generatedAt": "2026-12-11T16:09:47.248Z",
   "pages": [
     {
       "path": "",
@@ -598,6 +598,11 @@
           "level": 3,
           "text": "`get_sales_order`",
           "id": "get_sales_order"
+        },
+        {
+          "level": 3,
+          "text": "`check_sales_order_stock`",
+          "id": "check_sales_order_stock"
         },
         {
           "level": 3,

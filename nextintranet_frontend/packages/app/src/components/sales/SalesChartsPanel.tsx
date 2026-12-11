@@ -2,7 +2,21 @@ import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { useQuery } from "@tanstack/react-query"
 import { apiFetch } from "@nextintranet/core"
-import { Bar, BarChart, CartesianGrid, Cell, Scatter, ScatterChart, XAxis, YAxis, ZAxis } from "recharts"
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  LabelList,
+  Line,
+  LineChart,
+  ReferenceLine,
+  Scatter,
+  ScatterChart,
+  XAxis,
+  YAxis,
+  ZAxis,
+} from "recharts"
 
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -18,6 +32,17 @@ interface MonthRow {
   item_cost: string
   expenses: string
   margin: string
+  margin_percent: number | null
+}
+
+interface ProductRow {
+  name: string
+  orders: number
+  quantity: number
+  revenue: string
+  cost: string
+  margin: string
+  margin_percent: number | null
 }
 
 interface OrderPoint {
@@ -47,6 +72,8 @@ export interface SalesOverview {
   monthly: MonthRow[]
   margin_buckets: Array<{ label: string; orders: number; revenue: string }>
   top_customers: Array<{ customer_id: string; name: string; orders: number; revenue: string; margin: string }>
+  products: ProductRow[]
+  products_count: number
   pipeline: Array<{ status: OrderStatus; orders: number; revenue: string }>
   orders: OrderPoint[]
   unconverted_currencies: string[]
@@ -65,6 +92,7 @@ const customerConfig = {
   margin: { label: "Margin", color: "var(--chart-1)" },
   cost: { label: "Costs", color: "var(--chart-2)" },
 } satisfies ChartConfig
+const shareConfig = { margin_percent: { label: "Margin share", color: "var(--chart-1)" } } satisfies ChartConfig
 const scatterConfig = { orders: { label: "Orders", color: "var(--chart-2)" } } satisfies ChartConfig
 
 const MONTH_CHOICES = [3, 6, 12, 24]
@@ -128,6 +156,21 @@ export function SalesChartsPanel({ mineOnly }: { mineOnly: boolean }) {
     revenue: Number(row.revenue),
     margin: Math.max(Number(row.margin), 0),
     cost: Number(row.revenue) - Math.max(Number(row.margin), 0),
+  }))
+  const shares = (data?.monthly ?? []).map((row) => ({
+    month: monthLabel(row.month),
+    orders: row.orders,
+    margin: Number(row.margin),
+    margin_percent: row.margin_percent,
+  }))
+  const products = (data?.products ?? []).map((row) => ({
+    name: row.name,
+    orders: row.orders,
+    quantity: row.quantity,
+    revenue: Number(row.revenue),
+    margin: Math.max(Number(row.margin), 0),
+    cost: Number(row.revenue) - Math.max(Number(row.margin), 0),
+    margin_percent: row.margin_percent,
   }))
   const points = (data?.orders ?? [])
     .filter((point) => point.margin_percent !== null)
@@ -233,6 +276,47 @@ export function SalesChartsPanel({ mineOnly }: { mineOnly: boolean }) {
                   </ChartBlock>
 
                   <ChartBlock
+                    title="Margin share per month"
+                    hint={`Margin ÷ revenue of the month's invoiced orders; the dashed line is the period's ${
+                      totals.margin_percent ?? "–"
+                    } %.`}
+                  >
+                    <ChartContainer config={shareConfig} className="aspect-auto h-[260px] w-full">
+                      <LineChart data={shares} margin={{ left: 4, right: 12, top: 12 }}>
+                        <CartesianGrid vertical={false} />
+                        <XAxis dataKey="month" tickLine={false} axisLine={false} tickMargin={6} interval="preserveStartEnd" minTickGap={4} />
+                        <YAxis tickLine={false} axisLine={false} width={52} unit=" %" />
+                        {totals.margin_percent !== null && (
+                          <ReferenceLine y={totals.margin_percent} stroke="var(--muted-foreground)" strokeDasharray="4 4" />
+                        )}
+                        <ReferenceLine y={0} stroke="var(--border)" />
+                        <ChartTooltip
+                          content={
+                            <ChartTooltipContent
+                              formatter={(value, _name, item) => (
+                                <TooltipRow
+                                  color={item.color}
+                                  label={`${item.payload.orders} orders`}
+                                  value={`${value} % · ${money(item.payload.margin)}`}
+                                />
+                              )}
+                            />
+                          }
+                        />
+                        <Line
+                          dataKey="margin_percent"
+                          type="linear"
+                          stroke="var(--color-margin_percent)"
+                          strokeWidth={2}
+                          connectNulls
+                          dot={{ r: 4, fill: "var(--color-margin_percent)", stroke: "var(--card)", strokeWidth: 2 }}
+                          activeDot={{ r: 5 }}
+                        />
+                      </LineChart>
+                    </ChartContainer>
+                  </ChartBlock>
+
+                  <ChartBlock
                     title="Margin share of the orders"
                     hint="How many orders kept which part of their price as margin (margin ÷ revenue)."
                   >
@@ -318,7 +402,7 @@ export function SalesChartsPanel({ mineOnly }: { mineOnly: boolean }) {
 
                   <ChartBlock title="Top customers" hint="Invoiced revenue excl. VAT: costs and margin.">
                     <ChartContainer config={customerConfig} className="aspect-auto h-[260px] w-full">
-                      <BarChart data={customers} layout="vertical" margin={{ left: 4, right: 12, top: 4 }}>
+                      <BarChart data={customers} layout="vertical" maxBarSize={28} margin={{ left: 4, right: 12, top: 4 }}>
                         <CartesianGrid horizontal={false} />
                         <XAxis type="number" tickLine={false} axisLine={false} tickFormatter={compact} />
                         <YAxis
@@ -345,6 +429,55 @@ export function SalesChartsPanel({ mineOnly }: { mineOnly: boolean }) {
                         <ChartLegend content={<ChartLegendContent />} />
                         <Bar dataKey="cost" stackId="customer" fill="var(--color-cost)" stroke="var(--card)" strokeWidth={1} />
                         <Bar dataKey="margin" stackId="customer" fill="var(--color-margin)" radius={[0, 4, 4, 0]} />
+                      </BarChart>
+                    </ChartContainer>
+                  </ChartBlock>
+
+                  <ChartBlock
+                    title="Best selling items"
+                    hint={`Items by name, ${
+                      data.products_count > products.length ? `top ${products.length} of ${data.products_count}` : "all"
+                    }: what they sold, their costs and margin share, before order expenses.`}
+                  >
+                    <ChartContainer config={customerConfig} className="aspect-auto h-[260px] w-full">
+                      <BarChart data={products} layout="vertical" maxBarSize={28} margin={{ left: 4, right: 44, top: 4 }}>
+                        <CartesianGrid horizontal={false} />
+                        <XAxis type="number" tickLine={false} axisLine={false} tickFormatter={compact} />
+                        <YAxis
+                          type="category"
+                          dataKey="name"
+                          tickLine={false}
+                          axisLine={false}
+                          width={120}
+                          tickFormatter={(name: string) => (name.length > 18 ? `${name.slice(0, 17)}…` : name)}
+                        />
+                        <ChartTooltip
+                          content={
+                            <ChartTooltipContent
+                              labelFormatter={(_label, payload) => {
+                                const row = payload?.[0]?.payload as (typeof products)[number] | undefined
+                                return row ? `${row.name} · ${row.quantity} sold in ${row.orders} orders` : ""
+                              }}
+                              formatter={(value, name, item) => (
+                                <TooltipRow
+                                  color={item.color}
+                                  label={customerConfig[name as keyof typeof customerConfig]?.label ?? String(name)}
+                                  value={money(Number(value))}
+                                />
+                              )}
+                            />
+                          }
+                        />
+                        <ChartLegend content={<ChartLegendContent />} />
+                        <Bar dataKey="cost" stackId="product" fill="var(--color-cost)" stroke="var(--card)" strokeWidth={1} />
+                        <Bar dataKey="margin" stackId="product" fill="var(--color-margin)" radius={[0, 4, 4, 0]}>
+                          <LabelList
+                            dataKey="margin_percent"
+                            position="right"
+                            className="fill-muted-foreground text-[11px] tabular-nums"
+                            formatter={(value: number | null) => (value === null ? "" : `${value} %`)}
+                          />
+                        </Bar>
                       </BarChart>
                     </ChartContainer>
                   </ChartBlock>

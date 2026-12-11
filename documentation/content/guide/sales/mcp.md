@@ -59,7 +59,11 @@ them or none.
    and books the material out of the warehouse in one step.
 7. Paid: `mark_sales_document_paid(document_id)`.
 
-**Costs check**: `get_sales_order(order)` → `totals.margin`, `materials[].available`.
+**Costs check**: `get_sales_order(order)` → `totals.margin`, `materials[].available`,
+`stock.shortages`.
+
+**Short of stock**: `check_sales_order_stock(order, catalog_item_id=…, quantity=3)` before
+adding a line; `request_missing_sales_order_material(order)` to have the rest bought.
 
 **Monthly report**: `get_sales_overview(months=12)`.
 
@@ -142,7 +146,7 @@ currency, language, payment method, responsible, notes) it has:
 | `seller`, `customer` | full profiles |
 | `items` | the lines printed on documents: `id`, `name`, `description`, `quantity`, `unit`, `unit_price`, `discount_percent`, `vat_rate`, `unit_cost`, `stock_unit_cost`, `total_net`, `component_id` |
 | `materials` | the stock material, see below |
-| `stock` | `state` (`none` / `reserved` / `issued`), `warehouse_id`, `warehouse_name`, `reserved_at`, `reserved_by_name`, `issued_at`, `issued_by_name`, and `warehouses` to choose from |
+| `stock` | `state` (`none` / `reserved` / `issued`), `warehouse_id`, `warehouse_name`, `reserved_at`, `reserved_by_name`, `issued_at`, `issued_by_name`, `warehouses` to choose from, and `shortages` (below) |
 | `expenses` | other costs: `id`, `date`, `description`, `supplier`, `amount` |
 | `documents` | issued quotes, proformas and invoices with totals, payments and `pdf_url` |
 | `totals` | `total_net`, `total_vat`, `total`, `vat_breakdown`, `stock_cost`, `item_cost`, `total_cost`, `expenses`, `margin` |
@@ -175,6 +179,28 @@ How the totals are put together:
   material costs what its material costs; its `stock_unit_cost` is that per unit).
 - `total_cost` = `stock_cost + item_cost`; `margin` = `total_net − total_cost − expenses`.
 
+`stock.shortages` has one row per component of the material not issued yet:
+
+| Key | Meaning |
+|-----|---------|
+| `needed` | the order's total of it |
+| `on_hand`, `free` | in the order's warehouse (everywhere without one), `free` without this order's hold |
+| `incoming` | on its way there: running purchases and open transfers |
+| `missing` | `needed` minus what is free |
+| `requested` | on the order's open purchase request (`request_id`) |
+| `ordered` | on a purchase that is not completed yet |
+| `to_request` | what a purchase request would still have to cover |
+
+### `check_sales_order_stock`
+
+`check_sales_order_stock(order, catalog_item_id="", option_ids=None, component_id="", quantity=1)`
+- before a line is added: what it would take from stock and whether the warehouse has it.
+Free stock is counted in the order's warehouse (else the acting user's home warehouse,
+else everywhere), besides other holds and besides what the order already needs of the
+same component. Returns `warehouse_id`, `warehouse_name`, `enough` and `lines`
+(`component_id`, `component_name`, `per_unit`, `needed`, `on_hand`, `free`, `incoming`,
+`enough`).
+
 ### `list_sales_documents`
 
 `list_sales_documents(doc_type="", status="", order="", limit=200)` - issued documents
@@ -204,6 +230,7 @@ without one are the pipeline. Returns:
 | `monthly` | one row per month (`month` = `YYYY-MM`) with the same figures |
 | `margin_buckets` | `label` (`Loss`, `0–10 %`, … `50 % +`), `orders`, `revenue`: how the margin share spreads |
 | `top_customers` | up to 8 by revenue: `name`, `orders`, `revenue`, `margin` |
+| `products`, `products_count` | the 10 items (by name) with most revenue: `orders`, `quantity`, `revenue`, `cost` (stock material, else the typed unit cost), `margin`, `margin_percent`, before order expenses; how many items there are |
 | `pipeline` | `draft`, `quoted`, `in_progress`: `orders` and net `revenue` |
 | `orders` | every invoiced order (largest first, max 300): `number`, `customer`, `month`, `revenue`, `margin`, `margin_percent` |
 | `unconverted_currencies` | currencies without a rate, added up unconverted |
@@ -315,6 +342,7 @@ is cancelled.
 | `release_sales_order_stock(order)` | drops the hold, issues nothing |
 | `issue_sales_order_stock(order, warehouse_id="")` | books every line out of the warehouse: a `sell` stock operation per packet, oldest stocked packets first, `reference` = the order UUID. All or nothing: a shortage is reported per component (`Lens: 1 of 2`). Each line's `unit_cost` becomes the real stock price. |
 | `return_sales_order_stock(order)` | undoes the issue: the operations are set to 0 (kept in the history), the packets get their stock back, a reserved order holds again |
+| `request_missing_sales_order_material(order)` | a purchase request for every component the warehouse is short of (`to_request` > 0), delivered to the order's warehouse, tagged `source = {"type": "sales", "order_id", "order_number", "component_id"}`. One open request per component: asking again updates it. Fails when nothing is missing. |
 
 #### Expenses
 

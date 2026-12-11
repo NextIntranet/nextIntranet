@@ -150,8 +150,15 @@ item's options (**With …**): it comes only when that option is ticked, e.g. th
 wide-angle lens of the option "Wide-angle lens".
 
 When the item goes into an order, its components (and those of the ticked options)
-become the order's stock material, linked to the item. The add dialog lists what the
-item takes from stock. An item picked **From warehouse** is its own component.
+become the order's stock material, linked to the item. An item picked **From
+warehouse** is its own component.
+
+**Is it in stock?** The add dialog lists what the line would take from stock for the
+quantity and options chosen, with what is free in the order's warehouse (your home
+warehouse before the order has one), besides other holds and besides what the order
+already needs. A line the warehouse cannot give is marked **only … free**, with what is
+on its way. You can still add it. A line added without the dialog warns in a message
+when its material is short.
 
 ## Costs
 
@@ -166,6 +173,15 @@ last purchase price (else its internal price) and converted to the order's curre
 and a note. The **Stock** column shows how many are free in the order's warehouse
 besides this order; lines of the same component share it, and a line that does not have
 enough is marked **only … free**.
+
+When anything is short, a yellow panel above the list says per component what is
+needed, free, missing, on its way (open purchases and transfers into the warehouse),
+already **requested** and already **ordered**. **Request missing** creates a purchase
+request for each missing component, to be delivered to the order's warehouse: one open
+request per component and order, so pressing it again updates the quantity instead of
+adding a request. The quantity is what is missing minus what is already ordered on a
+purchase that is not completed. The requests show up under **Warehouse → Purchase
+requests**, tagged with the order number.
 
 **Other expenses** are costs that are not stock: shipping, subcontracts, material
 bought on the side.
@@ -209,11 +225,17 @@ this browser.
 
 - **Revenue split per month**: each bar is the invoiced revenue, stacked from stock
   material, other item costs and expenses up to the margin.
+- **Margin share per month**: the margin ÷ revenue of each month's invoiced orders;
+  the dashed line is the share over the whole period.
 - **Margin share of the orders**: how many orders kept which part of their price as
   margin (margin ÷ revenue): loss, 0–10 %, 10–20 %, … 50 % and more.
 - **Margin share against order size**: one dot per order, revenue across, margin share
   up; losses are red. Click a dot to open the order.
 - **Top customers**: invoiced revenue per customer, split into costs and margin.
+- **Best selling items**: the ten items (by name) with the most revenue, split into
+  their costs (stock material, else the typed unit cost) and margin, with the margin
+  share at the end of the bar. Order expenses are left out here, since they belong to
+  the whole order.
 
 The tiles above them sum up revenue, margin, costs and the pipeline.
 

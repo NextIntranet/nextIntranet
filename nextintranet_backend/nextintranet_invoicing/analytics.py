@@ -13,12 +13,15 @@ from django.utils import timezone
 
 from .calc import money
 from .models import DocumentStatus, DocumentType, Order, OrderDocument, OrderStatus
-from .services import base_currency, convert_amount, currency_rates, order_totals
+from .calc import compute_totals
+from .services import _item_line, base_currency, convert_amount, currency_rates, order_totals
+from .stock import material_costs
 
 #: Upper bounds of the margin share buckets, in percent; the last one is open.
 MARGIN_BUCKETS = [(None, 0), (0, 10), (10, 20), (20, 30), (30, 40), (40, 50), (50, None)]
 PIPELINE_STATUSES = (OrderStatus.DRAFT, OrderStatus.QUOTED, OrderStatus.IN_PROGRESS)
 TOP_CUSTOMERS = 8
+TOP_PRODUCTS = 10
 MAX_ORDER_POINTS = 300
 
 
@@ -40,6 +43,26 @@ def _bucket_of(percent: float) -> int:
         if (low is None or percent >= low) and (high is None or percent < high):
             return index
     return len(MARGIN_BUCKETS) - 1
+
+
+def _product_rows(order, in_base) -> list[dict]:
+    """Per order line: what it sold (net, base currency) and what it cost (its stock material
+    per unit, else its typed unit cost). Order expenses and material of no item are left out."""
+    by_item = material_costs(order)["by_item"]
+    rows = []
+    for item in order.items.all():
+        net = compute_totals([_item_line(item)], order.seller.is_vat_payer)["total_net"]
+        if item.id in by_item:
+            cost = by_item[item.id] * item.quantity
+        else:
+            cost = item.quantity * Decimal(item.unit_cost or 0)
+        rows.append({
+            "name": (item.name or "").strip() or "Unnamed item",
+            "quantity": item.quantity,
+            "revenue": in_base(net, order.currency),
+            "cost": in_base(cost, order.currency),
+        })
+    return rows
 
 
 def _orders(queryset=None):
@@ -75,6 +98,7 @@ def sales_overview(queryset=None, months: int = 12, today: datetime.date | None 
         status: {"status": status, "orders": 0, "revenue": Decimal(0)} for status in PIPELINE_STATUSES
     }
     points = []
+    products: dict = {}
     unconverted = set()
 
     for order in _orders(queryset).exclude(status=OrderStatus.CANCELLED):
@@ -121,6 +145,16 @@ def sales_overview(queryset=None, months: int = 12, today: datetime.date | None 
         customer["revenue"] += revenue
         customer["margin"] += margin
 
+        for line in _product_rows(order, in_base):
+            product = products.setdefault(
+                line["name"].casefold(),
+                {"name": line["name"], "orders": set(), "quantity": Decimal(0), "revenue": Decimal(0), "cost": Decimal(0)},
+            )
+            product["orders"].add(order.id)
+            product["quantity"] += line["quantity"]
+            product["revenue"] += line["revenue"]
+            product["cost"] += line["cost"]
+
         points.append({
             "id": str(order.id),
             "number": order.number,
@@ -142,6 +176,20 @@ def sales_overview(queryset=None, months: int = 12, today: datetime.date | None 
         round(float(totals["margin"] / totals["revenue"] * 100), 1) if totals["revenue"] > 0 else None
     )
     top = sorted(customers.values(), key=lambda row: row["revenue"], reverse=True)[:TOP_CUSTOMERS]
+    for row in rows:
+        row["margin_percent"] = round(float(row["margin"] / row["revenue"] * 100), 1) if row["revenue"] > 0 else None
+    product_rows = []
+    for product in sorted(products.values(), key=lambda row: row["revenue"], reverse=True):
+        margin = product["revenue"] - product["cost"]
+        product_rows.append({
+            "name": product["name"],
+            "orders": len(product["orders"]),
+            "quantity": float(product["quantity"]),
+            "revenue": product["revenue"],
+            "cost": product["cost"],
+            "margin": margin,
+            "margin_percent": round(float(margin / product["revenue"] * 100), 1) if product["revenue"] > 0 else None,
+        })
     points.sort(key=lambda point: point["revenue"], reverse=True)
 
     def rounded(row: dict) -> dict:
@@ -156,6 +204,9 @@ def sales_overview(queryset=None, months: int = 12, today: datetime.date | None 
         "monthly": [rounded(row) for row in rows],
         "margin_buckets": [rounded(bucket) for bucket in buckets],
         "top_customers": [rounded(row) for row in top],
+        # What each item (by name) sold and earned before order expenses, largest first.
+        "products": [rounded(row) for row in product_rows[:TOP_PRODUCTS]],
+        "products_count": len(product_rows),
         "pipeline": [rounded(row) for row in pipeline.values()],
         "orders": [rounded(point) for point in points[:MAX_ORDER_POINTS]],
         # Currencies without a rate: their amounts were added up unconverted.
