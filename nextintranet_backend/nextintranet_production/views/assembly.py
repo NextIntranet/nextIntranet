@@ -22,6 +22,8 @@ from nextintranet_production.serializers.assembly import (
     ProductionOutputSerializer,
 )
 from nextintranet_production.services import assembly as svc
+from nextintranet_production.services.requests import RequestError, request_missing_run
+from nextintranet_production.services.reservations import ReservationError, reserve_run, unreserve_run
 
 
 def _error(message, code=status.HTTP_409_CONFLICT):
@@ -169,6 +171,29 @@ class AssemblyRunViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
         run.status = "cancelled"
         run.save(update_fields=["status"])
         return self._detail(run)
+
+    @action(detail=True, methods=["post"])
+    def reserve(self, request, pk=None):
+        """Hold the parts of the pending steps in `warehouse`."""
+        run = self.get_object()
+        try:
+            reserve_run(run, request.data.get("warehouse"), request.user)
+        except ReservationError as exc:
+            return _error(exc)
+        return self._detail(run)
+
+    @action(detail=True, methods=["post"])
+    def unreserve(self, request, pk=None):
+        return self._detail(unreserve_run(self.get_object()))
+
+    @action(detail=True, methods=["post"], url_path="request-missing")
+    def request_missing(self, request, pk=None):
+        run = self.get_object()
+        try:
+            created = request_missing_run(run, request.user)
+        except RequestError as exc:
+            return _error(exc)
+        return Response({"requested": len(created), "run": AssemblyRunSerializer(self.get_queryset().get(pk=run.pk)).data})
 
     @action(detail=True, methods=["post"])
     def reopen(self, request, pk=None):

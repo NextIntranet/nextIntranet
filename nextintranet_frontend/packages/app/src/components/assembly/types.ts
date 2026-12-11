@@ -125,6 +125,16 @@ export type ProductionOutput = {
   created_at: string
 }
 
+export type RunMaterial = {
+  component: string
+  component_name: string
+  required: number
+  consumed: number
+  remaining: number
+  available: number
+  missing: number
+}
+
 export type AssemblyRun = {
   id: string
   guide: string
@@ -144,6 +154,9 @@ export type AssemblyRun = {
   started_at: string | null
   finished_at: string | null
   finished_by_name: string | null
+  stock_warehouse: string | null
+  reserved_at: string | null
+  materials: RunMaterial[]
   files: GuideFile[]
   steps: RunStep[]
   outputs: ProductionOutput[]
