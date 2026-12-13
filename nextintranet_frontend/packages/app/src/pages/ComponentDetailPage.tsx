@@ -44,12 +44,8 @@ import {
   Trash2,
   X,
 } from "lucide-react"
-import Select, {
-  type StylesConfig,
-  type SingleValue,
-  type MultiValue,
-} from "react-select"
-import CreatableSelect from "react-select/creatable"
+import type { StylesConfig, SingleValue, MultiValue } from "react-select"
+import Select, { CreatableSelect } from "@/components/ui/react-select"
 
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"

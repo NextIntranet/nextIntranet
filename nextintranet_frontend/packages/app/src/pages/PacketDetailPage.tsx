@@ -5,7 +5,8 @@ import { type ColumnDef, flexRender, getCoreRowModel, useReactTable } from "@tan
 import { apiFetch } from "@nextintranet/core"
 import { Copy, MoreHorizontal, Pencil, Plus, Share2, ShoppingCart, Trash2 } from "lucide-react"
 import { toast } from "sonner"
-import Select, { type SingleValue } from "react-select"
+import type { SingleValue } from "react-select"
+import Select from "@/components/ui/react-select"
 import type { StylesConfig } from "react-select"
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts"
 

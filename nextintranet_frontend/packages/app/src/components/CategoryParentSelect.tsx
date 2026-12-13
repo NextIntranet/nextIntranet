@@ -1,4 +1,5 @@
-import Select, { type StylesConfig, type SingleValue } from "react-select"
+import type { StylesConfig, SingleValue } from "react-select"
+import Select from "@/components/ui/react-select"
 
 interface CategoryNode {
   id: string
@@ -16,11 +17,11 @@ type CategoryOption = {
 const selectStyles: StylesConfig<CategoryOption, false> = {
   control: (base, state) => ({
     ...base,
-    backgroundColor: "hsl(var(--background))",
-    borderColor: state.isFocused ? "hsl(var(--ring))" : "hsl(var(--input))",
-    boxShadow: state.isFocused ? "0 0 0 2px hsl(var(--ring))" : base.boxShadow,
+    backgroundColor: "var(--background)",
+    borderColor: state.isFocused ? "var(--ring)" : "var(--input)",
+    boxShadow: state.isFocused ? "0 0 0 2px var(--ring)" : base.boxShadow,
     ":hover": {
-      borderColor: "hsl(var(--ring))",
+      borderColor: "var(--ring)",
     },
   }),
   menu: (base) => ({
@@ -30,19 +31,19 @@ const selectStyles: StylesConfig<CategoryOption, false> = {
   option: (base, state) => ({
     ...base,
     backgroundColor: state.isSelected
-      ? "hsl(var(--accent))"
+      ? "var(--accent)"
       : state.isFocused
-        ? "hsl(var(--muted))"
+        ? "var(--muted)"
         : "transparent",
-    color: "hsl(var(--foreground))",
+    color: "var(--foreground)",
   }),
   placeholder: (base) => ({
     ...base,
-    color: "hsl(var(--muted-foreground))",
+    color: "var(--muted-foreground)",
   }),
   singleValue: (base) => ({
     ...base,
-    color: "hsl(var(--foreground))",
+    color: "var(--foreground)",
   }),
 }
 

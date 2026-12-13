@@ -1,7 +1,7 @@
 import { useCallback, useRef } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { apiFetch } from "@nextintranet/core"
-import AsyncSelect from "react-select/async"
+import { AsyncSelect } from "@/components/ui/react-select"
 import type { SingleValue, StylesConfig } from "react-select"
 
 type SelectOption = { value: string; label: string }
