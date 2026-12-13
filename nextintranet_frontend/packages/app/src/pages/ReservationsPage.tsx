@@ -18,6 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
+import { PCB_ASSEMBLY_ROOT, bomPath } from "@/lib/productionPaths"
 
 type ReservationSource = {
   type: string
@@ -51,8 +52,8 @@ function ReservationSourcesCell({ sources }: { sources?: ReservationSource[] | n
         if (s.type === "production" && s.bom_id) {
           const path =
             s.product_id != null
-              ? `/production/bom/${s.bom_id}`
-              : `/production`
+              ? bomPath(s.bom_id)
+              : PCB_ASSEMBLY_ROOT
           return (
             <Link
               key={i}

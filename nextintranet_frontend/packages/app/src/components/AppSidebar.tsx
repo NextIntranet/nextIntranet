@@ -37,6 +37,8 @@ import {
 } from "@/components/ui/popover"
 import { SearchModal } from "@/components/SearchModal"
 import { useSalesSettings } from "@/components/sales/useSalesSettings"
+import { useProductionSettings } from "@/components/production/useProductionSettings"
+import { ASSEMBLY_GUIDE_ROOT, PCB_ASSEMBLY_ROOT } from "@/lib/productionPaths"
 import { useRealtimeConnectionState } from "@nextintranet/core"
 import { useHotkeys } from "@/lib/hotkeys"
 import { cn } from "@/lib/utils"
@@ -124,6 +126,9 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const canAccessSales = hasPermission("sales", "read")
   // The module can be switched off for the whole installation in Settings → Sales.
   const showSales = canAccessSales && salesSettings?.enabled === true
+  // Assembly guides can be switched off in Settings → Production.
+  const { data: productionSettings } = useProductionSettings()
+  const showAssemblyGuides = productionSettings?.assembly_guides_enabled === true
 
   const navMain = [
     {
@@ -156,7 +161,8 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       url: "/production",
       icon: Factory,
       items: [
-        { title: "Products", url: "/production" },
+        { title: "PCB assembly", url: PCB_ASSEMBLY_ROOT },
+        ...(showAssemblyGuides ? [{ title: "Assembly guides", url: ASSEMBLY_GUIDE_ROOT }] : []),
       ],
     },
     ...(showSales
@@ -184,6 +190,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         { title: "Service tokens", url: "/settings/service-token" },
         { title: "Software", url: "/settings/software" },
         { title: "Label templates", url: "/settings/label-template" },
+        ...(hasPermission("production", "read") ? [{ title: "Production", url: "/settings#production" }] : []),
         ...(canAccessSales ? [{ title: "Sales", url: "/settings#sales" }] : []),
         { title: "Branding", url: "/settings#branding" },
       ],

@@ -38,6 +38,7 @@ import {
   isDescendantFolder,
   suppliersTooltip,
 } from "@/components/purchase-requests/types"
+import { bomPath } from "@/lib/productionPaths"
 
 interface PaginatedRequests {
   results: PurchaseRequest[]
@@ -867,7 +868,7 @@ export function PurchaseRequestsPage() {
                       </p>
                       {requestDetail.source?.type === "production" && requestDetail.source.bom_id ? (
                         <Link
-                          to={`/production/bom/${requestDetail.source.bom_id}`}
+                          to={bomPath(requestDetail.source.bom_id)}
                           className="text-xs text-primary hover:underline"
                         >
                           Requested from a production BOM →

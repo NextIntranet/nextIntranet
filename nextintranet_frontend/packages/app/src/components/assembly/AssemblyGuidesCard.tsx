@@ -19,6 +19,7 @@ import {
   type AssemblyRun,
   type AssemblyRunListItem,
 } from "./types"
+import { buildPath, guideListPath, guidePath } from "@/lib/productionPaths"
 
 export const GUIDE_TEMPLATE = `Short description of what is being built and what you need at the bench.
 
@@ -53,34 +54,46 @@ export function StatusPill({ status, label }: { status: string; label: string })
   )
 }
 
-/** Product page: Markdown assembly guides and the builds run from them. */
-export function AssemblyGuidesCard({ productId }: { productId: string }) {
+export type ProductOption = { id: string; name: string }
+
+/** Markdown assembly guides and the builds run from them, for one product or for all of them. */
+export function AssemblyGuidesCard({
+  productId,
+  products = [],
+}: {
+  productId?: string | null
+  products?: ProductOption[]
+}) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [showCreate, setShowCreate] = useState(false)
   const [newName, setNewName] = useState("")
+  const [newProduct, setNewProduct] = useState("")
+  const filter = productId ? `?production=${productId}` : ""
+  const showProduct = !productId
+  const createProduct = productId || newProduct
   const [runGuide, setRunGuide] = useState<string | null>(null)
   const [runQty, setRunQty] = useState("1")
   const [runName, setRunName] = useState("")
 
   const { data: guides = [] } = useQuery<AssemblyGuideListItem[]>({
-    queryKey: ["assembly-guides", productId],
-    queryFn: () => apiFetch(`/api/v1/production/assembly-guides/?production=${productId}`),
+    queryKey: ["assembly-guides", productId ?? "all"],
+    queryFn: () => apiFetch(`/api/v1/production/assembly-guides/${filter}`),
   })
   const { data: runs = [] } = useQuery<AssemblyRunListItem[]>({
-    queryKey: ["assembly-runs", productId],
-    queryFn: () => apiFetch(`/api/v1/production/assembly-runs/?production=${productId}`),
+    queryKey: ["assembly-runs", productId ?? "all"],
+    queryFn: () => apiFetch(`/api/v1/production/assembly-runs/${filter}`),
   })
 
   const createGuide = useMutation({
     mutationFn: () =>
       apiFetch<AssemblyGuide>("/api/v1/production/assembly-guides/", {
         method: "POST",
-        body: JSON.stringify({ production: productId, name: newName.trim() || "Assembly guide", content: GUIDE_TEMPLATE }),
+        body: JSON.stringify({ production: createProduct, name: newName.trim() || "Assembly guide", content: GUIDE_TEMPLATE }),
       }),
     onSuccess: (guide) => {
-      queryClient.invalidateQueries({ queryKey: ["assembly-guides", productId] })
-      navigate(`/production/guide/${guide.id}`)
+      queryClient.invalidateQueries({ queryKey: ["assembly-guides"] })
+      navigate(guidePath(guide.id))
     },
     onError: (error) => toast.error(apiErrorMessage(error, "Unable to create the guide.")),
   })
@@ -92,8 +105,8 @@ export function AssemblyGuidesCard({ productId }: { productId: string }) {
         body: JSON.stringify({ qty: Number(runQty) || 1, name: runName }),
       }),
     onSuccess: (run) => {
-      queryClient.invalidateQueries({ queryKey: ["assembly-runs", productId] })
-      navigate(`/production/run/${run.id}`)
+      queryClient.invalidateQueries({ queryKey: ["assembly-runs"] })
+      navigate(buildPath(run.id))
     },
     onError: (error) => toast.error(apiErrorMessage(error, "Unable to start the build.")),
   })
@@ -125,14 +138,29 @@ export function AssemblyGuidesCard({ productId }: { productId: string }) {
         </p>
         {showCreate ? (
           <div className="flex flex-wrap gap-2 rounded-md border border-border/60 p-3">
+            {!productId ? (
+              <select
+                value={newProduct}
+                onChange={(event) => setNewProduct(event.target.value)}
+                className="h-9 min-w-[220px] rounded-md border border-input bg-background px-2 text-sm"
+                aria-label="Product"
+              >
+                <option value="">Select product</option>
+                {products.map((product) => (
+                  <option key={product.id} value={product.id}>
+                    {product.name}
+                  </option>
+                ))}
+              </select>
+            ) : null}
             <Input
               className="max-w-sm"
               placeholder="Guide name"
               value={newName}
               onChange={(event) => setNewName(event.target.value)}
-              onKeyDown={(event) => event.key === "Enter" && createGuide.mutate()}
+              onKeyDown={(event) => event.key === "Enter" && createProduct && createGuide.mutate()}
             />
-            <Button onClick={() => createGuide.mutate()} disabled={createGuide.isPending}>
+            <Button onClick={() => createGuide.mutate()} disabled={createGuide.isPending || !createProduct}>
               Create guide
             </Button>
           </div>
@@ -146,6 +174,7 @@ export function AssemblyGuidesCard({ productId }: { productId: string }) {
               <TableHeader className="bg-muted/60">
                 <TableRow>
                   <TableHead>Guide</TableHead>
+                  {showProduct ? <TableHead>Product</TableHead> : null}
                   <TableHead>Version</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Builds</TableHead>
@@ -156,10 +185,17 @@ export function AssemblyGuidesCard({ productId }: { productId: string }) {
                 {guides.map((guide) => (
                   <TableRow key={guide.id}>
                     <TableCell>
-                      <Link to={`/production/guide/${guide.id}`} className="font-medium text-primary hover:underline">
+                      <Link to={guidePath(guide.id)} className="font-medium text-primary hover:underline">
                         {guide.name}
                       </Link>
                     </TableCell>
+                    {showProduct ? (
+                      <TableCell>
+                        <Link to={guideListPath(guide.production)} className="hover:underline">
+                          {guide.production_name}
+                        </Link>
+                      </TableCell>
+                    ) : null}
                     <TableCell>{guide.version || "-"}</TableCell>
                     <TableCell>
                       <StatusPill status={guide.status} label={GUIDE_STATUS_LABEL[guide.status]} />
@@ -221,6 +257,7 @@ export function AssemblyGuidesCard({ productId }: { productId: string }) {
                 <TableHeader className="bg-muted/60">
                   <TableRow>
                     <TableHead>Build</TableHead>
+                    {showProduct ? <TableHead>Product</TableHead> : null}
                     <TableHead>Guide</TableHead>
                     <TableHead>Qty</TableHead>
                     <TableHead>Progress</TableHead>
@@ -234,10 +271,11 @@ export function AssemblyGuidesCard({ productId }: { productId: string }) {
                     return (
                       <TableRow key={run.id}>
                         <TableCell>
-                          <Link to={`/production/run/${run.id}`} className="font-medium text-primary hover:underline">
+                          <Link to={buildPath(run.id)} className="font-medium text-primary hover:underline">
                             {run.name}
                           </Link>
                         </TableCell>
+                        {showProduct ? <TableCell>{run.production_name}</TableCell> : null}
                         <TableCell>{run.guide_name}</TableCell>
                         <TableCell>{run.qty}</TableCell>
                         <TableCell>

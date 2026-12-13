@@ -34,6 +34,7 @@ import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { cn } from "@/lib/utils"
+import { guideListPath, guidePath } from "@/lib/productionPaths"
 
 type Draft = Pick<AssemblyGuide, "name" | "version" | "description" | "content" | "status" | "output_component">
 
@@ -109,7 +110,7 @@ export function AssemblyGuidePage() {
       }),
     onSuccess: (saved) => {
       queryClient.setQueryData(guideKey, saved)
-      queryClient.invalidateQueries({ queryKey: ["assembly-guides", saved.production] })
+      queryClient.invalidateQueries({ queryKey: ["assembly-guides"] })
       setDirty(false)
       toast.success("Guide saved.")
     },
@@ -137,8 +138,8 @@ export function AssemblyGuidePage() {
   const duplicate = useMutation({
     mutationFn: () => apiFetch<AssemblyGuide>(`/api/v1/production/assembly-guides/${guideId}/duplicate/`, { method: "POST" }),
     onSuccess: (copy) => {
-      queryClient.invalidateQueries({ queryKey: ["assembly-guides", copy.production] })
-      navigate(`/production/guide/${copy.id}`)
+      queryClient.invalidateQueries({ queryKey: ["assembly-guides"] })
+      navigate(guidePath(copy.id))
       toast.success("Guide duplicated.")
     },
     onError: (error) => toast.error(apiErrorMessage(error, "Unable to duplicate the guide.")),
@@ -147,8 +148,8 @@ export function AssemblyGuidePage() {
   const remove = useMutation({
     mutationFn: () => apiFetch(`/api/v1/production/assembly-guides/${guideId}/`, { method: "DELETE" }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["assembly-guides", guide?.production] })
-      navigate(`/production/${guide?.production}`)
+      queryClient.invalidateQueries({ queryKey: ["assembly-guides"] })
+      navigate(guideListPath(guide?.production))
       toast.success("Guide deleted.")
     },
     onError: (error) => toast.error(apiErrorMessage(error, "Unable to delete the guide.")),
@@ -234,11 +235,11 @@ export function AssemblyGuidePage() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Link
-          to={`/production/${guide.production}`}
+          to={guideListPath(guide.production)}
           className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
         >
           <ArrowLeft className="h-4 w-4" />
-          {guide.production_name}
+          Assembly guides · {guide.production_name}
         </Link>
         <div className="flex flex-wrap items-center gap-2">
           <StatusPill status={draft.status} label={GUIDE_STATUS_LABEL[draft.status]} />

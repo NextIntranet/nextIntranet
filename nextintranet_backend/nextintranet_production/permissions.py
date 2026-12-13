@@ -1,3 +1,4 @@
+from rest_framework.permissions import BasePermission
 from nextintranet_backend.models.userAccessPermission import UserAccessPermission
 
 PRODUCTION_AREA = 'production'
@@ -14,3 +15,25 @@ def is_production_admin(user) -> bool:
     return UserAccessPermission.objects.filter(
         user=user, area=PRODUCTION_AREA, level=UserAccessPermission.LEVEL_ADMIN
     ).exists()
+
+
+ASSEMBLY_GUIDES_DISABLED_MESSAGE = (
+    "Assembly guides are turned off. An administrator can turn them on in Settings → Production."
+)
+
+
+def assembly_guides_enabled() -> bool:
+    """Whether Markdown assembly guides and their builds are switched on for this installation."""
+    from .models import ProductionSettings
+
+    settings = ProductionSettings.objects.first()
+    return settings.assembly_guides_enabled if settings else True
+
+
+class AssemblyGuidesEnabled(BasePermission):
+    """Closes the assembly guide and build endpoints while the feature is turned off."""
+
+    message = ASSEMBLY_GUIDES_DISABLED_MESSAGE
+
+    def has_permission(self, request, view) -> bool:
+        return assembly_guides_enabled()

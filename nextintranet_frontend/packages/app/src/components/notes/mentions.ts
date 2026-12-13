@@ -2,6 +2,8 @@
  * Mention syntax shared with the backend (`nextintranet_backend/services/mentions.py`):
  *   [@Jan Novák](mention:user/42)   [#ESP32](mention:component/<uuid>)   [[packet:<uuid>]]
  */
+import { bomPath, productPath } from "@/lib/productionPaths"
+
 export type MentionKind = "user" | "component" | "packet" | "location" | "production" | "template" | "purchase"
 
 const MENTION_HREF_RE = /^mention:([a-z_]+)\/([A-Za-z0-9_-]+)$/
@@ -27,7 +29,7 @@ export const MENTION_ROUTES: Partial<Record<MentionKind, (id: string) => string>
   component: (id) => `/store/component/${id}`,
   packet: (id) => `/store/packet/${id}`,
   location: (id) => `/store/location/${id}`,
-  production: (id) => `/production/${id}`,
-  template: (id) => `/production/bom/${id}`,
+  production: (id) => productPath(id),
+  template: (id) => bomPath(id),
   purchase: (id) => `/store/purchase/${id}`,
 }

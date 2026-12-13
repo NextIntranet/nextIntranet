@@ -35,6 +35,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
+import { guideListPath, guidePath } from "@/lib/productionPaths"
 
 type PacketOption = {
   id: string
@@ -390,7 +391,7 @@ export function AssemblyRunPage() {
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: runKey })
-    if (run) queryClient.invalidateQueries({ queryKey: ["assembly-runs", run.production] })
+    if (run) queryClient.invalidateQueries({ queryKey: ["assembly-runs"] })
   }
 
   const updateRun = useMutation({
@@ -421,8 +422,8 @@ export function AssemblyRunPage() {
   const removeRun = useMutation({
     mutationFn: () => apiFetch(`/api/v1/production/assembly-runs/${runId}/`, { method: "DELETE" }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["assembly-runs", run?.production] })
-      navigate(`/production/${run?.production}`)
+      queryClient.invalidateQueries({ queryKey: ["assembly-runs"] })
+      navigate(guideListPath(run?.production))
     },
     onError: (error) => toast.error(apiErrorMessage(error, "Unable to delete the build.")),
   })
@@ -447,11 +448,11 @@ export function AssemblyRunPage() {
     <div className="mx-auto max-w-5xl space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Link
-          to={`/production/${run.production}`}
+          to={guideListPath(run.production)}
           className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
         >
           <ArrowLeft className="h-4 w-4" />
-          {run.production_name}
+          Assembly guides · {run.production_name}
         </Link>
         <div className="flex flex-wrap gap-2">
           <Button
@@ -529,7 +530,7 @@ export function AssemblyRunPage() {
           </div>
           <p className="text-sm text-muted-foreground">
             Guide{" "}
-            <Link to={`/production/guide/${run.guide}`} className="text-primary hover:underline">
+            <Link to={guidePath(run.guide)} className="text-primary hover:underline">
               {run.guide_name}
             </Link>
             {run.guide_version ? ` ${run.guide_version}` : ""} (as it was when the build started)

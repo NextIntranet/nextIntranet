@@ -791,6 +791,10 @@ class ProductionViewSet(viewsets.ModelViewSet):
         if search:
             queryset = queryset.filter(name__icontains=search)
 
+        kind = self.request.query_params.get("kind")
+        if kind:
+            queryset = queryset.filter(kind=kind)
+
         return queryset.order_by("-created_at")
 
     @action(detail=False, methods=["get"], url_path="used-in")
@@ -844,6 +848,11 @@ class ProductionViewSet(viewsets.ModelViewSet):
         if production.realizations.exists():
             return Response(
                 {"error": "Production has realizations and cannot be deleted."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        if production.assembly_guides.exists() or production.outputs.exists():
+            return Response(
+                {"error": "This product has assembly guides or finished units and cannot be deleted."},
                 status=status.HTTP_409_CONFLICT,
             )
         return super().destroy(request, *args, **kwargs)

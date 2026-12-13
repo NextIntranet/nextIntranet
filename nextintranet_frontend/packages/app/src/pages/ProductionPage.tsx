@@ -67,9 +67,8 @@ import { PacketSelectSheet, type PacketLineProgress, type PacketSelectItem } fro
 import { ScanActionDialog, type ScanActionTarget } from "@/components/ScanActionDialog"
 import { Input } from "@/components/ui/input"
 import { ProductionTree } from "@/components/production/ProductionTree"
-import { AssemblyGuidesCard } from "@/components/assembly/AssemblyGuidesCard"
+import { ProductFormCard } from "@/components/production/ProductFormCard"
 import { SeriesOutputPanel } from "@/components/assembly/ProductOutputPanel"
-import { ComponentAsyncSelect } from "@/components/ComponentAsyncSelect"
 import { ExportPdfButton } from "@/components/production/ExportPdfButton"
 import { ProductionOverviewTab, bomSummaryQueryKey } from "@/components/production/ProductionOverviewTab"
 import { hasAreaLevel, useMe } from "@/hooks/useMe"
@@ -94,6 +93,7 @@ import { cn } from "@/lib/utils"
 import { isScanSoundMuted, playScanSound, setScanSoundMuted } from "@/lib/scanSound"
 import { toSameOriginS3Url } from "@/lib/s3"
 import type { ScanSourceContext } from "@/lib/resolveScannedIdentifier"
+import { PCB_ASSEMBLY_ROOT, bomPath, guideListPath, productPath } from "@/lib/productionPaths"
 
 type Paginated<T> = {
   results: T[]
@@ -251,6 +251,7 @@ type BomItem = {
 
 type ProductDetail = {
   id: string
+  kind?: "pcb" | "assembly"
   name: string
   description?: string | null
   folder?: string | null
@@ -1115,7 +1116,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
   const goToTab = useCallback(
     (next: TabKey, options?: { replace?: boolean }) => {
       if (!bomId) return
-      navigate(`/production/bom/${bomId}/${next}`, { replace: options?.replace })
+      navigate(bomPath(bomId, next), { replace: options?.replace })
     },
     [bomId, navigate],
   )
@@ -1185,8 +1186,9 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
   })
 
   const { data: productsRaw, isLoading: productsLoading } = useQuery<ProductListItem[] | Paginated<ProductListItem>>({
-    queryKey: ["production-products"],
-    queryFn: () => apiFetch<ProductListItem[] | Paginated<ProductListItem>>("/api/v1/production/productions/?page_size=1000"),
+    queryKey: ["production-products", "pcb"],
+    queryFn: () =>
+      apiFetch<ProductListItem[] | Paginated<ProductListItem>>("/api/v1/production/productions/?page_size=1000&kind=pcb"),
   })
 
   const products = unwrap(productsRaw)
@@ -1204,7 +1206,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
     if (!isBomView && !routeProductId && products.length > 0) {
       const lastProductId = readLastProductId()
       const target = products.find((product) => product.id === lastProductId) ?? products[0]
-      navigate(`/production/${target.id}`, { replace: true })
+      navigate(productPath(target.id), { replace: true })
     }
   }, [isBomView, routeProductId, products, navigate])
 
@@ -1238,6 +1240,11 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
     queryFn: () => apiFetch<ProductDetail>(`/api/v1/production/productions/${productId}/`),
     enabled: !!productId,
   })
+
+  // Products built from assembly guides have their own page.
+  useEffect(() => {
+    if (productDetail?.kind === "assembly") navigate(guideListPath(productDetail.id), { replace: true })
+  }, [navigate, productDetail?.id, productDetail?.kind])
 
   const seriesTree = useMemo(() => buildSeriesTree(productDetail?.templates || []), [productDetail?.templates])
 
@@ -1385,20 +1392,6 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
     }
   }, [activeTab, goToTab, isTemplateSeries])
 
-  const updateProductMutation = useMutation({
-    mutationFn: (payload: Partial<ProductDetail>) =>
-      apiFetch(`/api/v1/production/productions/${productId}/`, {
-        method: "PATCH",
-        body: JSON.stringify(payload),
-      }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["production-products"] })
-      queryClient.invalidateQueries({ queryKey: ["production-product", productId] })
-      toast.success("Product updated.")
-    },
-    onError: () => toast.error("Failed to update product."),
-  })
-
   const createProductMutation = useMutation({
     mutationFn: () =>
       apiFetch<ProductDetail>("/api/v1/production/productions/", {
@@ -1415,7 +1408,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
       setNewProductName("")
       setNewProductDescription("")
       toast.success("Production created.")
-      navigate(`/production/${created.id}`)
+      navigate(productPath(created.id))
     },
     onError: () => toast.error("Failed to create production."),
   })
@@ -1458,7 +1451,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
       setNewBomQty("1")
       setNewBomDate("")
       toast.success("BOM created.")
-      navigate(`/production/bom/${created.id}`)
+      navigate(bomPath(created.id))
     },
     onError: () => toast.error("Failed to create BOM."),
   })
@@ -1475,7 +1468,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
         sourceBom?.series_kind === "template" ? "Working series created from template." : "BOM duplicated.",
       )
       if (productId) {
-        navigate(`/production/bom/${created.id}`)
+        navigate(bomPath(created.id))
       }
     },
     onError: () => toast.error("Failed to duplicate BOM."),
@@ -1629,7 +1622,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
       queryClient.invalidateQueries({ queryKey: ["production-product", productId] })
       if (response?.working_copy_id) {
         toast.success("Template series created. Opening working series.")
-        navigate(`/production/bom/${response.working_copy_id}`)
+        navigate(bomPath(response.working_copy_id))
         return
       }
       toast.success("Netlist imported into template series.")
@@ -1921,7 +1914,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
       queryClient.invalidateQueries({ queryKey: ["production-products"] })
       toast.success("Production deleted.")
       if (productId === deletedId) {
-        navigate("/production")
+        navigate(PCB_ASSEMBLY_ROOT)
       }
     },
     onError: (error) => {
@@ -3111,7 +3104,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
         </TableCell>
         <TableCell className="align-top">
           <div className="flex flex-wrap justify-end gap-2">
-            <Button variant="outline" size="sm" onClick={() => navigate(`/production/bom/${bom.id}`)}>
+            <Button variant="outline" size="sm" onClick={() => navigate(bomPath(bom.id))}>
               Open
             </Button>
             <Button variant="outline" size="sm" onClick={() => duplicateBomMutation.mutate(bom.id)}>
@@ -3153,7 +3146,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
         <div>
           {isBomView && productId ? (
             <Link
-              to={`/production/${productId}`}
+              to={productPath(productId)}
               className="mb-1 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
@@ -3328,7 +3321,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                   onToggleExpand={toggleFolderExpand}
                   productionsByFolder={productsByFolder}
                   blockedDropFolderIds={blockedDropFolderIds}
-                  onNavigateProduction={(id) => navigate(`/production/${id}`)}
+                  onNavigateProduction={(id) => navigate(productPath(id))}
                   onRenameFolder={handleRenameFolder}
                   onDeleteFolder={handleDeleteFolder}
                   onRenameProduction={handleRenameProduction}
@@ -3367,79 +3360,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
             <>
               {!isBomView ? (
                 <>
-                  <Card>
-                    <CardHeader>
-                      <CardTitle className="text-lg">Product</CardTitle>
-                    </CardHeader>
-                    <CardContent className="grid gap-3 sm:grid-cols-[1fr_auto]">
-                      <div className="space-y-2">
-                        <label className="text-sm font-medium text-foreground">Name</label>
-                        <Input
-                          value={productDetail.name}
-                          onChange={(event) =>
-                            queryClient.setQueryData<ProductDetail>(["production-product", productId], {
-                              ...productDetail,
-                              name: event.target.value,
-                            })
-                          }
-                        />
-                        <label className="text-sm font-medium text-foreground">Description</label>
-                        <textarea
-                          className="min-h-[90px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                          value={productDetail.description || ""}
-                          onChange={(event) =>
-                            queryClient.setQueryData<ProductDetail>(["production-product", productId], {
-                              ...productDetail,
-                              description: event.target.value,
-                            })
-                          }
-                        />
-                        <label className="text-sm font-medium text-foreground">Warehouse item (finished product)</label>
-                        <ComponentAsyncSelect
-                          value={productDetail.component_reference || null}
-                          onChange={(id) =>
-                            updateProductMutation.mutate({ component_reference: id || null })
-                          }
-                          placeholder="Item that finished products are booked as"
-                        />
-                        <p className="text-xs text-muted-foreground">
-                          Finished boards and assembled products go into the warehouse as this item.
-                        </p>
-                        <label className="text-sm font-medium text-foreground">Labour cost per unit</label>
-                        <Input
-                          type="number"
-                          min={0}
-                          step="any"
-                          className="max-w-[200px]"
-                          placeholder="Not set"
-                          value={productDetail.labour_cost ?? ""}
-                          onChange={(event) =>
-                            queryClient.setQueryData<ProductDetail>(["production-product", productId], {
-                              ...productDetail,
-                              labour_cost: event.target.value === "" ? null : Number(event.target.value),
-                            })
-                          }
-                        />
-                        <p className="text-xs text-muted-foreground">
-                          Added to the material cost of each finished unit booked into the warehouse. Leave empty for material only.
-                        </p>
-                      </div>
-                      <div className="flex items-start">
-                        <Button
-                          onClick={() =>
-                            updateProductMutation.mutate({
-                              name: productDetail.name,
-                              description: productDetail.description || "",
-                              labour_cost: productDetail.labour_cost ?? null,
-                            })
-                          }
-                          disabled={updateProductMutation.isPending}
-                        >
-                          Save product
-                        </Button>
-                      </div>
-                    </CardContent>
-                  </Card>
+                  <ProductFormCard product={productDetail} />
 
                   <Card>
                     <CardHeader className="flex flex-row items-center justify-between">
@@ -3510,8 +3431,6 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                       )}
                     </CardContent>
                   </Card>
-
-                  <AssemblyGuidesCard productId={productDetail.id} />
                 </>
               ) : null}
 

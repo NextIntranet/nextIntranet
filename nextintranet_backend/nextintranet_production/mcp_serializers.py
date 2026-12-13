@@ -12,7 +12,7 @@ class MCPProductionListSerializer(serializers.ModelSerializer):
     class Meta:
         model = Production
         fields = [
-            "id", "name", "description", "folder_id", "folder_name",
+            "id", "kind", "name", "description", "folder_id", "folder_name",
             "link", "component_reference_id", "boms_count",
         ]
 

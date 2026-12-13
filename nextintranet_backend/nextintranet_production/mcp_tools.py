@@ -1,6 +1,7 @@
 from django.db import transaction
 from django.utils import timezone
 from mcp_server import MCPToolset
+from rest_framework.exceptions import PermissionDenied
 
 from nextintranet_warehouse.models.component import Component
 from nextintranet_warehouse.mcp_tools import _mcp_service_token, _require_read, _require_write
@@ -54,12 +55,13 @@ def _ensure_bom_editable(template: Template):
 class ProductionReadToolset(MCPToolset):
     """Read-only tools for production BOM data access."""
 
-    def list_productions(self, query: str = "", folder_id: str = "", limit: int = 50) -> list[dict]:
+    def list_productions(self, query: str = "", folder_id: str = "", limit: int = 50, kind: str = "") -> list[dict]:
         """List production projects (products/types of manufacturing).
 
         Args:
             query: Optional text search across name.
             folder_id: Optional UUID to filter by production folder.
+            kind: Optional "pcb" (PCB assembly with BOM series) or "assembly" (built from assembly guides).
             limit: Maximum number of results (default 50, max 200).
         """
         _require_read(self.request)
@@ -69,6 +71,8 @@ class ProductionReadToolset(MCPToolset):
             qs = qs.filter(name__icontains=query)
         if folder_id:
             qs = qs.filter(folder_id=folder_id)
+        if kind:
+            qs = qs.filter(kind=kind)
 
         row_limit = _clamp_list_limit(limit, default=50, maximum=200)
         return MCPProductionListSerializer(qs.order_by("name")[:row_limit], many=True).data
@@ -523,6 +527,13 @@ class ProductionWriteToolset(MCPToolset):
         }
 
 
+def _require_assembly_guides():
+    from nextintranet_production.permissions import ASSEMBLY_GUIDES_DISABLED_MESSAGE, assembly_guides_enabled
+
+    if not assembly_guides_enabled():
+        raise PermissionDenied(ASSEMBLY_GUIDES_DISABLED_MESSAGE)
+
+
 class AssemblyReadToolset(MCPToolset):
     """Read tools for Markdown assembly guides (general, non-PCB production)."""
 
@@ -533,6 +544,7 @@ class AssemblyReadToolset(MCPToolset):
             production_id: Optional UUID of the production (product).
         """
         _require_read(self.request)
+        _require_assembly_guides()
         from nextintranet_production.models import AssemblyGuide
 
         qs = AssemblyGuide.objects.select_related("production")
@@ -562,6 +574,7 @@ class AssemblyReadToolset(MCPToolset):
             qty: Number of units for the material totals (default 1).
         """
         _require_read(self.request)
+        _require_assembly_guides()
         from nextintranet_production.models import AssemblyGuide
         from nextintranet_production.services.assembly import guide_preview
 
@@ -607,6 +620,7 @@ class AssemblyWriteToolset(MCPToolset):
             status: Optional status: draft, active or archived.
         """
         _require_write(self.request)
+        _require_assembly_guides()
         from nextintranet_production.models import AssemblyGuide
         from nextintranet_production.services.assembly import guide_preview
 
@@ -615,7 +629,10 @@ class AssemblyWriteToolset(MCPToolset):
         if guide_id:
             guide = AssemblyGuide.objects.get(id=guide_id, production_id=production_id)
         else:
-            guide = AssemblyGuide(production=Production.objects.get(id=production_id))
+            production = Production.objects.get(id=production_id)
+            if production.kind != Production.KIND_ASSEMBLY:
+                raise ValueError("Assembly guides belong to assembly guide products only; this one is a PCB assembly product.")
+            guide = AssemblyGuide(production=production)
         guide.name = name.strip()[:255] or guide.name or "Assembly guide"
         guide.content = content or ""
         if version:

@@ -5,12 +5,24 @@ description: Step-by-step build instructions in Markdown with warehouse parts, p
 
 # Assembly guides
 
-Besides PCB series (BOMs), a product can have **assembly guides**: build instructions for
-anything that is put together by hand — a 3D printed enclosure, a cable harness, a
-mechanical jig. A guide is a Markdown document; every build made from it is tracked step by
-step, takes its parts out of the warehouse and ends with the finished product in stock.
+**Assembly guides** are build instructions for anything that is put together by hand — a 3D
+printed enclosure, a cable harness, a mechanical jig. A guide is a Markdown document; every
+build made from it is tracked step by step, takes its parts out of the warehouse and ends with
+the finished product in stock.
 
-Guides live on the product page (`/production/<product>`), in the **Assembly guides** card.
+Guides have their own page, **Productions → Assembly guides** (`/production/assembly-guide`),
+with their own list of products, separate from **PCB assembly** (`/production/pcb-assembly`).
+Every product is one or the other: a PCB assembly product has BOM series, an assembly guide
+product has guides. A board is not a product of the assembly — it is built in PCB assembly,
+booked into the warehouse as its warehouse item and used in a guide as an ordinary part.
+
+On the page, create a product in the **Products** list, set the warehouse item finished units
+are booked as and the labour cost, and write its guides. **All products** shows every guide
+and build. A product with guides or finished units cannot be deleted.
+
+Assembly guides can be turned off for the whole installation in **Settings → Production**
+(production admin only). The page, its API and its MCP tools are then unavailable;
+nothing is deleted and PCB assembly is not affected.
 
 ## Writing a guide
 

@@ -401,7 +401,11 @@ class SearchApiView(APIView):
             'id': str(production.id),
             'label': production.name,
             'subtitle': subtitle,
-            'route': f'/production/{production.id}',
+            'route': (
+                f'/production/assembly-guide?product={production.id}'
+                if production.kind == 'assembly'
+                else f'/production/pcb-assembly/{production.id}'
+            ),
         }
 
     def build_purchase_result(self, purchase):

@@ -32,7 +32,26 @@ class Production(NIModel):
     """
     Výrobní projekt (produkt/typ výroby).
     Každá production obsahuje několik šablon a realizací.
+
+    `kind` keeps PCB assembly (BOM series) and products built from assembly guides apart:
+    a board is booked into the warehouse and used as a part of an assembled product.
     """
+
+    KIND_PCB = 'pcb'
+    KIND_ASSEMBLY = 'assembly'
+    KIND_CHOICES = [
+        (KIND_PCB, _('PCB assembly')),
+        (KIND_ASSEMBLY, _('Assembly guide')),
+    ]
+
+    kind = models.CharField(
+        max_length=16,
+        choices=KIND_CHOICES,
+        default=KIND_PCB,
+        db_index=True,
+        verbose_name=_('Kind'),
+        help_text=_('PCB assembly products have BOM series; assembly guide products have Markdown guides.'),
+    )
     name = models.CharField(
         max_length=255,
         verbose_name=_('Name'),
@@ -49,6 +68,8 @@ class Production(NIModel):
     folder = models.ForeignKey(
         'ProductionFolder',
         on_delete=models.CASCADE,
+        null=True,
+        blank=True,
         related_name='productions',
         verbose_name=_('Folder'),
         help_text=_('Složka, ve které je production uložena')

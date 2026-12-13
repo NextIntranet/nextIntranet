@@ -31,6 +31,7 @@ export type AssemblyGuide = {
 export type AssemblyGuideListItem = {
   id: string
   production: string
+  production_name: string
   name: string
   version: string
   description: string
@@ -168,6 +169,7 @@ export type AssemblyRunListItem = {
   guide: string
   guide_name: string
   production: string
+  production_name: string
   name: string
   qty: number
   status: RunStatus

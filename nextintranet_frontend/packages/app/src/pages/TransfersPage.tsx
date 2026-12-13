@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { cn } from "@/lib/utils"
+import { bomPath } from "@/lib/productionPaths"
 
 type TransferStatus = "open" | "done" | "cancelled"
 
@@ -137,7 +138,7 @@ export function TransfersPage() {
                     <span className="block">{transfer.requested_by_name || "-"}</span>
                     <span className="block">{new Date(transfer.created_at).toLocaleDateString()}</span>
                     {transfer.source?.type === "production" && transfer.source.bom_id ? (
-                      <Link to={`/production/bom/${transfer.source.bom_id}`} className="text-primary hover:underline">
+                      <Link to={bomPath(transfer.source.bom_id)} className="text-primary hover:underline">
                         From BOM →
                       </Link>
                     ) : null}

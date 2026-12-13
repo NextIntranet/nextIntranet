@@ -58,7 +58,9 @@ class AssemblyTestBase(TestCase):
         self.insert_packet = self._stock(self.insert, 50, 2.0)
 
         folder = ProductionFolder.objects.create(name="Folder")
-        self.product = Production.objects.create(name="Box", folder=folder, component_reference=self.box)
+        self.product = Production.objects.create(
+            name="Box", kind="assembly", folder=folder, component_reference=self.box
+        )
         self.guide = AssemblyGuide.objects.create(
             production=self.product,
             name="Box assembly",
@@ -282,3 +284,58 @@ class LabourCostTests(AssemblyTestBase):
         self.assertEqual(
             sorted(ProductionOutput.objects.values_list("unit_price", flat=True), key=lambda v: v or 0), [None, 150]
         )
+
+
+class AssemblyGuidesSwitchTests(AssemblyTestBase):
+    def test_turning_guides_off_closes_their_api_but_not_outputs(self):
+        self.user.is_superuser = True
+        self.user.save(update_fields=["is_superuser"])
+        url = "/api/v1/production/settings/"
+        self.assertTrue(self.client.get(url).data["assembly_guides_enabled"])
+        response = self.client.patch(url, {"assembly_guides_enabled": False}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(response.data["assembly_guides_enabled"])
+
+        self.assertEqual(self.client.get("/api/v1/production/assembly-guides/").status_code, 403)
+        self.assertEqual(self.client.get("/api/v1/production/assembly-runs/").status_code, 403)
+        self.assertEqual(self.client.get("/api/v1/production/outputs/").status_code, 200)
+
+        self.client.patch(url, {"assembly_guides_enabled": True}, format="json")
+        self.assertEqual(self.client.get("/api/v1/production/assembly-guides/").status_code, 200)
+
+    def test_only_production_admin_may_switch(self):
+        user = get_user_model().objects.create_user(username="plain", password="x")
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(user).access_token}")
+        self.assertFalse(client.get("/api/v1/production/settings/").data["can_manage"])
+        response = client.patch("/api/v1/production/settings/", {"assembly_guides_enabled": False}, format="json")
+        self.assertEqual(response.status_code, 403)
+
+
+class ProductionKindTests(AssemblyTestBase):
+    def test_guides_and_boms_stay_on_their_own_kind_of_product(self):
+        board = Production.objects.create(name="Board", folder=self.product.folder)
+        response = self.client.post(
+            "/api/v1/production/assembly-guides/", {"production": str(board.id), "name": "X"}, format="json"
+        )
+        self.assertEqual(response.status_code, 400)
+        response = self.client.post(
+            "/api/v1/production/templates/", {"production": str(self.product.id), "name": "S1"}, format="json"
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_assembly_product_needs_no_folder_and_lists_apart(self):
+        response = self.client.post("/api/v1/production/productions/", {"kind": "assembly", "name": "Jig"}, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        response = self.client.post("/api/v1/production/productions/", {"name": "Board"}, format="json")
+        self.assertEqual(response.status_code, 400)
+        names = {p["name"] for p in self._rows(self.client.get("/api/v1/production/productions/?kind=assembly").data)}
+        self.assertEqual(names, {"Box", "Jig"})
+
+    def test_product_with_guides_cannot_be_deleted(self):
+        response = self.client.delete(f"/api/v1/production/productions/{self.product.id}/")
+        self.assertEqual(response.status_code, 409)
+
+    @staticmethod
+    def _rows(data):
+        return data["results"] if isinstance(data, dict) else data

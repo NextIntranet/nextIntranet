@@ -118,6 +118,11 @@ class StockWarehouseMixin(serializers.Serializer):
     def get_stock_warehouse_name(self, obj):
         return obj.stock_warehouse.full_path if obj.stock_warehouse_id else None
 
+    def validate_production(self, value):
+        if value is not None and value.kind != Production.KIND_PCB:
+            raise serializers.ValidationError('BOM series belong to PCB assembly products only.')
+        return value
+
     def validate_stock_warehouse(self, value):
         if value is not None and not value.is_warehouse:
             raise serializers.ValidationError(f"Location '{value.full_path}' is not a warehouse.")
@@ -263,7 +268,7 @@ class ProductionSerializer(serializers.ModelSerializer):
     """Serializer pro Production s detaily"""
     templates = TemplateListSerializer(many=True, read_only=True)
     realizations = RealizationListSerializer(many=True, read_only=True)
-    folder_name = serializers.CharField(source='folder.name', read_only=True)
+    folder_name = serializers.CharField(source='folder.name', read_only=True, default=None)
     component_reference_detail = ComponentSerializer(source='component_reference', read_only=True)
     templates_count = serializers.SerializerMethodField()
     realizations_count = serializers.SerializerMethodField()
@@ -272,7 +277,7 @@ class ProductionSerializer(serializers.ModelSerializer):
     class Meta:
         model = Production
         fields = [
-            'id', 'name', 'description', 'folder', 'folder_name',
+            'id', 'kind', 'name', 'description', 'folder', 'folder_name',
             'link', 'component_reference', 'component_reference_detail', 'component_reference_name', 'labour_cost',
             'templates', 'templates_count', 'realizations', 'realizations_count',
             'created_at'
@@ -284,18 +289,31 @@ class ProductionSerializer(serializers.ModelSerializer):
     def get_realizations_count(self, obj):
         return obj.realizations.count()
 
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        kind = attrs.get('kind', getattr(self.instance, 'kind', Production.KIND_PCB))
+        folder = attrs.get('folder', getattr(self.instance, 'folder', None))
+        if kind == Production.KIND_PCB and folder is None:
+            raise serializers.ValidationError({'folder': 'A PCB assembly product needs a folder.'})
+        if self.instance and 'kind' in attrs and attrs['kind'] != self.instance.kind:
+            if attrs['kind'] == Production.KIND_ASSEMBLY and self.instance.templates.exists():
+                raise serializers.ValidationError({'kind': 'This product has BOM series, so it stays a PCB assembly product.'})
+            if attrs['kind'] == Production.KIND_PCB and self.instance.assembly_guides.exists():
+                raise serializers.ValidationError({'kind': 'This product has assembly guides, so it stays an assembly guide product.'})
+        return attrs
+
 
 class ProductionListSerializer(serializers.ModelSerializer):
     """Jednoduchý serializer pro seznam productions"""
-    folder_name = serializers.CharField(source='folder.name', read_only=True)
-    folder_path = serializers.CharField(source='folder.full_path', read_only=True)
+    folder_name = serializers.CharField(source='folder.name', read_only=True, default=None)
+    folder_path = serializers.CharField(source='folder.full_path', read_only=True, default=None)
     templates_count = serializers.SerializerMethodField()
     realizations_count = serializers.SerializerMethodField()
     
     class Meta:
         model = Production
         fields = [
-            'id', 'name', 'description', 'folder', 'folder_name', 'folder_path',
+            'id', 'kind', 'name', 'description', 'folder', 'folder_name', 'folder_path',
             'link', 'component_reference', 'templates_count', 'realizations_count',
             'created_at'
         ]

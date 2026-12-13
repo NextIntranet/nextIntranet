@@ -60,12 +60,13 @@ class AssemblyGuideFileSerializer(serializers.ModelSerializer):
 
 class AssemblyGuideListSerializer(serializers.ModelSerializer):
     runs_count = serializers.IntegerField(read_only=True, default=0)
+    production_name = serializers.CharField(source='production.name', read_only=True)
     output_component_name = serializers.CharField(source='output_component.name', read_only=True, default=None)
 
     class Meta:
         model = AssemblyGuide
         fields = [
-            'id', 'production', 'name', 'version', 'description', 'status',
+            'id', 'production', 'production_name', 'name', 'version', 'description', 'status',
             'output_component', 'output_component_name', 'runs_count', 'created_at',
         ]
 
@@ -86,6 +87,11 @@ class AssemblyGuideSerializer(serializers.ModelSerializer):
             'output_component', 'output_component_name', 'product_component', 'product_component_name',
             'files', 'created_at',
         ]
+
+    def validate_production(self, value):
+        if value.kind != value.KIND_ASSEMBLY:
+            raise serializers.ValidationError('Assembly guides belong to assembly guide products only.')
+        return value
 
 
 class AssemblyRunPartSerializer(serializers.ModelSerializer):
@@ -123,13 +129,14 @@ class AssemblyRunStepSerializer(serializers.ModelSerializer):
 
 class AssemblyRunListSerializer(serializers.ModelSerializer):
     guide_name = serializers.CharField(source='guide.name', read_only=True)
+    production_name = serializers.CharField(source='production.name', read_only=True)
     steps_total = serializers.IntegerField(read_only=True, default=0)
     steps_completed = serializers.IntegerField(read_only=True, default=0)
 
     class Meta:
         model = AssemblyRun
         fields = [
-            'id', 'guide', 'guide_name', 'production', 'name', 'qty', 'status', 'planned_date',
+            'id', 'guide', 'guide_name', 'production', 'production_name', 'name', 'qty', 'status', 'planned_date',
             'started_at', 'finished_at', 'steps_total', 'steps_completed', 'created_at',
         ]
 

@@ -95,6 +95,7 @@ import { MarkdownView } from "@/components/MarkdownView"
 import { RequestComponentSheet } from "@/components/RequestComponentSheet"
 import { ReservationSheet } from "@/components/ReservationSheet"
 import { packetStateLabel } from "@/lib/packetState"
+import { bomPath, productPath } from "@/lib/productionPaths"
 
 interface Category {
   id: string
@@ -2703,7 +2704,7 @@ export function ComponentDetailPage() {
                   <div key={group.product_id} className="overflow-hidden rounded-lg border border-border/70">
                     <div className="flex items-center justify-between gap-3 border-b border-border/50 bg-muted/40 px-3 py-2">
                       <Link
-                        to={`/production/${group.product_id}`}
+                        to={productPath(group.product_id)}
                         className="text-sm font-medium text-foreground hover:text-primary hover:underline"
                       >
                         {group.product_name}
@@ -2722,7 +2723,7 @@ export function ComponentDetailPage() {
                           )}
                         >
                           <Link
-                            to={`/production/bom/${row.bom_id}`}
+                            to={bomPath(row.bom_id)}
                             className="text-sm text-primary hover:underline"
                           >
                             {row.bom_name}
@@ -3731,7 +3732,7 @@ export function ComponentDetailPage() {
 
 
 function reservationLink(entry: StockReservation): string | null {
-  if (entry.source === "production" && entry.bom_id) return `/production/bom/${entry.bom_id}`
+  if (entry.source === "production" && entry.bom_id) return bomPath(entry.bom_id)
   if (entry.source === "manual" && entry.reservation_id) return `/store/reservations/${entry.reservation_id}`
   if (entry.source === "transfer") return "/store/transfer"
   return null

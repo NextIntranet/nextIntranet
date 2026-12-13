@@ -5,6 +5,7 @@ import { SerialBadge } from "@/components/packetSerial"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { getOperationFlow, getOperationLabel } from "@/lib/stockOperations"
+import { productPath } from "@/lib/productionPaths"
 
 export interface ActivityLogItem {
   id: string
@@ -184,7 +185,7 @@ function SummaryCell({ activity, showAdminLink }: { activity: ActivityLogItem; s
         <Tooltip>
           <TooltipTrigger asChild>
             <Link
-              to={`/production/${productionId}`}
+              to={productPath(productionId)}
               className="inline-flex shrink-0 text-primary/70 transition-colors hover:text-primary"
             >
               <ExternalLink className="h-3 w-3" />

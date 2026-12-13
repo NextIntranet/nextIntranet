@@ -85,7 +85,11 @@ def _build_result_for_object(obj):
             "type": "production",
             "id": str(obj.id),
             "name": obj.name,
-            "link": f"/production/{obj.id}",
+            "link": (
+                f"/production/assembly-guide?product={obj.id}"
+                if obj.kind == "assembly"
+                else f"/production/pcb-assembly/{obj.id}"
+            ),
         }
     return None
 

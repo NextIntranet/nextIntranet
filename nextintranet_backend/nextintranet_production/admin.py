@@ -103,7 +103,7 @@ class TemplateComponentScanAdmin(admin.ModelAdmin):
     autocomplete_fields = ['template', 'template_component', 'resolved_component']
 
 
-from .models import AssemblyGuide, AssemblyGuideFile, AssemblyRun, AssemblyRunPart, AssemblyRunStep, ProductionOutput
+from .models import AssemblyGuide, AssemblyGuideFile, AssemblyRun, AssemblyRunPart, AssemblyRunStep, ProductionOutput, ProductionSettings
 
 
 class AssemblyGuideFileInline(admin.TabularInline):
@@ -144,3 +144,6 @@ class AssemblyRunPartAdmin(admin.ModelAdmin):
 class ProductionOutputAdmin(admin.ModelAdmin):
     list_display = ['component', 'quantity', 'production', 'template', 'assembly_run', 'reverted_at', 'created_at']
     raw_id_fields = ['component', 'packet', 'stock_operation', 'template', 'assembly_run', 'production']
+
+
+admin.site.register(ProductionSettings)

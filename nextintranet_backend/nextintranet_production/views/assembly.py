@@ -27,6 +27,9 @@ from nextintranet_production.pdf_exports import build_traveler
 from nextintranet_production.services import assembly as svc
 from nextintranet_production.services.requests import RequestError, request_missing_run
 from nextintranet_production.services.reservations import ReservationError, reserve_run, unreserve_run
+from nextintranet_production.permissions import AssemblyGuidesEnabled, assembly_guides_enabled, is_production_admin
+from nextintranet_production.models import ProductionSettings
+from rest_framework.views import APIView
 
 
 def _error(message, code=status.HTTP_409_CONFLICT):
@@ -34,7 +37,7 @@ def _error(message, code=status.HTTP_409_CONFLICT):
 
 
 class AssemblyGuideViewSet(viewsets.ModelViewSet):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, AssemblyGuidesEnabled]
 
     def get_queryset(self):
         qs = AssemblyGuide.objects.select_related("production__component_reference", "output_component").prefetch_related("files")
@@ -117,7 +120,7 @@ class AssemblyGuideViewSet(viewsets.ModelViewSet):
 class AssemblyRunViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.UpdateModelMixin, mixins.DestroyModelMixin, viewsets.GenericViewSet):
     """Runs are created from a guide (`assembly-guides/<id>/start-run/`)."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, AssemblyGuidesEnabled]
 
     def get_queryset(self):
         qs = AssemblyRun.objects.select_related("guide", "production", "output_component", "output_location", "finished_by")
@@ -218,7 +221,7 @@ class AssemblyRunViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
 
 
 class AssemblyRunStepViewSet(viewsets.GenericViewSet):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, AssemblyGuidesEnabled]
     queryset = AssemblyRunStep.objects.prefetch_related("parts__component", "parts__packet", "parts__stock_operation", "parts__run")
 
     def _do(self, func, *args):
@@ -261,3 +264,28 @@ class ProductionOutputViewSet(viewsets.ReadOnlyModelViewSet):
         except svc.AssemblyError as exc:
             return _error(exc)
         return Response(ProductionOutputSerializer(self.get_queryset().get(pk=output.pk)).data)
+
+
+class ProductionSettingsView(APIView):
+    """Module-wide production settings. Everyone signed in may read them (the menu depends on
+    them); changing them takes admin access to the production area."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response({
+            "assembly_guides_enabled": assembly_guides_enabled(),
+            "can_manage": is_production_admin(request.user),
+        })
+
+    def patch(self, request):
+        if not is_production_admin(request.user):
+            return Response(
+                {"detail": "Only a production administrator can change the production settings."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        settings = ProductionSettings.get_solo()
+        if "assembly_guides_enabled" in request.data:
+            settings.assembly_guides_enabled = bool(request.data["assembly_guides_enabled"])
+            settings.save(update_fields=["assembly_guides_enabled"])
+        return self.get(request)

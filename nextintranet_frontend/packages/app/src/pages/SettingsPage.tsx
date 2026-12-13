@@ -13,6 +13,7 @@ import {
   LayoutTemplate,
   type LucideIcon,
   ReceiptText,
+  Factory,
   RefreshCw,
   Tags,
 } from "lucide-react"
@@ -37,6 +38,7 @@ import { SoftwareSettingsPage } from "@/pages/SoftwareSettingsPage"
 import { LabelTemplatesPage } from "@/pages/LabelTemplatesPage"
 import { CurrenciesPage } from "@/pages/CurrenciesPage"
 import { SalesSettingsPanel } from "@/components/sales/SalesSettingsPanel"
+import { ProductionSettingsPanel } from "@/components/production/ProductionSettingsPanel"
 import { hasAreaLevel, useMe } from "@/hooks/useMe"
 
 interface BrandingSettings {
@@ -165,6 +167,7 @@ export function SettingsPage() {
   const canManageBranding = Boolean(me?.is_staff || me?.is_superuser)
   const { data: currentUser } = useMe()
   const canSeeSales = hasAreaLevel(currentUser, "sales", "read")
+  const canSeeProduction = hasAreaLevel(currentUser, "production", "read")
 
   const { data: branding } = useQuery({
     queryKey: ["branding-settings"],
@@ -385,6 +388,20 @@ export function SettingsPage() {
         >
           <CurrenciesPage embedded />
         </SettingsSection>
+
+        {canSeeProduction && (
+          <SettingsSection
+            id="production"
+            icon={Factory}
+            title="Production"
+            description="Turn assembly guides on or off."
+            open={openSections.has("production")}
+            onToggle={() => toggleSection("production")}
+            registerRef={(el) => (sectionRefs.current["production"] = el)}
+          >
+            <ProductionSettingsPanel />
+          </SettingsSection>
+        )}
 
         {canSeeSales && (
           <SettingsSection

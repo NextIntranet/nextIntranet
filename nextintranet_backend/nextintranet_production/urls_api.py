@@ -15,6 +15,7 @@ from .views.assembly import (
     AssemblyRunViewSet,
     AssemblyRunStepViewSet,
     ProductionOutputViewSet,
+    ProductionSettingsView,
 )
 
 router = DefaultRouter()
@@ -30,5 +31,6 @@ router.register(r'assembly-steps', AssemblyRunStepViewSet, basename='assemblyrun
 router.register(r'outputs', ProductionOutputViewSet, basename='productionoutput')
 
 urlpatterns = [
+    path('settings/', ProductionSettingsView.as_view(), name='production-settings'),
     path('', include(router.urls)),
 ]

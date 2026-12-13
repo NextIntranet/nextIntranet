@@ -42,6 +42,9 @@ import { PutAwayPage } from './pages/PutAwayPage';
 import { ProductionBomPage } from './pages/ProductionBomPage';
 import { AssemblyGuidePage } from './pages/AssemblyGuidePage';
 import { AssemblyRunPage } from './pages/AssemblyRunPage';
+import { AssemblyGuidesPage } from './pages/AssemblyGuidesPage';
+import { RequireAssemblyGuides } from './components/production/RequireAssemblyGuides';
+import { PCB_ASSEMBLY_ROOT, bomPath, buildPath, guidePath, productPath } from './lib/productionPaths';
 import { SalesOrdersPage } from './pages/SalesOrdersPage';
 import { SalesOrderDetailPage } from './pages/SalesOrderDetailPage';
 import { SalesCustomersPage } from './pages/SalesCustomersPage';
@@ -76,10 +79,20 @@ function useBrandingMeta() {
   }, []);
 }
 
-/** Keeps old /production/:productId/bom/:bomId links working by dropping the production segment. */
+/** Keeps the old /production/... addresses working after PCB assembly and assembly guides got their own pages. */
 function LegacyBomRedirect() {
   const { bomId, tab } = useParams<{ bomId: string; tab: string }>();
-  return <Navigate to={`/production/bom/${bomId}${tab ? `/${tab}` : ''}`} replace />;
+  return <Navigate to={bomPath(bomId ?? '', tab)} replace />;
+}
+
+function LegacyProductionRedirect() {
+  const { productId } = useParams<{ productId: string }>();
+  return <Navigate to={productPath(productId ?? '')} replace />;
+}
+
+function LegacyGuideRedirect() {
+  const { guideId, runId } = useParams<{ guideId: string; runId: string }>();
+  return <Navigate to={runId ? buildPath(runId) : guidePath(guideId ?? '')} replace />;
 }
 
 export function App() {
@@ -308,32 +321,31 @@ export function App() {
           <Route path="setting/service-token" element={<Navigate to="/settings/service-token" replace />} />
           <Route path="setting/software" element={<Navigate to="/settings/software" replace />} />
           <Route path="hardware" element={<Navigate to="/setting/hardware" replace />} />
+          <Route path="production" element={<Navigate to={PCB_ASSEMBLY_ROOT} replace />} />
+          <Route path="production/pcb-assembly" element={<ProductionPage />} />
+          <Route path="production/pcb-assembly/:productId" element={<ProductionPage />} />
+          <Route path="production/pcb-assembly/bom/:bomId" element={<ProductionBomPage />} />
+          <Route path="production/pcb-assembly/bom/:bomId/:tab" element={<ProductionBomPage />} />
           <Route
-            path="production"
-            element={<ProductionPage />}
+            path="production/assembly-guide"
+            element={<RequireAssemblyGuides><AssemblyGuidesPage /></RequireAssemblyGuides>}
           />
           <Route
-            path="production/:productId"
-            element={<ProductionPage />}
+            path="production/assembly-guide/:guideId"
+            element={<RequireAssemblyGuides><AssemblyGuidePage /></RequireAssemblyGuides>}
           />
           <Route
-            path="production/bom/:bomId"
-            element={<ProductionBomPage />}
+            path="production/assembly-guide/build/:runId"
+            element={<RequireAssemblyGuides><AssemblyRunPage /></RequireAssemblyGuides>}
           />
-          <Route
-            path="production/bom/:bomId/:tab"
-            element={<ProductionBomPage />}
-          />
-          <Route path="production/guide/:guideId" element={<AssemblyGuidePage />} />
-          <Route path="production/run/:runId" element={<AssemblyRunPage />} />
-          <Route
-            path="production/:productId/bom/:bomId"
-            element={<LegacyBomRedirect />}
-          />
-          <Route
-            path="production/:productId/bom/:bomId/:tab"
-            element={<LegacyBomRedirect />}
-          />
+          {/* Old addresses (bookmarks, notes, printed links) keep working. */}
+          <Route path="production/:productId" element={<LegacyProductionRedirect />} />
+          <Route path="production/bom/:bomId" element={<LegacyBomRedirect />} />
+          <Route path="production/bom/:bomId/:tab" element={<LegacyBomRedirect />} />
+          <Route path="production/guide/:guideId" element={<LegacyGuideRedirect />} />
+          <Route path="production/run/:runId" element={<LegacyGuideRedirect />} />
+          <Route path="production/:productId/bom/:bomId" element={<LegacyBomRedirect />} />
+          <Route path="production/:productId/bom/:bomId/:tab" element={<LegacyBomRedirect />} />
           <Route path="sales" element={<Navigate to="/sales/order" replace />} />
           <Route path="sales/order" element={<RequireSales><SalesOrdersPage /></RequireSales>} />
           <Route path="sales/order/:id" element={<RequireSales><SalesOrderDetailPage /></RequireSales>} />

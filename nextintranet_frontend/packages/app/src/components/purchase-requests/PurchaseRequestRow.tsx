@@ -8,6 +8,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils"
 
 import { DuplicateInfo, PurchaseRequest, REQUEST_DRAG_PREFIX, suppliersTooltip } from "./types"
+import { bomPath } from "@/lib/productionPaths"
 
 interface Props {
   request: PurchaseRequest
@@ -114,7 +115,7 @@ export function PurchaseRequestRow({
           </span>
           {request.source?.type === "production" && request.source.bom_id ? (
             <Link
-              to={`/production/bom/${request.source.bom_id}`}
+              to={bomPath(request.source.bom_id)}
               className="truncate text-xs text-primary hover:underline underline-offset-2"
             >
               From BOM →
