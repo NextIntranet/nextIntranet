@@ -256,6 +256,7 @@ type ProductDetail = {
   folder?: string | null
   component_reference?: string | null
   component_reference_name?: string | null
+  labour_cost?: number | null
   templates: BomItem[]
 }
 
@@ -3404,6 +3405,24 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                         <p className="text-xs text-muted-foreground">
                           Finished boards and assembled products go into the warehouse as this item.
                         </p>
+                        <label className="text-sm font-medium text-foreground">Labour cost per unit</label>
+                        <Input
+                          type="number"
+                          min={0}
+                          step="any"
+                          className="max-w-[200px]"
+                          placeholder="Not set"
+                          value={productDetail.labour_cost ?? ""}
+                          onChange={(event) =>
+                            queryClient.setQueryData<ProductDetail>(["production-product", productId], {
+                              ...productDetail,
+                              labour_cost: event.target.value === "" ? null : Number(event.target.value),
+                            })
+                          }
+                        />
+                        <p className="text-xs text-muted-foreground">
+                          Added to the material cost of each finished unit booked into the warehouse. Leave empty for material only.
+                        </p>
                       </div>
                       <div className="flex items-start">
                         <Button
@@ -3411,6 +3430,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                             updateProductMutation.mutate({
                               name: productDetail.name,
                               description: productDetail.description || "",
+                              labour_cost: productDetail.labour_cost ?? null,
                             })
                           }
                           disabled={updateProductMutation.isPending}

@@ -82,8 +82,13 @@ naturally, as does PCB series → board in stock → box.
    build used and the current one.
 6. **Time tracking.** Start/finish time per step to estimate labour cost next to material.
 
+## Decisions
+
+- A build can be finished with steps still to do (the UI warns).
+- Output unit price = material per unit + the product's *Labour cost per unit* when it is set
+  (`Production.labour_cost`; both parts are kept in the stock operation's metadata).
+
 ## Open questions
 
-- Should finishing a build with steps still to do be blocked instead of only warned?
-- Is the output priced at material only, or should a labour rate per product be added?
 - Do printed parts need their own "print job" object, or is a build of a "print" guide enough?
+  For now a printed part is made by its own guide.

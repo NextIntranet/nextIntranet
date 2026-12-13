@@ -273,7 +273,7 @@ class ProductionSerializer(serializers.ModelSerializer):
         model = Production
         fields = [
             'id', 'name', 'description', 'folder', 'folder_name',
-            'link', 'component_reference', 'component_reference_detail', 'component_reference_name',
+            'link', 'component_reference', 'component_reference_detail', 'component_reference_name', 'labour_cost',
             'templates', 'templates_count', 'realizations', 'realizations_count',
             'created_at'
         ]

@@ -574,7 +574,7 @@ export function AssemblyRunPage() {
             <>
               <p className="text-sm text-muted-foreground">
                 Finishing books the built units into the warehouse as a new packet of the product item, priced at
-                the material taken by this build.
+                the material taken by this build plus the product's labour cost, if set.
                 {currentStep ? " Some steps are still to do." : ""}
               </p>
               <OutputForm

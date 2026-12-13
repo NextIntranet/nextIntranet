@@ -216,7 +216,10 @@ def material_cost(operations):
 
 @transaction.atomic
 def stock_output(*, production, quantity, user, component_id=None, location_id=None, unit_price=None, template=None, run=None, note=""):
-    """Book finished products into a new packet of the output item."""
+    """Book finished products into a new packet of the output item.
+
+    `unit_price` is the material per unit; the product's labour cost, if set, is added to it.
+    """
     component = Component.objects.filter(pk=component_id).first() if component_id else (
         (run and run.output_component) or production.component_reference
     )
@@ -232,7 +235,8 @@ def stock_output(*, production, quantity, user, component_id=None, location_id=N
         raise AssemblyError(f"'{component.name}' is counted in whole pieces.")
 
     label = f"Assembly: {run.name}" if run else f"PCB series: {template.name}"
-    unit_price = round(unit_price, 4) if unit_price else None
+    material, labour = unit_price or 0, production.labour_cost or 0
+    unit_price = round(material + labour, 4) or None
     packet = Packet.objects.create(component=component, location=location, description=f"Produced — {label}")
     operation = StockOperation.objects.create(
         packet=packet,
@@ -241,7 +245,10 @@ def stock_output(*, production, quantity, user, component_id=None, location_id=N
         quantity=quantity,
         unit_price=unit_price,
         description=f"Production output — {label}",
-        metadata={"production_id": str(production.id), "source_id": str((run or template).id)},
+        metadata={
+            "production_id": str(production.id), "source_id": str((run or template).id),
+            "material_per_unit": round(material, 4), "labour_per_unit": labour,
+        },
         author=_actor(user),
     )
     return ProductionOutput.objects.create(

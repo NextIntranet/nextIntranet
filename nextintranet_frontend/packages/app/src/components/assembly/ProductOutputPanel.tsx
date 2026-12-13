@@ -154,7 +154,7 @@ export function OutputList({ outputs, invalidateKeys }: { outputs: ProductionOut
           </Link>
           <span className="text-muted-foreground">{output.location_name || "-"}</span>
           {output.unit_price ? (
-            <span className="text-muted-foreground">material {output.unit_price.toFixed(2)} / pc</span>
+            <span className="text-muted-foreground">cost {output.unit_price.toFixed(2)} / pc</span>
           ) : null}
           <span className="text-xs text-muted-foreground">
             {new Date(output.created_at).toLocaleString()}
@@ -230,7 +230,7 @@ export function SeriesOutputPanel({ bomId, productComponent, qtyPlanned, isTempl
         <h3 className="text-sm font-semibold">Finished product into the warehouse</h3>
         <p className="text-xs text-muted-foreground">
           Book the assembled boards as stock of the product item: a new packet is created at the chosen
-          position, priced at the material placed from this series per board. You can book in parts.
+          position, priced at the material placed from this series per board plus the product's labour cost, if set. You can book in parts.
           {booked > 0 ? ` Booked so far: ${booked} of ${qtyPlanned}.` : ""}
         </p>
       </div>

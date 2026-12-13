@@ -269,3 +269,16 @@ class PcbOutputTests(AssemblyTestBase):
             f"/api/v1/production/templates/{template.id}/stock-output/", {"location": str(self.shelf.id)}, format="json"
         )
         self.assertEqual(response.status_code, 409)
+
+
+class LabourCostTests(AssemblyTestBase):
+    def test_labour_cost_is_added_only_when_set(self):
+        template = Template.objects.create(production=self.product, name="Run 2", qty_planned=1, status="finished")
+        url = f"/api/v1/production/templates/{template.id}/stock-output/"
+        self.client.post(url, {"location": str(self.shelf.id)}, format="json")
+        self.product.labour_cost = 150
+        self.product.save()
+        self.client.post(url, {"location": str(self.shelf.id)}, format="json")
+        self.assertEqual(
+            sorted(ProductionOutput.objects.values_list("unit_price", flat=True), key=lambda v: v or 0), [None, 150]
+        )

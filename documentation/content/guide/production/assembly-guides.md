@@ -78,7 +78,8 @@ For each step:
 
 **Finish and book into warehouse** closes the build and creates a new packet of the output
 item at the chosen storage position, with an *add* stock operation for the built quantity.
-Its unit price is the material the build took from stock divided by the number of units.
+Its unit price is the material the build took from stock divided by the number of units, plus
+the product's **Labour cost per unit** when it is set on the product card.
 **Finish without stocking** closes the build without booking anything.
 
 **Label** next to a booked output adds its packet to a print queue. A booked output can be **taken back** (the operation is zeroed); after that a finished
