@@ -72,6 +72,13 @@ class Production(NIModel):
         help_text=_('Odkaz na skladovou položku (pokud production odpovídá konkrétní součástce)')
     )
 
+    labour_cost = models.FloatField(
+        blank=True,
+        null=True,
+        verbose_name=_('Labour cost per unit'),
+        help_text=_('Added to the material cost of every finished unit booked into the warehouse.'),
+    )
+
     class Meta:
         verbose_name = _('Production')
         verbose_name_plural = _('Productions')

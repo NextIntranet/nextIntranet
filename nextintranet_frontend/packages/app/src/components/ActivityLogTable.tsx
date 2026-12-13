@@ -50,8 +50,8 @@ const ACTIVITY_TYPE_LABELS: Record<string, string> = {
   reservation_created: "Reserved",
   reservation_updated: "Reservation edited",
   reservation_deleted: "Reservation removed",
-  bom_reserved: "BOM reserved",
-  bom_unreserved: "BOM unreserved",
+  bom_reserved: "Parts reserved",
+  bom_unreserved: "Parts released",
 }
 
 export function formatActivityType(activity: ActivityLogItem) {

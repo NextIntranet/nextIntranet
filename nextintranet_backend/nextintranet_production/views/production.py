@@ -66,7 +66,7 @@ from nextintranet_backend.identifier_lookup import resolve_identifier_objects
 from nextintranet_backend.iso15434 import parse_iso15434
 from nextintranet_backend.models.printList import PrintFile, PrintItem, PrintList
 from nextintranet_backend.models.userSettings import UserSetting
-from nextintranet_warehouse.models.component import Component, Packet
+from nextintranet_warehouse.models.component import Component, Packet, StockOperation
 from nextintranet_warehouse.services.activity import actor_from_request, client_info_from_request, log_activity
 from nextintranet_warehouse.services.availability import (
     default_warehouse_for_user,
@@ -1761,6 +1761,38 @@ class TemplateViewSet(viewsets.ModelViewSet):
                 "lines_not_fully_placed": not_fully_placed,
             }
         )
+
+    @action(detail=True, methods=["get", "post"], url_path="stock-output")
+    def stock_output(self, request, pk=None):
+        """Book finished boards of this series into the warehouse (GET lists what was booked)."""
+        from nextintranet_production.serializers.assembly import ProductionOutputSerializer
+        from nextintranet_production.services import assembly as assembly_svc
+
+        template = self.get_object()
+        if request.method == "GET":
+            outputs = template.outputs.select_related("component", "packet__location", "author")
+            return Response(ProductionOutputSerializer(outputs, many=True).data)
+        if template.series_kind == "template":
+            return Response(
+                {"error": "Only a working series produces boards."}, status=status.HTTP_409_CONFLICT
+            )
+        placed = StockOperation.objects.filter(production_placed_scans__template=template)
+        try:
+            output = assembly_svc.stock_output(
+                production=template.production,
+                template=template,
+                user=request.user,
+                component_id=request.data.get("component"),
+                location_id=request.data.get("location"),
+                quantity=request.data.get("quantity") if request.data.get("quantity") not in (None, "") else template.qty_planned,
+                unit_price=assembly_svc.material_cost(placed) / template.qty_planned if template.qty_planned else None,
+                note=request.data.get("note") or "",
+            )
+        except (TypeError, ValueError):
+            return Response({"error": "quantity must be a number."}, status=status.HTTP_400_BAD_REQUEST)
+        except assembly_svc.AssemblyError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(ProductionOutputSerializer(output).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["post"], url_path="print-a4")
     def print_a4(self, request, pk=None):
