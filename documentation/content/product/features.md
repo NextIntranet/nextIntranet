@@ -34,7 +34,7 @@ description: Capability overview for NextIntranet.
 
 ## Hardware
 
-- Local HW agent bridge for barcode scanners and CUPS-connected printers, or direct browser [Web Serial](../guide/settings/hardware.md) scanning — no agent required
+- NextIntranet Station (e.g. on a Raspberry Pi at the workplace) for barcode scanners and CUPS-connected printers, or direct browser [Web Serial](../guide/settings/hardware.md) scanning — no station required
 
 ## Integrations
 

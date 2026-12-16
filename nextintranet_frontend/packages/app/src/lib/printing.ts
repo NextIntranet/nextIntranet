@@ -37,7 +37,7 @@ export const resolveFileUrl = (fileUrl: string) => {
   if (fileUrl.startsWith("http")) {
     return fileUrl
   }
-  // Always return an absolute URL: the HW agent fetches the file itself and
+  // Always return an absolute URL: NextIntranet Station fetches the file itself and
   // cannot resolve paths like "/s3/..." (an empty or relative API base URL
   // means the API runs on this page's origin).
   const apiBaseUrl = getApiConfig().baseUrl || ""

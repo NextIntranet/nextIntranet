@@ -10,7 +10,7 @@ NextIntranet is a warehouse / intranet management system with three main runtime
 |-----------|------|----------|
 | Backend | Django 5 + DRF + django-q + Daphne (ASGI) | `nextintranet_backend/` |
 | Frontend | React + Vite + pnpm workspace + shadcn/ui | `nextintranet_frontend/` |
-| HW agent | FastAPI / aiohttp (printers, barcode scanners) | `nextintranet_agent/` |
+| NextIntranet Station (HW bridge, pip package `nextintranet-station`) | aiohttp (printers via CUPS, barcode scanners) | `nextintranet_station/` |
 
 Everything runs behind **nginx on port 9000**. The dev URL is `http://localhost:9000`.
 
@@ -31,7 +31,7 @@ Everything runs behind **nginx on port 9000**. The dev URL is `http://localhost:
 
 **Frontend packages** (`nextintranet_frontend/packages/`):
 - `app` — React SPA (all pages, components, hooks)
-- `core` — shared: API client (`core/src/api/client.ts`), auth storage, WebSocket/realtime client, HW agent bridge
+- `core` — shared: API client (`core/src/api/client.ts`), auth storage, WebSocket/realtime client, station (HW) bridge
 
 **Background tasks**: Django-Q (`worker` service, `python manage.py qcluster`). Requires a separate restart when task code changes — it does not hot-reload.
 

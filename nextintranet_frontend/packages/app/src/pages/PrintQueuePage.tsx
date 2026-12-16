@@ -295,7 +295,7 @@ export function PrintQueuePage() {
       return
     }
     if (!selectedAgentId) {
-      toast.error("Select an agent before printing.")
+      toast.error("Select a station before printing.")
       return
     }
     if (!selectedPrinter) {
@@ -396,9 +396,9 @@ export function PrintQueuePage() {
 
       <Card className="mt-4">
         <CardHeader>
-          <CardTitle>Agent printing</CardTitle>
+          <CardTitle>Station printing</CardTitle>
           <CardDescription>
-            Render queued labels and send them to a local agent printer.
+            Render queued labels and send them to a printer through NextIntranet Station.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -406,7 +406,7 @@ export function PrintQueuePage() {
             <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-end">
               <div className="grid gap-2">
                 <label className="text-sm font-medium text-foreground" htmlFor="agent-select">
-                  Agent
+                  Station
                 </label>
                 <select
                   id="agent-select"
@@ -466,7 +466,7 @@ export function PrintQueuePage() {
             </div>
           ) : (
             <div className="text-sm text-muted-foreground">
-              No agents configured. Add one in{" "}
+              No stations configured. Add one in{" "}
               <Link className="text-primary" to="/setting/hardware">
                 Hardware
               </Link>

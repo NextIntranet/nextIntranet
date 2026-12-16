@@ -338,7 +338,7 @@ export function SettingsPage() {
           id="hardware"
           icon={Cpu}
           title="Hardware"
-          description="Configure scanners, local agents, and station printer preferences."
+          description="Configure scanners, NextIntranet Station connections and printer preferences."
           open={openSections.has("hardware")}
           onToggle={() => toggleSection("hardware")}
           registerRef={(el) => (sectionRefs.current["hardware"] = el)}

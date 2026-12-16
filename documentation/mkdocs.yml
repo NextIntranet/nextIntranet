@@ -82,7 +82,7 @@ nav:
       - Service tokens: guide/settings/service-tokens.md
       - Permissions & roles: guide/settings/permissions.md
       - Hardware: guide/settings/hardware.md
-      - Installing the HW agent: guide/settings/hw-agent-install.md
+      - Installing NextIntranet Station: guide/settings/station-install.md
       - KiCad HTTP library: guide/settings/kicad.md
   - Developer:
     - Plugin system: developer/plugin-system.md

@@ -9,7 +9,7 @@ Warehouse management, production BOMs, label printing, and hardware integration 
 - **Print** — Label queues and async render jobs with CUPS-based printer drivers
 - **KiCad** — HTTP library integration: pull symbols and footprints straight from your warehouse into KiCad
 - **MCP server** — Expose warehouse data to AI agents (Cursor, Claude, etc.) with scoped read/write access
-- **Hardware agent** — Local service bridging label printers and barcode scanners over HTTP/WebSocket
+- **NextIntranet Station** — Local program (e.g. on a Raspberry Pi) bridging label printers and barcode scanners over HTTP/WebSocket
 - **Plugin system** — In-repo extension points for custom workflows, print drivers, and actions
 - **Granular access** — Role-based permissions plus service tokens for machine-to-machine auth
 
@@ -17,7 +17,7 @@ Warehouse management, production BOMs, label printing, and hardware integration 
 
 ```
 ┌──────────────┐    ┌──────────────┐    ┌──────────────┐
-│   Frontend   │    │   Backend    │    │  HW Agent    │
+│   Frontend   │    │   Backend    │    │  Station     │
 │ React + Vite │    │  Django 6    │    │  FastAPI     │
 │  shadcn/ui   │◄──►│  DRF + ASGI  │    │  (printers,  │
 │ pnpm ws      │    │  Channels    │    │   scanners)  │
@@ -39,7 +39,7 @@ Warehouse management, production BOMs, label printing, and hardware integration 
 | Backend API | Django 6, DRF, Django-Q, Daphne | `nextintranet_backend/` |
 | Frontend | React 19, Vite, shadcn/ui, TanStack Query | `nextintranet_frontend/packages/app` |
 | Core library | API client, auth, WebSocket, HW bridge | `nextintranet_frontend/packages/core` |
-| HW Agent | FastAPI, aiohttp, pycups | `nextintranet_agent/` |
+| NextIntranet Station | aiohttp, pycups | `nextintranet_station/` |
 | Docs | MkDocs Material → GitHub Pages | `documentation/` |
 
 ## Quick start
@@ -55,7 +55,7 @@ docker compose up --build
 ```
 
 The stack includes Postgres 18, Redis, RustFS (S3-compatible storage), and nginx.
-All services run inside Docker except the [HW Agent](#hw-agent), which runs locally on the machine with physical printers/scanners.
+All services run inside Docker except [NextIntranet Station](#nextintranet-station), which runs locally on the machine with physical printers/scanners.
 
 Build production images with version metadata:
 
@@ -112,29 +112,19 @@ Use warehouse components directly in KiCad via HTTP library:
 
 Set `SITE_URL` in `.env` to control the public URL the config file advertises.
 
-## HW Agent
+## NextIntranet Station
 
-The hardware agent connects physical printers and barcode scanners to NextIntranet. It runs **outside Docker** on the machine with the hardware.
+NextIntranet Station connects physical label printers (through CUPS) and barcode scanners to NextIntranet. It runs **outside Docker** on the computer with the hardware — often a Raspberry Pi in production or the warehouse. Install it with pip:
 
 ```bash
-cd nextintranet_agent
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-
-NEXT_AGENT_ALLOWED_ORIGINS="http://localhost:9000" \
-NEXT_AGENT_TOKEN="your-secret-token" \
-python3 app.py
+python3 -m venv ~/nextintranet-station
+~/nextintranet-station/bin/pip install "git+https://github.com/NextIntranet/nextIntranet.git#subdirectory=nextintranet_station"
+~/nextintranet-station/bin/nextintranet-station --token your-secret-token --origin http://localhost:9000
 ```
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `NEXT_AGENT_TOKEN` | *(required)* | Auth token for secure access |
-| `NEXT_AGENT_ALLOWED_ORIGINS` | *(required)* | CORS origins (comma-separated) |
-| `NEXT_AGENT_HOST` | `0.0.0.0` | Bind address |
-| `NEXT_AGENT_PORT` | `9101` | Listen port |
-| `NEXT_AGENT_STATION_ID` | *(none)* | Default station identifier |
+`nextintranet-station systemd-unit …` prints a service file to start it automatically. Options, CUPS setup (including the TSC TE310) and the service are described in the user guide, *Installing NextIntranet Station*, and in `nextintranet_station/README.md`.
 
-Then add the agent in NextIntranet UI → **Hardware** → **Add agent** with the base URL and token.
+Then add the station in NextIntranet UI → **Hardware** → **Stations** → **Add station** with the base URL and token.
 
 ## MCP Server
 
