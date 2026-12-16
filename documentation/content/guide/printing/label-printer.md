@@ -29,14 +29,8 @@ media size (paper) to the label size you use. Print a CUPS test page to check.
 
 ### 2. The HW agent
 
-Run the HW agent (`nextintranet_agent/`) on the same computer:
-
-```
-pip install -r requirements.txt
-NEXT_AGENT_TOKEN=<secret> NEXT_AGENT_ALLOWED_ORIGINS=https://<your intranet> python app.py
-```
-
-It listens on port `9101` and needs `pycups`.
+Install the HW agent on the same computer and run it as a service — step by step in
+[Installing the HW agent](../settings/hw-agent-install.md).
 
 ### 3. The agent in the browser
 

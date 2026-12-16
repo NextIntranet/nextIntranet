@@ -15,7 +15,8 @@ not per-user-account.
 ## HW agent
 
 The HW agent (`nextintranet_agent/`) is a small aiohttp service you run on the same
-machine or LAN as your scanner/printer hardware. It bridges:
+machine or LAN as your scanner/printer hardware (installation:
+[Installing the HW agent](hw-agent-install.md)). It bridges:
 
 - **Serial devices** (barcode scanners) — reads lines from a serial port and, in
   scanner mode, emits each decoded line as a `scanner.data` event.
