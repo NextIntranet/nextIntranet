@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-16T17:26:47.644Z",
+  "generatedAt": "2026-12-16T18:38:23.909Z",
   "pages": [
     {
       "path": "",
@@ -839,6 +839,70 @@
           "level": 2,
           "text": "Related topics",
           "id": "related-topics"
+        }
+      ]
+    },
+    {
+      "path": "guide/settings/hw-agent-install",
+      "file": "guide/settings/hw-agent-install.md",
+      "title": "Installing the HW agent",
+      "description": "Install the NextIntranet HW agent on the computer with the label printer or scanner, and run it as a service.",
+      "draft": false,
+      "headings": [
+        {
+          "level": 1,
+          "text": "Installing the HW agent",
+          "id": "installing-the-hw-agent"
+        },
+        {
+          "level": 2,
+          "text": "1. Install system packages",
+          "id": "1-install-system-packages"
+        },
+        {
+          "level": 2,
+          "text": "2. Add the printer to CUPS",
+          "id": "2-add-the-printer-to-cups"
+        },
+        {
+          "level": 2,
+          "text": "3. Get the agent",
+          "id": "3-get-the-agent"
+        },
+        {
+          "level": 2,
+          "text": "4. Install its Python packages",
+          "id": "4-install-its-python-packages"
+        },
+        {
+          "level": 2,
+          "text": "5. Try it",
+          "id": "5-try-it"
+        },
+        {
+          "level": 3,
+          "text": "Settings",
+          "id": "settings"
+        },
+        {
+          "level": 2,
+          "text": "6. Run it as a service",
+          "id": "6-run-it-as-a-service"
+        },
+        {
+          "level": 2,
+          "text": "7. Connect the browser",
+          "id": "7-connect-the-browser"
+        },
+        {
+          "level": 2,
+          "text": "Updating",
+          "id": "updating"
+        },
+        {
+          "level": 2,
+          "text": "Troubleshooting",
+          "id": "troubleshooting"
         }
       ]
     },
