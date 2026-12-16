@@ -109,7 +109,8 @@ export function PrintActions({
   const printAgents = useMemo(
     () =>
       agents.filter(
-        (agent) => !agent.capabilities || agent.capabilities.includes("print"),
+        // No capabilities listed means the agent may do everything ("All").
+        (agent) => !agent.capabilities?.length || agent.capabilities.includes("print"),
       ),
     [agents],
   )
