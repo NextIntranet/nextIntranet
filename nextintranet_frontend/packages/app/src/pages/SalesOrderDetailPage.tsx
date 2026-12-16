@@ -48,6 +48,7 @@ import { hasAreaLevel, useMe } from "@/hooks/useMe"
 import { NotFoundPage } from "@/pages/NotFoundPage"
 import { cn } from "@/lib/utils"
 import { confirmAction } from "@/components/ConfirmDialog"
+import { useBreadcrumbTitle } from "@/components/breadcrumbTitle"
 
 /** Key of orders in the backend notes registry (notes and files hang off it). */
 const ORDER_NOTES_TARGET = "invoicing.order"
@@ -141,6 +142,7 @@ export function SalesOrderDetailPage() {
   const { data: me } = useMe()
   const canEdit = hasAreaLevel(me, "sales", "write")
   const { data: order, isLoading, error } = useOrder(id)
+  useBreadcrumbTitle(order?.number)
   const [pageRef, width] = useWidth()
   const [cardState, setCardState] = useState<CardState>(readCardState)
 

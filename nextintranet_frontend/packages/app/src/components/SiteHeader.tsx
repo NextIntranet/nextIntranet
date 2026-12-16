@@ -1,4 +1,4 @@
-import { useMemo } from "react"
+import { Fragment } from "react"
 import { Link, useLocation } from "react-router-dom"
 import { RotateCw } from "lucide-react"
 import { useQueryClient } from "@tanstack/react-query"
@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { ExtensionPoint } from "@/plugins/ExtensionPoint"
+import { useBreadcrumbTitles } from "@/components/breadcrumbTitle"
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -77,17 +78,16 @@ const formatSegment = (segment: string) => {
 export function SiteHeader() {
   const location = useLocation()
   const queryClient = useQueryClient()
+  // Names detail pages gave themselves, e.g. an order's number for its id in the URL.
+  const titles = useBreadcrumbTitles()
 
-  const breadcrumbs = useMemo(() => {
-    const segments = location.pathname.split("/").filter(Boolean)
-
-    return segments.map((segment, index) => {
-      const href = `/${segments.slice(0, index + 1).join("/")}`
-      const label = segmentTitleMap[segment] ?? formatSegment(segment)
-
-      return { href, label }
-    })
-  }, [location.pathname])
+  // Not memoised: a page can rename its crumb at any time and the header re-renders for it.
+  const segments = location.pathname.split("/").filter(Boolean)
+  const breadcrumbs = segments.map((segment, index) => {
+    const href = `/${segments.slice(0, index + 1).join("/")}`
+    const label = titles.get(href) ?? segmentTitleMap[segment] ?? formatSegment(segment)
+    return { href, label }
+  })
 
   return (
     <header className="flex h-16 shrink-0 items-center justify-between gap-2">
@@ -111,15 +111,18 @@ export function SiteHeader() {
               const isLast = index === breadcrumbs.length - 1
 
               return (
-                <BreadcrumbItem key={crumb.href}>
-                  {isLast ? (
-                    <BreadcrumbPage>{crumb.label}</BreadcrumbPage>
-                  ) : (
-                    <BreadcrumbLink asChild>
-                     <Link to={crumb.href}>{crumb.label}</Link>
-                    </BreadcrumbLink>
-                  )}
-                </BreadcrumbItem>
+                <Fragment key={crumb.href}>
+                  {index > 0 && <BreadcrumbSeparator />}
+                  <BreadcrumbItem>
+                    {isLast ? (
+                      <BreadcrumbPage className="font-medium">{crumb.label}</BreadcrumbPage>
+                    ) : (
+                      <BreadcrumbLink asChild>
+                        <Link to={crumb.href}>{crumb.label}</Link>
+                      </BreadcrumbLink>
+                    )}
+                  </BreadcrumbItem>
+                </Fragment>
               )
             })}
           </BreadcrumbList>
