@@ -119,6 +119,7 @@ INSTALLED_APPS = [
     'nextintranet_backend',
     'nextintranet_warehouse.apps.NextintranetWarehouseConfig',
     'nextintranet_invoicing',
+    'nextintranet_accounting',
     'nextintranet_production',
 
 ]

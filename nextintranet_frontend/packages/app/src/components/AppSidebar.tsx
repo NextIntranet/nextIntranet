@@ -7,6 +7,7 @@ import {
   Info,
   LayoutDashboard,
   ReceiptText,
+  Landmark,
   Search,
   Settings2,
   UserCog,
@@ -37,6 +38,7 @@ import {
 } from "@/components/ui/popover"
 import { SearchModal } from "@/components/SearchModal"
 import { useSalesSettings } from "@/components/sales/useSalesSettings"
+import { useAccountingSettings } from "@/components/accounting/shared"
 import { useProductionSettings } from "@/components/production/useProductionSettings"
 import { ASSEMBLY_GUIDE_ROOT, PCB_ASSEMBLY_ROOT } from "@/lib/productionPaths"
 import { useRealtimeConnectionState } from "@nextintranet/core"
@@ -126,6 +128,10 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const canAccessSales = hasPermission("sales", "read")
   // The module can be switched off for the whole installation in Settings → Sales.
   const showSales = canAccessSales && salesSettings?.enabled === true
+  const { data: accountingSettings } = useAccountingSettings()
+  const canAccessAccounting = hasPermission("accounting", "read")
+  // Off until an administrator turns it on in Settings → Accounting.
+  const showAccounting = canAccessAccounting && accountingSettings?.enabled === true
   // Assembly guides can be switched off in Settings → Production.
   const { data: productionSettings } = useProductionSettings()
   const showAssemblyGuides = productionSettings?.assembly_guides_enabled === true
@@ -179,6 +185,19 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           },
         ]
       : []),
+    ...(showAccounting
+      ? [
+          {
+            title: "Accounting",
+            url: "/accounting",
+            icon: Landmark,
+            items: [
+              { title: "Overview", url: "/accounting" },
+              { title: "Entries", url: "/accounting/entry" },
+            ],
+          },
+        ]
+      : []),
     {
       title: "Settings",
       url: "/settings",
@@ -192,6 +211,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         { title: "Label templates", url: "/settings/label-template" },
         ...(hasPermission("production", "read") ? [{ title: "Production", url: "/settings#production" }] : []),
         ...(canAccessSales ? [{ title: "Sales", url: "/settings#sales" }] : []),
+        ...(canAccessAccounting ? [{ title: "Accounting", url: "/settings#accounting" }] : []),
         { title: "Branding", url: "/settings#branding" },
       ],
     },

@@ -13,6 +13,7 @@ import {
   LayoutTemplate,
   type LucideIcon,
   ReceiptText,
+  Landmark,
   Factory,
   RefreshCw,
   Tags,
@@ -38,6 +39,7 @@ import { SoftwareSettingsPage } from "@/pages/SoftwareSettingsPage"
 import { LabelTemplatesPage } from "@/pages/LabelTemplatesPage"
 import { CurrenciesPage } from "@/pages/CurrenciesPage"
 import { SalesSettingsPanel } from "@/components/sales/SalesSettingsPanel"
+import { AccountingSettingsPanel } from "@/components/accounting/AccountingSettingsPanel"
 import { ProductionSettingsPanel } from "@/components/production/ProductionSettingsPanel"
 import { hasAreaLevel, useMe } from "@/hooks/useMe"
 
@@ -167,6 +169,7 @@ export function SettingsPage() {
   const canManageBranding = Boolean(me?.is_staff || me?.is_superuser)
   const { data: currentUser } = useMe()
   const canSeeSales = hasAreaLevel(currentUser, "sales", "read")
+  const canSeeAccounting = hasAreaLevel(currentUser, "accounting", "read")
   const canSeeProduction = hasAreaLevel(currentUser, "production", "read")
 
   const { data: branding } = useQuery({
@@ -414,6 +417,20 @@ export function SettingsPage() {
             registerRef={(el) => (sectionRefs.current["sales"] = el)}
           >
             <SalesSettingsPanel />
+          </SettingsSection>
+        )}
+
+        {canSeeAccounting && (
+          <SettingsSection
+            id="accounting"
+            icon={Landmark}
+            title="Accounting"
+            description="Turn tax records on or off, and set up books and their income and expense categories."
+            open={openSections.has("accounting")}
+            onToggle={() => toggleSection("accounting")}
+            registerRef={(el) => (sectionRefs.current["accounting"] = el)}
+          >
+            <AccountingSettingsPanel />
           </SettingsSection>
         )}
 

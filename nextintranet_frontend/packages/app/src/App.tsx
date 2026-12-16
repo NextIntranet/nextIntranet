@@ -50,6 +50,9 @@ import { SalesOrderDetailPage } from './pages/SalesOrderDetailPage';
 import { SalesCustomersPage } from './pages/SalesCustomersPage';
 import { SalesPriceListPage } from './pages/SalesPriceListPage';
 import { RequireSales } from './components/sales/RequireSales';
+import { RequireAccounting } from './components/accounting/RequireAccounting';
+import { AccountingOverviewPage } from './pages/AccountingOverviewPage';
+import { AccountingEntriesPage } from './pages/AccountingEntriesPage';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { Layout } from './components/Layout';
 import { RequirePermission } from './components/RequirePermission';
@@ -351,6 +354,8 @@ export function App() {
           <Route path="sales/order/:id" element={<RequireSales><SalesOrderDetailPage /></RequireSales>} />
           <Route path="sales/customer" element={<RequireSales><SalesCustomersPage /></RequireSales>} />
           <Route path="sales/price-list" element={<RequireSales><SalesPriceListPage /></RequireSales>} />
+          <Route path="accounting" element={<RequireAccounting><AccountingOverviewPage /></RequireAccounting>} />
+          <Route path="accounting/entry" element={<RequireAccounting><AccountingEntriesPage /></RequireAccounting>} />
           {/* Seller profiles and number series are setup, not daily work: they live in Settings. */}
           <Route path="sales/seller" element={<Navigate to="/settings#sales" replace />} />
           <Route path="sales/number-series" element={<Navigate to="/settings#sales" replace />} />

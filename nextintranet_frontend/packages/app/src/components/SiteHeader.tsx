@@ -52,6 +52,8 @@ const segmentTitleMap: Record<string, string> = {
   projects: "Projects",
   design: "Design Engineering",
   sales: "Sales",
+  accounting: "Accounting",
+  entry: "Entries",
   order: "Orders",
   customer: "Customers",
   seller: "Seller profiles",
