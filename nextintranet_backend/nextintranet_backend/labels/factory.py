@@ -56,7 +56,8 @@ class LabelGeneratorFactory:
             generator = SingleLabelGenerator(
                 width_mm=kwargs.get('width_mm', 66.04),
                 height_mm=kwargs.get('height_mm', 38.1),
-                color_mode=color_mode
+                color_mode=color_mode,
+                size_from_template=kwargs.get('size_from_template', False),
             )
         elif format_type == 'a4_2x7':
             print("LabelGeneratorFactory: Creating A4SheetLabelGenerator (2x7)")

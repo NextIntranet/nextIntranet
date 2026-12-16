@@ -19,6 +19,7 @@ from rest_framework.views import APIView
 from rest_framework import permissions
 from rest_framework.exceptions import PermissionDenied
 from django.http import HttpResponse
+from django.core.exceptions import ValidationError as DjangoValidationError
 from io import BytesIO
 
 from nextintranet_backend.labels.factory import LabelGeneratorFactory
@@ -69,6 +70,9 @@ class PrintApi(APIView):
                 'page_margin_top': float(request.query_params.get('page_margin_top', 0)),
                 'page_margin_right': float(request.query_params.get('page_margin_right', 0)),
                 'page_margin_bottom': float(request.query_params.get('page_margin_bottom', 0)),
+                'size_from_template': format_type == 'single'
+                and 'width_mm' not in request.query_params
+                and 'height_mm' not in request.query_params,
             }
             print(f"Label parameters: {params}")
             
@@ -218,10 +222,11 @@ class PrintRenderJobViewSet(ModelViewSet):
         if isinstance(item_ids, str):
             item_ids = [item_ids]
         payload = data.get("payload") or {}
+        targets = data.get("targets") or []
 
-        if not print_list_id and not item_ids:
+        if not print_list_id and not item_ids and not targets:
             return Response(
-                {"error": "Provide print_list or print_item_ids."},
+                {"error": "Provide print_list, print_item_ids or targets."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -257,8 +262,22 @@ class PrintRenderJobViewSet(ModelViewSet):
         if service_token and not print_list:
             return Response({"error": "Service token requires print_list."}, status=status.HTTP_400_BAD_REQUEST)
 
-        items = self._resolve_items(user, print_list_id, item_ids, service_token)
-        if not items:
+        if targets:
+            # Direct printing: labels straight from packets/locations/components,
+            # no print queue involved. Signed-in users only.
+            if service_token:
+                return Response(
+                    {"error": "Service tokens print from queues, not targets."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            error = self._validate_targets(targets)
+            if error:
+                return Response({"error": error}, status=status.HTTP_400_BAD_REQUEST)
+            payload["targets"] = [{"type": t["type"], "id": str(t["id"])} for t in targets]
+            items = []
+        else:
+            items = self._resolve_items(user, print_list_id, item_ids, service_token)
+        if not items and not targets:
             return Response({"error": "No label items found for rendering."}, status=status.HTTP_400_BAD_REQUEST)
 
         owner = user
@@ -271,6 +290,25 @@ class PrintRenderJobViewSet(ModelViewSet):
 
         serializer = self.get_serializer(job)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    @staticmethod
+    def _validate_targets(targets):
+        if not isinstance(targets, list):
+            return "targets must be a list."
+        target_map = PrintItemAddView.target_map()
+        for target in targets:
+            if not isinstance(target, dict):
+                return "Each target needs type and id."
+            model = target_map.get(target.get("type"))
+            if not model:
+                return f"Unsupported target type: {target.get('type')}."
+            try:
+                exists = model.objects.filter(id=target.get("id")).exists()
+            except (ValueError, DjangoValidationError):
+                exists = False
+            if not exists:
+                return f"Target not found: {target.get('type')} {target.get('id')}."
+        return None
 
     def _resolve_items(self, user, print_list_id, item_ids, service_token):
         if service_token:
@@ -357,7 +395,7 @@ class PrintItemAddView(APIView):
         if not target_type or not target_id:
             return Response({"error": "Missing target type or ID."}, status=status.HTTP_400_BAD_REQUEST)
 
-        target_map = self._target_map()
+        target_map = self.target_map()
         model = target_map.get(target_type)
         if not model:
             return Response({"error": "Unsupported target type."}, status=status.HTTP_400_BAD_REQUEST)
@@ -382,7 +420,8 @@ class PrintItemAddView(APIView):
         )
         return Response(PrintItemSerializer(item).data, status=status.HTTP_201_CREATED)
 
-    def _target_map(self):
+    @staticmethod
+    def target_map():
         from nextintranet_warehouse.models.component import Packet, Component
         from nextintranet_warehouse.models.warehouse import Warehouse
 

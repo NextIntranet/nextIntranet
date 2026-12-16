@@ -13,6 +13,13 @@ from nextintranet_backend.labels.resolver import (
 from nextintranet_backend.models.printList import PrintFile, PrintItem, PrintRenderJob
 
 
+# Target types accepted by a render job without queue items ("targets").
+TARGET_MODEL_MAP = {
+    "packet": ("nextintranet_warehouse", "packet"),
+    "location": ("nextintranet_warehouse", "warehouse"),
+    "component": ("nextintranet_warehouse", "component"),
+}
+
 LABEL_MODEL_MAP = {
     ("nextintranet_warehouse", "packet"): "packet",
     ("nextintranet_warehouse", "warehouse"): "location",
@@ -73,15 +80,16 @@ def render_print_job(job_id):
     job.save(update_fields=["status", "error"])
 
     try:
+        payload = job.payload or {}
         items = list(
             job.items.filter(kind=PrintItem.KIND_LABEL).select_related("content_type")
         )
-        if not items:
+        label_items = [_build_label_item(item) for item in items]
+        label_items += [_build_target_label(target) for target in payload.get("targets") or []]
+        if not label_items:
             raise ValueError("No label items to render.")
 
-        payload = job.payload or {}
         format_type = payload.get("format") or "single"
-        label_items = [_build_label_item(item) for item in items]
         format_params = _build_format_params(payload)
 
         logo_path = prepare_logo_file(color_mode=format_params.get("color_mode", "color"))
@@ -134,6 +142,11 @@ def _build_format_params(payload):
         "skip_labels": int(payload.get("skip_labels", 0)),
         "show_borders": bool(payload.get("show_borders", False)),
         "color_mode": payload.get("color_mode", "color"),
+        # A single label takes its template's size unless the caller asked
+        # for a size explicitly.
+        "size_from_template": format_type == "single"
+        and "width_mm" not in payload
+        and "height_mm" not in payload,
     }
     for key, default in defaults.items():
         value = payload.get(key, default)
@@ -153,6 +166,18 @@ def _build_label_item(item):
     return {"type": label_type, "data": label_data}
 
 
+def _build_target_label(target):
+    """A label straight from {"type", "id"}, with no print queue item behind it."""
+    target_type = target.get("type")
+    model_key = TARGET_MODEL_MAP.get(target_type)
+    if not model_key or not target.get("id"):
+        raise ValueError(f"Unsupported label target: {target}")
+    return {
+        "type": LABEL_MODEL_MAP[model_key],
+        "data": _label_data_for(model_key, target["id"]),
+    }
+
+
 def _resolve_label_type(item):
     content_type = item.content_type
     return LABEL_MODEL_MAP.get((content_type.app_label, content_type.model))
@@ -160,19 +185,21 @@ def _resolve_label_type(item):
 
 def _default_label_data(item):
     content_type = item.content_type
-    if (content_type.app_label, content_type.model) == ("nextintranet_warehouse", "packet"):
-        return {"uuid": str(item.object_id)}
-    if (content_type.app_label, content_type.model) == ("nextintranet_warehouse", "component"):
-        component = _get_model_instance("nextintranet_warehouse", "Component", item.object_id)
+    return _label_data_for((content_type.app_label, content_type.model), item.object_id)
+
+
+def _label_data_for(model_key, object_id):
+    if model_key == ("nextintranet_warehouse", "component"):
+        component = _get_model_instance("nextintranet_warehouse", "Component", object_id)
         return {
             "type": component.name if component else "Component",
-            "serial": str(item.object_id)[:8],
-            "id": str(item.object_id),
+            "serial": str(object_id)[:8],
+            "id": str(object_id),
         }
-    if (content_type.app_label, content_type.model) == ("nextintranet_warehouse", "warehouse"):
-        location = _get_model_instance("nextintranet_warehouse", "Warehouse", item.object_id)
-        return _location_label_data(location, item.object_id)
-    return {"uuid": str(item.object_id)}
+    if model_key == ("nextintranet_warehouse", "warehouse"):
+        location = _get_model_instance("nextintranet_warehouse", "Warehouse", object_id)
+        return _location_label_data(location, object_id)
+    return {"uuid": str(object_id)}
 
 
 def _location_label_data(location, fallback_id):

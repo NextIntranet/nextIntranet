@@ -76,6 +76,7 @@ nav:
     - Printing:
       - Print queues: guide/printing/print-queues.md
       - Label templates: guide/printing/label-templates.md
+      - Label printer: guide/printing/label-printer.md
     - Settings:
       - MCP integration: guide/settings/mcp.md
       - Service tokens: guide/settings/service-tokens.md

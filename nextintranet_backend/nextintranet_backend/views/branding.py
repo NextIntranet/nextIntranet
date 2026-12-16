@@ -106,6 +106,10 @@ class BrandingSettingsView(APIView):
                 branding.logo.delete(save=False)
             branding._clear_pwa_icons()
             branding.logo = file
+            # Store the logo first: generating icons reads (and closes) the
+            # file, and an uploaded file closed before saving fails with
+            # "I/O operation on closed file".
+            branding.save()
             branding.generate_pwa_icons()
             updated_text = True
         elif updated_text and branding.logo:
