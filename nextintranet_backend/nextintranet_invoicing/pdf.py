@@ -17,7 +17,7 @@ from nextintranet_backend.labels.base import DEFAULT_FONT_FAMILY as FONT
 from nextintranet_backend.labels.base import ensure_unicode_fonts
 
 from .calc import money, to_decimal
-from .models import DocumentStatus, DocumentType, OrderDocument
+from .models import Delivery, DeliveryStatus, DocumentStatus, DocumentType, OrderDocument
 
 MARGIN = 14
 PAGE_BOTTOM = 18
@@ -73,6 +73,17 @@ LABELS = {
         "qr_payment": "QR platba",
         "issued_by": "Vystavil",
         "page": "Strana",
+        "delivery": "Dodací list",
+        "deliver_to": "Místo dodání",
+        "dispatch_date": "Datum odeslání",
+        "carrier": "Dopravce",
+        "parcels": "Zásilky",
+        "parcel": "Zásilka",
+        "ordered": "Objednáno",
+        "left": "Zbývá dodat",
+        "partial_notice": "Částečná dodávka – zbývající položky dodáme samostatně.",
+        "received_by": "Převzal (jméno, datum, podpis)",
+        "phone": "Tel.",
     },
     "en": {
         "quote": "Quotation",
@@ -121,6 +132,17 @@ LABELS = {
         "qr_payment": "QR payment",
         "issued_by": "Issued by",
         "page": "Page",
+        "delivery": "Delivery note",
+        "deliver_to": "Deliver to",
+        "dispatch_date": "Dispatch date",
+        "carrier": "Carrier",
+        "parcels": "Parcels",
+        "parcel": "Parcel",
+        "ordered": "Ordered",
+        "left": "Still to deliver",
+        "partial_notice": "Partial delivery – the remaining items follow separately.",
+        "received_by": "Received by (name, date, signature)",
+        "phone": "Phone",
     },
 }
 
@@ -766,3 +788,218 @@ class DocumentPDF(FPDF):
 
 def render_document(document: OrderDocument, preview: bool = False) -> bytes:
     return bytes(DocumentPDF(document_render_data(document, preview)).build().output())
+
+
+# -- delivery note --------------------------------------------------------
+
+def delivery_render_data(delivery: Delivery) -> dict:
+    """A dispatched delivery prints its frozen snapshot; a draft is a preview of the order as it is."""
+    from .deliveries import build_delivery_snapshot
+
+    preview = delivery.status == DeliveryStatus.DRAFT or not delivery.snapshot
+    snapshot = build_delivery_snapshot(delivery) if preview else delivery.snapshot
+    return {
+        **snapshot,
+        "doc_type": "delivery",
+        "currency": "",
+        "number": delivery.number,
+        "status": delivery.status,
+        "dispatch_date": delivery.dispatch_date,
+        "preview": preview,
+        # Parcels stay live: tracking numbers often come after dispatch.
+        "parcels": [
+            {"tracking_number": parcel.tracking_number, "link": parcel.link, "note": parcel.note}
+            for parcel in delivery.parcels.all()
+        ],
+    }
+
+
+def delivery_filename(delivery: Delivery) -> str:
+    title = LABELS.get(delivery.order.language, LABELS["cs"])["delivery"]
+    return f"{slugify(title)}-{slugify(delivery.number) or 'preview'}.pdf"
+
+
+class DeliveryNotePDF(DocumentPDF):
+    """The delivery note: same look as the other documents, quantities instead of prices."""
+
+    def build(self) -> "DeliveryNotePDF":
+        self._title()
+        self._parties()
+        self._details()
+        self._parcels()
+        self._items()
+        self._closing()
+        return self
+
+    def _details(self):
+        t, data = self.t, self.data
+        order = data.get("order") or {}
+        address = data.get("address") or {}
+        gap = 10
+        width = (self.content_width - gap) / 2
+        top = self.get_y()
+        self.set_draw_color(205)
+        self.line(MARGIN, top, self.w - MARGIN, top)
+        top += 3
+
+        # Where the goods go, on the left.
+        y = top
+        self.set_xy(MARGIN, y)
+        self.set_font(FONT, "B", 7.5)
+        self.set_text_color(125)
+        self.cell(width, 4.5, t["deliver_to"].upper())
+        self.set_text_color(0)
+        y += 5.5
+        city = " ".join(filter(None, [address.get("zip_code"), address.get("city")]))
+        phone = f"{t['phone']} {address['phone']}" if address.get("phone") else ""
+        rows = [
+            (address.get("recipient"), "B", 10),
+            (address.get("contact_person"), "", 9),
+            (address.get("street"), "", 9),
+            (city, "", 9),
+            (address.get("country"), "", 9),
+            (phone, "", 9),
+        ]
+        for text, style, size in rows:
+            if not text:
+                continue
+            self.set_font(FONT, style, size)
+            for line in self.wrap(text, width):
+                self.set_xy(MARGIN, y)
+                self.cell(width, 4.8, line)
+                y += 4.8
+        left_bottom = y
+
+        right = [
+            (t["dispatch_date"], fmt_date(data.get("dispatch_date"), self.lang), True),
+            (t["order_number"], order.get("number"), False),
+            (t["customer_reference"], order.get("customer_reference"), False),
+            (t["carrier"], data.get("carrier"), False),
+        ]
+        right_bottom = self._key_values(MARGIN + width + gap, top, width, [pair for pair in right if pair[1]])
+        self.set_y(max(left_bottom, right_bottom) + 4)
+
+    def _parcels(self):
+        parcels = [parcel for parcel in self.data.get("parcels") or [] if parcel.get("tracking_number") or parcel.get("link")]
+        if not parcels:
+            return
+        t = self.t
+        self.ensure_space(12)
+        self.set_x(MARGIN)
+        self.set_font(FONT, "B", 7.5)
+        self.set_text_color(125)
+        self.cell(self.content_width, 5, t["parcels"].upper(), new_x="LMARGIN", new_y="NEXT")
+        self.set_text_color(0)
+        qr = 14
+        for index, parcel in enumerate(parcels, start=1):
+            link = parcel.get("link") or ""
+            height = qr + 2 if link else 6
+            self.ensure_space(height)
+            top = self.get_y()
+            x = MARGIN
+            if link:
+                self.image(_qr_image(link), x=x, y=top, w=qr, h=qr, link=link)
+                x += qr + 3
+            self.set_xy(x, top + (qr / 2 - 4 if link else 0.5))
+            self.set_font(FONT, "B", 9.5)
+            label = f"{t['parcel']} {index}: {parcel.get('tracking_number') or ''}".strip()
+            self.cell(self.content_width - (x - MARGIN), 5, label, link=link or "")
+            if link or parcel.get("note"):
+                self.set_xy(x, top + (qr / 2 + 1 if link else 5.5))
+                self.set_font(FONT, "", 7.5)
+                self.set_text_color(90)
+                small = " · ".join(filter(None, [parcel.get("note"), link]))
+                self.cell(self.content_width - (x - MARGIN), 4, self.truncate(small, self.content_width - (x - MARGIN)), link=link or "")
+                self.set_text_color(0)
+            self.set_y(top + height)
+        self.ln(3)
+
+    def _item_columns(self) -> list[tuple]:
+        t = self.t
+        columns = [("quantity", t["quantity"], 20, "R"), ("unit", t["unit"], 12, "L")]
+        if self.data.get("partial"):
+            columns += [("ordered", t["ordered"], 22, "R"), ("left", t["left"], 26, "R")]
+        description_width = self.content_width - sum(column[2] for column in columns)
+        return [("description", t["item"], description_width, "L")] + columns
+
+    def _items(self):
+        self._table_columns = self._item_columns()
+        self.ensure_space(20)
+        self._table_header()
+        description_width = self._table_columns[0][2] - 3
+        for item in self.data["items"]:
+            self.set_font(FONT, "", 9)
+            name_lines = self.wrap(item.get("name"), description_width) or [""]
+            self.set_font(FONT, "", 8)
+            extra_lines = []
+            for extra in item.get("extras") or []:
+                wrapped = self.wrap(extra, description_width - 4) or [""]
+                extra_lines.extend((index == 0, line) for index, line in enumerate(wrapped))
+            self.set_font(FONT, "", 7.5)
+            note_lines = self.wrap(item.get("note"), description_width)
+            height = 1.6 + len(name_lines) * 4.4 + len(extra_lines) * 3.9 + len(note_lines) * 3.6 + 1.6
+            self.ensure_space(height)
+            top = self.get_y()
+            y = top + 1.6
+            self.set_font(FONT, "", 9)
+            for line in name_lines:
+                self.set_xy(MARGIN + 1, y)
+                self.cell(description_width, 4.4, line)
+                y += 4.4
+            self.set_font(FONT, "", 8)
+            for first, line in extra_lines:
+                if first:
+                    self.set_xy(MARGIN + 2, y)
+                    self.cell(3, 3.9, "•")
+                self.set_xy(MARGIN + 5, y)
+                self.cell(description_width - 4, 3.9, line)
+                y += 3.9
+            self.set_font(FONT, "", 7.5)
+            self.set_text_color(105)
+            for line in note_lines:
+                self.set_xy(MARGIN + 1, y)
+                self.cell(description_width, 3.6, line)
+                y += 3.6
+            self.set_text_color(0)
+
+            values = {
+                "quantity": fmt_quantity(item.get("quantity"), self.lang),
+                "unit": item.get("unit") or "",
+                "ordered": fmt_quantity(item.get("ordered"), self.lang),
+                "left": fmt_quantity(item.get("left"), self.lang) if to_decimal(item.get("left")) else "–",
+            }
+            x = MARGIN + self._table_columns[0][2]
+            for key, _label, width, align in self._table_columns[1:]:
+                self.set_font(FONT, "B" if key == "quantity" else "", 9)
+                self.set_xy(x, top + 1.6)
+                self.fit_cell(width, 4.4, values[key], align=align)
+                x += width
+            self.set_y(top + height)
+            self.set_draw_color(222)
+            self.line(MARGIN, self.get_y(), self.w - MARGIN, self.get_y())
+        self._table_columns = None
+        self.ln(5)
+
+    def _closing(self):
+        if self.data.get("partial"):
+            self.ensure_space(6)
+            self.set_font(FONT, "", 8.5)
+            self.set_x(MARGIN)
+            self.cell(self.content_width, 5, self.t["partial_notice"], new_x="LMARGIN", new_y="NEXT")
+            self.ln(2)
+        super()._closing()
+        # Room for the customer's signature on handover.
+        self.ensure_space(22)
+        self.ln(12)
+        x = self.w - MARGIN - 80
+        self.set_draw_color(150)
+        self.line(x, self.get_y(), self.w - MARGIN, self.get_y())
+        self.set_xy(x, self.get_y() + 1)
+        self.set_font(FONT, "", 7.5)
+        self.set_text_color(110)
+        self.cell(80, 4, self.t["received_by"], align="C")
+        self.set_text_color(0)
+
+
+def render_delivery_note(delivery: Delivery) -> bytes:
+    return bytes(DeliveryNotePDF(delivery_render_data(delivery)).build().output())

@@ -14,6 +14,7 @@ import { ApproxInBase, CurrencySelect } from "@/components/sales/useCurrencies"
 import { OrderDocumentsCard } from "@/components/sales/OrderDocumentsCard"
 import { OrderExpensesCard } from "@/components/sales/OrderExpensesCard"
 import { OrderItemsCard } from "@/components/sales/OrderItemsCard"
+import { OrderDeliveriesCard } from "@/components/sales/OrderDeliveriesCard"
 import { OrderPaymentsCard } from "@/components/sales/OrderPaymentsCard"
 import { usePaymentMethods, useResponsibleUsers } from "@/components/sales/useOrderOptions"
 import {
@@ -53,7 +54,7 @@ import { useBreadcrumbTitle } from "@/components/breadcrumbTitle"
 /** Key of orders in the backend notes registry (notes and files hang off it). */
 const ORDER_NOTES_TARGET = "invoicing.order"
 
-type CardId = "items" | "payments" | "expenses" | "notes" | "documents" | "files" | "customer" | "profit" | "details"
+type CardId = "items" | "payments" | "deliveries" | "expenses" | "notes" | "documents" | "files" | "customer" | "profit" | "details"
 
 /**
  * What each step of the order puts first. Cards listed in `open` start unfolded; the rest
@@ -61,32 +62,32 @@ type CardId = "items" | "payments" | "expenses" | "notes" | "documents" | "files
  */
 const STEP_LAYOUT: Record<OrderStatus, { left: CardId[]; right: CardId[]; open: CardId[] }> = {
   draft: {
-    left: ["items", "notes", "expenses", "payments"],
+    left: ["items", "notes", "expenses", "payments", "deliveries"],
     right: ["customer", "documents", "details", "files", "profit"],
     open: ["items", "notes", "customer", "documents", "details", "files"],
   },
   quoted: {
-    left: ["items", "notes", "expenses", "payments"],
+    left: ["items", "notes", "expenses", "payments", "deliveries"],
     right: ["documents", "customer", "files", "profit", "details"],
     open: ["items", "notes", "documents", "customer", "files"],
   },
   in_progress: {
-    left: ["items", "payments", "expenses", "notes"],
+    left: ["items", "payments", "deliveries", "expenses", "notes"],
     right: ["documents", "files", "customer", "profit", "details"],
-    open: ["items", "payments", "expenses", "notes", "documents", "files", "customer"],
+    open: ["deliveries", "items", "payments", "expenses", "notes", "documents", "files", "customer"],
   },
   awaiting_payment: {
-    left: ["payments", "notes", "items", "expenses"],
+    left: ["payments", "deliveries", "notes", "items", "expenses"],
     right: ["documents", "customer", "profit", "files", "details"],
-    open: ["payments", "notes", "documents", "customer"],
+    open: ["deliveries", "payments", "notes", "documents", "customer"],
   },
   paid: {
-    left: ["payments", "notes", "items", "expenses"],
+    left: ["payments", "deliveries", "notes", "items", "expenses"],
     right: ["profit", "documents", "customer", "files", "details"],
-    open: ["payments", "notes", "profit", "documents"],
+    open: ["deliveries", "payments", "notes", "profit", "documents"],
   },
   cancelled: {
-    left: ["notes", "items", "expenses", "payments"],
+    left: ["notes", "items", "expenses", "payments", "deliveries"],
     right: ["documents", "customer", "files", "details", "profit"],
     open: ["notes", "documents"],
   },
@@ -179,11 +180,15 @@ export function SalesOrderDetailPage() {
 
   // Payments come in once a proforma invoice or an invoice asks for money.
   const asksForMoney = order.documents.some((document) => document.doc_type !== "quote" && document.status !== "cancelled")
-  const shown = (card: CardId) => card !== "payments" || asksForMoney
+  // Deliveries once there is something to deliver, or something was delivered.
+  const deliverable = order.deliveries.length > 0 || Object.keys(order.delivery.lines).length > 0
+  const shown = (card: CardId) =>
+    card === "payments" ? asksForMoney : card === "deliveries" ? deliverable && order.status !== "draft" : true
 
   const cards: Record<CardId, ReactNode> = {
     items: <OrderItemsCard order={order} canEdit={canEdit} />,
     payments: <OrderPaymentsCard order={order} canEdit={canEdit} />,
+    deliveries: <OrderDeliveriesCard order={order} canEdit={canEdit} />,
     expenses: <OrderExpensesCard order={order} canEdit={canEdit} />,
     notes: (
       <SectionCard title="Notes">

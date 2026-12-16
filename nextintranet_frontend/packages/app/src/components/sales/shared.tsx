@@ -88,6 +88,7 @@ export interface NumberSeries {
   quote_format: string
   proforma_format: string
   invoice_format: string
+  delivery_format: string
   is_default: boolean
   is_active: boolean
   next_order_number: string
@@ -126,6 +127,8 @@ export interface CatalogItem {
   /** In the base currency. */
   unit_cost: string | null
   options: CatalogItemOption[]
+  /** A service is never delivered. */
+  is_service: boolean
   is_active: boolean
 }
 
@@ -184,6 +187,8 @@ export interface OrderItem {
   vat_rate: string
   unit_cost: string | null
   total_net: string
+  /** A service is never delivered and does not count toward the delivery state. */
+  is_service: boolean
 }
 
 export interface OrderExpense {
@@ -255,6 +260,97 @@ export interface OrderPayment {
   next_due_date: string | null
 }
 
+/** A carrier deliveries go with (Settings → Sales). */
+export interface Carrier {
+  id: number
+  name: string
+  /** With {tracking} where the parcel number goes; empty for no link. */
+  tracking_url_template: string
+  is_default: boolean
+  is_active: boolean
+  position: number
+}
+
+export type DeliveryStatus = "draft" | "dispatched" | "delivered" | "cancelled"
+
+export interface DeliveryLine {
+  id: number
+  order_item_id: number
+  name: string
+  unit: string
+  ordered: string
+  extras: string[]
+  quantity: string
+  note: string
+}
+
+export interface DeliveryParcel {
+  id: number
+  tracking_number: string
+  /** Typed by hand; empty when the carrier's link is used. */
+  tracking_url: string
+  /** The link to follow: the typed one or the carrier's. */
+  link: string
+  weight_kg: string | null
+  note: string
+  position: number
+}
+
+/** One shipment of the order with its delivery note. */
+export interface Delivery {
+  id: string
+  number: string
+  status: DeliveryStatus
+  dispatch_date: string | null
+  delivered_at: string | null
+  carrier_id: number | null
+  carrier_name: string | null
+  recipient: string
+  contact_person: string
+  phone: string
+  street: string
+  city: string
+  zip_code: string
+  country: string
+  note: string
+  internal_note: string
+  items: DeliveryLine[]
+  parcels: DeliveryParcel[]
+  created_by_name: string
+  created_at: string
+  updated_at: string
+}
+
+export interface DeliveryLineState {
+  ordered: string
+  delivered: string
+  /** In draft deliveries; not counted yet. */
+  planned: string
+  left: string
+}
+
+export interface DeliverySummary {
+  state: "none" | "partial" | "delivered"
+  ordered_units: string
+  delivered_units: string
+  /** By order line id; services are not listed. */
+  lines: Record<string, DeliveryLineState>
+}
+
+export const deliveryStatusLabel: Record<DeliveryStatus, string> = {
+  draft: "Draft",
+  dispatched: "Dispatched",
+  delivered: "Delivered",
+  cancelled: "Cancelled",
+}
+
+export const deliveryStatusClass: Record<DeliveryStatus, string> = {
+  draft: "bg-muted text-muted-foreground",
+  dispatched: "bg-sky-100 text-sky-800",
+  delivered: "bg-green-100 text-green-700",
+  cancelled: "bg-rose-100 text-rose-700",
+}
+
 /** One payment of the order; negative is money given back. */
 export interface OrderPaymentRow extends DocumentPayment {
   /** The proforma or invoice it pays; null for money not paired with a document. */
@@ -290,6 +386,7 @@ export interface OrderSummary {
   is_editable: boolean
   totals: OrderTotals
   payment: OrderPayment
+  delivery: DeliverySummary
   created_by_name: string | null
   created_at: string
   updated_at: string
@@ -303,6 +400,7 @@ export interface OrderDetail extends OrderSummary {
   documents: OrderDocument[]
   /** Every payment of the order, also those without a document and refunds. */
   payments: OrderPaymentRow[]
+  deliveries: Delivery[]
 }
 
 /** The normal path of an order; "cancelled" stands outside of it. */
@@ -370,6 +468,21 @@ export function PaymentBadge({ payment, currency }: { payment: OrderPayment; cur
       {formatMoney(payment.unpaid_amount, currency)}
       {partly ? " left" : ""}
       {payment.next_due_date ? ` · ${overdue ? "overdue since" : "due"} ${formatDate(payment.next_due_date)}` : ""}
+    </span>
+  )
+}
+
+/** The delivery state of an order: a dash with nothing to deliver or nothing sent yet. */
+export function DeliveryBadge({ delivery }: { delivery: DeliverySummary | undefined }) {
+  if (!delivery || delivery.state === "none") {
+    return <span className="text-sm text-muted-foreground">–</span>
+  }
+  const units = `${trimDecimal(delivery.delivered_units)}/${trimDecimal(delivery.ordered_units)}`
+  return delivery.state === "delivered" ? (
+    <span className={cn(badgeClass, "bg-green-100 text-green-700")}>Delivered</span>
+  ) : (
+    <span className={cn(badgeClass, "bg-sky-100 text-sky-800")} title={`${units} units delivered`}>
+      Partly · {units}
     </span>
   )
 }

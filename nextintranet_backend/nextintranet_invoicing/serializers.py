@@ -8,6 +8,10 @@ from nextintranet_warehouse.models.component import Component
 
 from .calc import line_net
 from .models import (
+    Carrier,
+    Delivery,
+    DeliveryItem,
+    DeliveryParcel,
     CatalogItem,
     CatalogItemOption,
     Customer,
@@ -23,6 +27,7 @@ from .models import (
     SellerBankAccount,
 )
 from .permissions import has_sales_level
+from .deliveries import delivery_summary
 from .services import (
     next_order_number,
     order_totals,
@@ -124,7 +129,7 @@ class NumberSeriesSerializer(serializers.ModelSerializer):
     class Meta:
         model = NumberSeries
         fields = [
-            "id", "name", "order_format", "quote_format", "proforma_format", "invoice_format",
+            "id", "name", "order_format", "quote_format", "proforma_format", "invoice_format", "delivery_format",
             "is_default", "is_active", "next_order_number", "orders_count", "created_at",
         ]
         read_only_fields = ["created_at"]
@@ -151,6 +156,9 @@ class NumberSeriesSerializer(serializers.ModelSerializer):
         return self._format(value, document=True)
 
     def validate_invoice_format(self, value):
+        return self._format(value, document=True)
+
+    def validate_delivery_format(self, value):
         return self._format(value, document=True)
 
 
@@ -233,7 +241,7 @@ class CatalogItemSerializer(PricedSerializer):
         model = CatalogItem
         fields = [
             "id", "name", "description", "unit", "prices", "price", "vat_rate", "unit_cost", "options",
-            "is_active", "created_at",
+            "is_service", "is_active", "created_at",
         ]
         read_only_fields = ["created_at"]
 
@@ -291,7 +299,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
         fields = [
             "id", "position", "component_id", "component_name", "catalog_item_id", "name", "description",
             "quantity", "unit", "unit_price", "list_price", "extras", "full_unit_price", "full_list_price",
-            "list_difference", "discount_percent", "vat_rate", "unit_cost", "total_net",
+            "list_difference", "discount_percent", "vat_rate", "unit_cost", "total_net", "is_service",
         ]
         read_only_fields = ["list_price"]
 
@@ -410,6 +418,64 @@ def _stringify(value):
     return str(value)
 
 
+class CarrierSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Carrier
+        fields = ["id", "name", "tracking_url_template", "is_default", "is_active", "position"]
+        read_only_fields = ["position"]
+
+    def validate_tracking_url_template(self, value):
+        value = (value or "").strip()
+        if value and "{tracking}" not in value:
+            raise serializers.ValidationError("Put {tracking} where the parcel number goes.")
+        return value
+
+
+class DeliveryItemSerializer(serializers.ModelSerializer):
+    order_item_id = serializers.IntegerField(read_only=True)
+    name = serializers.CharField(source="order_item.name", read_only=True)
+    unit = serializers.CharField(source="order_item.unit", read_only=True)
+    ordered = serializers.DecimalField(source="order_item.quantity", max_digits=14, decimal_places=3, read_only=True)
+    extras = serializers.SerializerMethodField()
+
+    class Meta:
+        model = DeliveryItem
+        fields = ["id", "order_item_id", "name", "unit", "ordered", "extras", "quantity", "note"]
+
+    def get_extras(self, obj) -> list[str]:
+        return [extra.name for extra in obj.order_item.extras.all()]
+
+
+class DeliveryParcelSerializer(serializers.ModelSerializer):
+    # The typed link, else the carrier's link with the number filled in.
+    link = serializers.CharField(read_only=True)
+
+    class Meta:
+        model = DeliveryParcel
+        fields = ["id", "tracking_number", "tracking_url", "link", "weight_kg", "note", "position"]
+
+
+class DeliverySerializer(serializers.ModelSerializer):
+    order_id = serializers.UUIDField(read_only=True)
+    order_number = serializers.CharField(source="order.number", read_only=True)
+    carrier_id = serializers.IntegerField(read_only=True, allow_null=True)
+    carrier_name = serializers.CharField(source="carrier.name", read_only=True, default=None)
+    items = DeliveryItemSerializer(many=True, read_only=True)
+    parcels = DeliveryParcelSerializer(many=True, read_only=True)
+    created_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Delivery
+        fields = [
+            "id", "order_id", "order_number", "number", "status", "dispatch_date", "delivered_at", "carrier_id",
+            "carrier_name", "recipient", "contact_person", "phone", "street", "city", "zip_code", "country", "note",
+            "internal_note", "items", "parcels", "created_by_name", "created_at", "updated_at",
+        ]
+
+    def get_created_by_name(self, obj) -> str:
+        return user_name(obj.created_by)
+
+
 class OrderListSerializer(serializers.ModelSerializer):
     seller_id = serializers.PrimaryKeyRelatedField(source="seller", queryset=Seller.objects.all(), required=False)
     seller_name = serializers.CharField(source="seller.name", read_only=True)
@@ -433,6 +499,8 @@ class OrderListSerializer(serializers.ModelSerializer):
     created_by_name = serializers.SerializerMethodField()
     totals = serializers.SerializerMethodField()
     payment = serializers.SerializerMethodField()
+    # Delivery state: none / partial / delivered, with per-line quantities.
+    delivery = serializers.SerializerMethodField()
     is_editable = serializers.BooleanField(read_only=True)
 
     class Meta:
@@ -442,7 +510,7 @@ class OrderListSerializer(serializers.ModelSerializer):
             "series_id", "series_name", "payment_method_id", "payment_method_name",
             "responsible_id", "responsible_name",
             "currency", "language", "customer_reference", "note", "internal_note", "is_editable",
-            "totals", "payment", "created_by_name", "created_at", "updated_at",
+            "totals", "payment", "delivery", "created_by_name", "created_at", "updated_at",
         ]
         read_only_fields = ["created_at", "updated_at"]
 
@@ -472,6 +540,9 @@ class OrderListSerializer(serializers.ModelSerializer):
         totals.pop("line_totals")
         return _stringify(totals)
 
+    def get_delivery(self, obj):
+        return _stringify(delivery_summary(obj))
+
     def get_payment(self, obj):
         return _stringify(payment_summary(obj))
 
@@ -487,6 +558,9 @@ class OrderDetailSerializer(OrderListSerializer):
     documents = OrderDocumentSerializer(many=True, read_only=True)
     # Every payment of the order, also those without a document and refunds.
     payments = OrderPaymentSerializer(many=True, read_only=True)
+    deliveries = DeliverySerializer(many=True, read_only=True)
 
     class Meta(OrderListSerializer.Meta):
-        fields = OrderListSerializer.Meta.fields + ["seller", "customer", "items", "expenses", "documents", "payments"]
+        fields = OrderListSerializer.Meta.fields + [
+            "seller", "customer", "items", "expenses", "documents", "payments", "deliveries",
+        ]

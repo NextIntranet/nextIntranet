@@ -1568,3 +1568,177 @@ class McpTests(SalesTestCase):
         self.assertEqual(refunded["payment"]["paid_amount"], "0.00")
         removed = write.remove_sales_payment(order.number, payment["id"])
         self.assertEqual(len(removed["payments"]), 1)
+
+
+class DeliveryTests(SalesTestCase):
+    def _toolset(self, cls, *scopes):
+        return cls(request=SimpleNamespace(auth=ServiceToken(scopes=list(scopes), created_by=self.user)))
+
+    def make_delivery_order(self) -> Order:
+        """3 cameras with a dome, 1 mounting kit and an installation service."""
+        order = services.create_order(customer=self.customer, user=self.user)
+        camera = OrderItem.objects.create(order=order, position=1, name="AMASP01", quantity=3, unit_price=D("25000"))
+        OrderItemExtra.objects.create(item=camera, name="Skleněná kopule", unit_price=D("1200"))
+        OrderItem.objects.create(order=order, position=2, name="Montážní sada", quantity=1, unit_price=D("900"))
+        OrderItem.objects.create(order=order, position=3, name="Instalace", quantity=1, unit_price=D("5000"), is_service=True)
+        return order
+
+    def test_order_is_delivered_in_parts(self):
+        from . import deliveries
+        from .models import Carrier, DeliveryStatus
+
+        order = self.make_delivery_order()
+        camera, kit, service = order.items.order_by("position")
+        self.assertEqual(deliveries.delivery_summary(order)["state"], "none")
+
+        # A new delivery takes everything left, never the service.
+        everything = deliveries.create_delivery(order, user=self.user)
+        self.assertEqual({line.order_item_id: line.quantity for line in everything.items.all()}, {camera.id: 3, kit.id: 1})
+        self.assertEqual(everything.recipient, self.customer.name)
+        self.assertEqual(everything.carrier, Carrier.objects.get(is_default=True))
+        deliveries.delete_delivery(everything)
+
+        first = deliveries.create_delivery(
+            order, items=[{"order_item": camera.id, "quantity": 2}, {"order_item": kit.id, "quantity": 1}],
+            city="Ondřejov", recipient="Hvězdárna",
+        )
+        summary = deliveries.delivery_summary(order)
+        self.assertEqual((summary["state"], summary["lines"][str(camera.id)]["planned"]), ("none", D("2")))  # a draft does not count
+
+        first = deliveries.dispatch_delivery(first, dispatch_date=datetime.date(2026, 12, 18), user=self.user)
+        self.assertEqual((first.status, first.number), (DeliveryStatus.DISPATCHED, "D20260001"))
+        self.assertEqual(first.snapshot["address"]["recipient"], "Hvězdárna")
+        self.assertTrue(first.snapshot["partial"])
+        self.assertEqual([(line["name"], line["quantity"], line["left"], line["extras"]) for line in first.snapshot["items"]],
+                         [("AMASP01", "2.000", "1.000", ["Skleněná kopule"]), ("Montážní sada", "1.000", "0.000", [])])
+        summary = deliveries.delivery_summary(order)
+        self.assertEqual((summary["state"], summary["delivered_units"], summary["ordered_units"]), ("partial", D("3"), D("4")))
+
+        # A dispatched delivery's address and lines are frozen; parcels stay open.
+        with self.assertRaises(ValidationError):
+            deliveries.update_delivery(first, city="Praha")
+        deliveries.set_parcels(first, [{"tracking_number": "71234567890"}, {"tracking_number": "71234567891", "weight_kg": "2.5"}])
+        parcels = list(first.parcels.all())
+        self.assertEqual(parcels[0].link, "https://www.ppl.cz/vyhledat-zasilku?shipmentId=71234567890")
+        deliveries.set_parcels(first, [{"parcel_id": parcels[0].id, "tracking_url": "https://example.com/t"}], [parcels[1].id])
+        self.assertEqual([parcel.link for parcel in first.parcels.all()], ["https://example.com/t"])
+
+        # More than is left is refused at dispatch.
+        too_many = deliveries.create_delivery(order, items=[{"order_item": camera.id, "quantity": 2}])
+        with self.assertRaises(ValidationError):
+            deliveries.dispatch_delivery(too_many)
+        deliveries.update_delivery(too_many, items=[{"order_item": camera.id, "quantity": 1}])
+        second = deliveries.dispatch_delivery(too_many, dispatch_date=datetime.date(2027, 1, 8))
+        self.assertEqual(second.number, "D20270001")
+        self.assertFalse(second.snapshot["partial"])
+        self.assertEqual(deliveries.delivery_summary(order)["state"], "delivered")
+        with self.assertRaises(ValidationError):
+            deliveries.create_delivery(order)  # nothing left
+
+        # Delivered lines are protected on the order.
+        with self.assertRaises(ValidationError):
+            deliveries.ensure_item_quantity(camera, 2)
+        with self.assertRaises(ValidationError):
+            deliveries.release_item(kit)
+        with self.assertRaises(ValidationError):
+            deliveries.create_delivery(order, items=[{"order_item": service.id, "quantity": 1}])
+
+        # Cancelling gives the units back; marking delivered records the date.
+        deliveries.cancel_delivery(second)
+        self.assertEqual(deliveries.delivery_summary(order)["state"], "partial")
+        deliveries.mark_delivered(first, datetime.date(2026, 12, 19))
+        first.refresh_from_db()
+        self.assertEqual((first.status, first.delivered_at), (DeliveryStatus.DELIVERED, datetime.date(2026, 12, 19)))
+
+    def test_delivery_note_renders_for_draft_and_dispatched(self):
+        from . import deliveries
+        from .pdf import delivery_render_data, render_delivery_note
+
+        for language in ("cs", "en"):
+            order = self.make_delivery_order()
+            order.language = language
+            order.save()
+            camera = order.items.get(position=1)
+            delivery = deliveries.create_delivery(order, items=[{"order_item": camera.id, "quantity": 1, "note": "SN 0001"}])
+            self.assertTrue(delivery_render_data(delivery)["preview"])
+            self.assertTrue(render_delivery_note(delivery).startswith(b"%PDF"))
+            delivery = deliveries.dispatch_delivery(delivery)
+            deliveries.set_parcels(delivery, [{"tracking_number": "Z 123 4567 890"}])
+            data = delivery_render_data(delivery)
+            self.assertFalse(data["preview"])
+            self.assertEqual(data["parcels"][0]["tracking_number"], "Z 123 4567 890")
+            self.assertGreater(len(render_delivery_note(delivery)), 5000)
+
+    def test_deliveries_over_the_api(self):
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+        order = self.make_delivery_order()
+        camera = order.items.get(position=1)
+        base = f"/api/v1/invoicing/orders/{order.id}/"
+
+        created = client.post(f"{base}deliveries/", {"items": [{"order_item_id": camera.id, "quantity": 1}],
+                                                    "note": "Křehké"}, format="json")
+        self.assertEqual(created.status_code, 201, created.content)
+        delivery = created.data["deliveries"][0]
+        self.assertEqual((delivery["status"], delivery["items"][0]["quantity"], delivery["note"]), ("draft", "1.000", "Křehké"))
+        self.assertEqual(created.data["delivery"]["lines"][str(camera.id)]["planned"], "1.000")
+
+        url = f"{base}deliveries/{delivery['id']}/"
+        patched = client.patch(url, {"city": "Ondřejov", "items": [{"order_item_id": camera.id, "quantity": 2}]}, format="json")
+        self.assertEqual(patched.data["deliveries"][0]["items"][0]["quantity"], "2.000")
+        self.assertEqual(client.get(f"{url}pdf/").status_code, 200)
+
+        dispatched = client.post(f"{url}dispatch/", {"dispatch_date": "2026-12-18"}, format="json").data
+        self.assertEqual((dispatched["deliveries"][0]["number"], dispatched["delivery"]["state"]), ("D20260001", "partial"))
+        parcels = client.post(f"{url}parcels/", {"parcels": [{"tracking_number": "123"}]}, format="json").data
+        self.assertEqual(parcels["deliveries"][0]["parcels"][0]["link"], "https://www.ppl.cz/vyhledat-zasilku?shipmentId=123")
+        self.assertEqual(client.patch(url, {"city": "Praha"}, format="json").status_code, 400)
+        self.assertEqual(client.delete(url).status_code, 400)
+
+        # The order line cannot drop below what was delivered, nor be removed.
+        item_url = f"{base}items/{camera.id}/"
+        self.assertEqual(client.patch(item_url, {"quantity": "1"}, format="json").status_code, 400)
+        self.assertEqual(client.delete(item_url).status_code, 400)
+
+        self.assertEqual(client.post(f"{url}delivered/", {}, format="json").data["deliveries"][0]["status"], "delivered")
+        self.assertEqual(client.post(f"{url}cancel/", {}, format="json").data["deliveries"][0]["status"], "cancelled")
+        listed = client.get("/api/v1/invoicing/orders/").data[0]
+        self.assertEqual(listed["delivery"]["state"], "none")
+
+        carriers = client.get("/api/v1/invoicing/carriers/").data
+        self.assertEqual(carriers[0]["name"], "PPL")
+        bad = client.post("/api/v1/invoicing/carriers/", {"name": "X", "tracking_url_template": "https://x"}, format="json")
+        self.assertEqual(bad.status_code, 400)
+
+    def test_deliveries_through_mcp(self):
+        write = self._toolset(SalesWriteToolset, "mcp:write")
+        read = self._toolset(SalesReadToolset, "mcp:read")
+        order = write.create_sales_order(customer_id=str(self.customer.id), items=[
+            {"name": "AMASP01", "quantity": 3, "unit_price": 25000},
+            {"name": "Instalace", "quantity": 1, "unit_price": 5000, "is_service": True},
+        ])
+        camera = order["items"][0]
+        self.assertIn("PPL", [carrier["name"] for carrier in read.list_sales_carriers()])
+
+        draft = write.create_sales_delivery(order["number"], items=[{"item_id": camera["id"], "quantity": 2}],
+                                            carrier="zásilkovna", city="Ondřejov")
+        self.assertEqual((draft["status"], draft["carrier_name"], draft["city"]), ("draft", "Zásilkovna", "Ondřejov"))
+        updated = write.update_sales_delivery(draft["id"], items=[{"item_id": camera["id"], "quantity": 1}], note="Křehké")
+        self.assertEqual((updated["items"][0]["quantity"], updated["note"]), ("1.000", "Křehké"))
+        sent = write.dispatch_sales_delivery(draft["id"], dispatch_date="2026-12-18")
+        self.assertEqual((sent["number"], sent["order_delivery"]["state"]), ("D20260001", "partial"))
+        with_parcel = write.set_sales_delivery_parcels(draft["id"], [{"tracking_number": "Z1234"}])
+        self.assertEqual(with_parcel["parcels"][0]["link"], "https://tracking.packeta.com/cs/?id=Z1234")
+        self.assertEqual(write.mark_sales_delivery_delivered(draft["id"])["status"], "delivered")
+
+        rest = write.create_sales_delivery(order["number"], dispatch=True)
+        self.assertEqual((rest["items"][0]["quantity"], rest["order_delivery"]["state"]), ("2.000", "delivered"))
+        listed = read.list_sales_deliveries(order["number"])
+        self.assertEqual((len(listed["deliveries"]), listed["delivery"]["state"]), (2, "delivered"))
+        with self.assertRaises(ValueError):
+            write.set_sales_order_items(order["number"], [{"item_id": camera["id"], "quantity": 1}])
+        with self.assertRaises(ValueError):
+            write.create_sales_delivery(order["number"], carrier="Nobody")
+        self.assertEqual(write.cancel_sales_delivery(rest["id"])["status"], "cancelled")
+        draft2 = write.create_sales_delivery(order["number"])
+        self.assertTrue(write.cancel_sales_delivery(draft2["id"])["deleted"])

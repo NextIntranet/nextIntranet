@@ -411,6 +411,7 @@ def catalog_item_defaults(
         "list_price": unit_price,
         "unit_cost": unit_cost if unit_cost is not None else item.unit_cost,
         "vat_rate": vat_rate,
+        "is_service": item.is_service,
     }
     return fields, extras
 

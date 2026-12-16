@@ -151,6 +151,9 @@ class NumberSeries(NIModel):
     quote_format = models.CharField(max_length=64, default="N{year}{seq:04d}", verbose_name=_("Quote number"))
     proforma_format = models.CharField(max_length=64, default="Z{year}{seq:04d}", verbose_name=_("Proforma number"))
     invoice_format = models.CharField(max_length=64, default="{year}{seq:04d}", verbose_name=_("Invoice number"))
+    delivery_format = models.CharField(
+        max_length=64, default="D{year}{seq:04d}", verbose_name=_("Delivery note number")
+    )
     is_default = models.BooleanField(default=False, verbose_name=_("Default series"))
     is_active = models.BooleanField(default=True, verbose_name=_("Active"))
 
@@ -181,6 +184,8 @@ class CatalogItem(NIModel):
     vat_rate = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True, verbose_name=_("VAT rate (%)"))
     # In the base currency.
     unit_cost = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True, verbose_name=_("Unit cost"))
+    # A service (installation, development, ...) is not delivered: it never goes on a delivery note.
+    is_service = models.BooleanField(default=False, verbose_name=_("Service (not delivered)"))
     is_active = models.BooleanField(default=True, verbose_name=_("Active"))
 
     class Meta:
@@ -360,6 +365,8 @@ class OrderItem(models.Model):
     catalog_item = models.ForeignKey(
         CatalogItem, on_delete=models.SET_NULL, null=True, blank=True, related_name="order_items"
     )
+    # A service is not delivered: it never goes on a delivery and does not count toward the delivery state.
+    is_service = models.BooleanField(default=False)
     # The price list price of the base item in the order currency when the line was made;
     # only shown in the UI next to `unit_price` so a deviation is visible, never printed.
     list_price = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True)
@@ -532,3 +539,139 @@ class DocumentPayment(models.Model):
 
     def __str__(self):
         return f"{self.amount} on {self.date}"
+
+
+class Carrier(models.Model):
+    """A carrier or way of handing over goods; the list is kept in Settings → Sales.
+
+    A parcel's tracking link is filled in from `tracking_url_template` unless typed.
+    """
+
+    name = models.CharField(max_length=100, verbose_name=_("Name"))
+    tracking_url_template = models.CharField(
+        max_length=500,
+        blank=True,
+        verbose_name=_("Tracking link"),
+        help_text=_("With {tracking} where the parcel number goes, e.g. https://…?id={tracking}. Empty: no link."),
+    )
+    is_default = models.BooleanField(default=False, verbose_name=_("Default carrier"))
+    is_active = models.BooleanField(default=True, verbose_name=_("Active"))
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["position", "id"]
+        verbose_name = _("Carrier")
+        verbose_name_plural = _("Carriers")
+
+    def __str__(self):
+        return self.name
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if self.is_default:
+            Carrier.objects.exclude(pk=self.pk).filter(is_default=True).update(is_default=False)
+
+    def tracking_url(self, tracking_number: str) -> str:
+        if not self.tracking_url_template or not tracking_number:
+            return ""
+        return self.tracking_url_template.replace("{tracking}", tracking_number.replace(" ", ""))
+
+
+class DeliveryStatus(models.TextChoices):
+    DRAFT = "draft", _("Draft")
+    DISPATCHED = "dispatched", _("Dispatched")
+    DELIVERED = "delivered", _("Delivered")
+    CANCELLED = "cancelled", _("Cancelled")
+
+
+# Deliveries whose quantities count as delivered.
+DELIVERY_COUNTED_STATUSES = frozenset({DeliveryStatus.DISPATCHED, DeliveryStatus.DELIVERED})
+
+
+class Delivery(NIModel):
+    """One shipment of an order with its delivery note; an order delivered in parts has several.
+
+    A draft has no number yet; dispatching numbers it and freezes its snapshot (address and
+    lines), like an issued document. Its parcels stay editable, as tracking numbers often
+    arrive later.
+    """
+
+    order = models.ForeignKey(Order, on_delete=models.PROTECT, related_name="deliveries")
+    number = models.CharField(max_length=32, blank=True, verbose_name=_("Number"))
+    status = models.CharField(
+        max_length=16, choices=DeliveryStatus.choices, default=DeliveryStatus.DRAFT, verbose_name=_("Status")
+    )
+    dispatch_date = models.DateField(null=True, blank=True, verbose_name=_("Dispatch date"))
+    delivered_at = models.DateField(null=True, blank=True, verbose_name=_("Delivered on"))
+    carrier = models.ForeignKey(
+        Carrier, on_delete=models.SET_NULL, null=True, blank=True, related_name="deliveries", verbose_name=_("Carrier")
+    )
+    # Where the goods go; prefilled from the customer.
+    recipient = models.CharField(max_length=255, blank=True, verbose_name=_("Recipient"))
+    contact_person = models.CharField(max_length=255, blank=True, verbose_name=_("Contact person"))
+    phone = models.CharField(max_length=64, blank=True, verbose_name=_("Phone"))
+    street = models.CharField(max_length=255, blank=True, verbose_name=_("Street"))
+    city = models.CharField(max_length=255, blank=True, verbose_name=_("City"))
+    zip_code = models.CharField(max_length=20, blank=True, verbose_name=_("ZIP code"))
+    country = models.CharField(max_length=100, blank=True, verbose_name=_("Country"))
+    note = models.TextField(blank=True, verbose_name=_("Note printed on the delivery note"))
+    internal_note = models.TextField(blank=True, verbose_name=_("Internal note"))
+    # Frozen at dispatch: seller, customer, address, lines, order reference.
+    snapshot = models.JSONField(default=dict, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["created_at"]
+        verbose_name = _("Delivery")
+        verbose_name_plural = _("Deliveries")
+
+    def __str__(self):
+        return self.number or f"Draft delivery of {self.order.number}"
+
+
+class DeliveryItem(models.Model):
+    """How many units of one order line go in a delivery."""
+
+    delivery = models.ForeignKey(Delivery, on_delete=models.CASCADE, related_name="items")
+    # A line that was delivered cannot be deleted from the order.
+    order_item = models.ForeignKey(OrderItem, on_delete=models.PROTECT, related_name="delivery_items")
+    quantity = models.DecimalField(max_digits=14, decimal_places=3)
+    # E.g. serial numbers of the units, until they are tracked per unit.
+    note = models.CharField(max_length=500, blank=True)
+
+    class Meta:
+        ordering = ["order_item__position", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["delivery", "order_item"], name="invoicing_delivery_item_unique"),
+        ]
+
+    def __str__(self):
+        return f"{self.quantity} × {self.order_item.name}"
+
+
+class DeliveryParcel(models.Model):
+    """One parcel of a delivery with its tracking number."""
+
+    delivery = models.ForeignKey(Delivery, on_delete=models.CASCADE, related_name="parcels")
+    tracking_number = models.CharField(max_length=100, blank=True)
+    # Typed by hand; otherwise the carrier's link with the number filled in.
+    tracking_url = models.CharField(max_length=500, blank=True)
+    weight_kg = models.DecimalField(max_digits=8, decimal_places=3, null=True, blank=True)
+    note = models.CharField(max_length=255, blank=True)
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["position", "id"]
+
+    def __str__(self):
+        return self.tracking_number or f"Parcel {self.position}"
+
+    @property
+    def link(self) -> str:
+        if self.tracking_url:
+            return self.tracking_url
+        carrier = self.delivery.carrier
+        return carrier.tracking_url(self.tracking_number) if carrier else ""

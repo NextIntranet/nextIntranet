@@ -186,6 +186,18 @@ export function SalesPriceListPage() {
                       />
                     )}
                     <FullPrices item={item} />
+                    <label
+                      className="ml-1.5 mt-0.5 inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground"
+                      title="A service (installation, development, …) never goes on a delivery note"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={item.is_service}
+                        disabled={!canEdit}
+                        onChange={(event) => void patch(item, { is_service: event.target.checked })}
+                      />
+                      Service (not delivered)
+                    </label>
                     {canEdit && item.options.length === 0 && !optionsOpen.has(item.id) && (
                       <button
                         type="button"

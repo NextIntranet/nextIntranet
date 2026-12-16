@@ -8,6 +8,7 @@ import { Switch } from "@/components/ui/switch"
 import { SalesNumberSeriesPage } from "@/pages/SalesNumberSeriesPage"
 import { SalesSellersPage } from "@/pages/SalesSellersPage"
 
+import { CarriersEditor } from "./CarriersEditor"
 import { PaymentMethodsEditor } from "./PaymentMethodsEditor"
 import { SALES_API, apiErrorMessage } from "./shared"
 import { salesSettingsKey, useSalesSettings, type SalesSettings } from "./useSalesSettings"
@@ -67,6 +68,12 @@ export function SalesSettingsPanel() {
             description="The forms of payment an order can have. A bank transfer prints the seller's account and the payment QR code on the documents; other methods print only their name."
           >
             <PaymentMethodsEditor />
+          </SubSection>
+          <SubSection
+            title="Carriers"
+            description="Who deliveries go with. A parcel's tracking number becomes a link when the carrier has one: {tracking} is replaced by the number."
+          >
+            <CarriersEditor />
           </SubSection>
         </>
       )}

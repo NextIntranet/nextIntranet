@@ -16,7 +16,7 @@ import { confirmAction } from "@/components/ConfirmDialog"
 
 type SeriesForm = Pick<
   NumberSeries,
-  "name" | "order_format" | "quote_format" | "proforma_format" | "invoice_format" | "is_default" | "is_active"
+  "name" | "order_format" | "quote_format" | "proforma_format" | "invoice_format" | "delivery_format" | "is_default" | "is_active"
 >
 
 const ORDER_SUFFIX = "{yy}{mm}{seq:02d}"
@@ -28,6 +28,7 @@ const emptyForm: SeriesForm = {
   quote_format: `N${ORDER_SUFFIX}`,
   proforma_format: "{order}P",
   invoice_format: "{order}",
+  delivery_format: "{order}-D{seq}",
   is_default: false,
   is_active: true,
 }
@@ -90,7 +91,8 @@ export function SalesNumberSeriesPage({ embedded = false }: { embedded?: boolean
               <TableHead>Name</TableHead>
               <TableHead>Order</TableHead>
               <TableHead>Quote</TableHead>
-              <TableHead>Proforma</TableHead>
+              <TableHead>Invoice</TableHead>
+              <TableHead>Delivery note</TableHead>
               <TableHead>Invoice</TableHead>
               <TableHead>Next order</TableHead>
               <TableHead className="text-right">Orders</TableHead>
@@ -100,7 +102,7 @@ export function SalesNumberSeriesPage({ embedded = false }: { embedded?: boolean
           <TableBody>
             {isLoading ? (
               <TableRow>
-                <TableCell colSpan={8} className="py-6">
+                <TableCell colSpan={9} className="py-6">
                   <Skeleton className="h-5 w-1/2" />
                 </TableCell>
               </TableRow>
@@ -122,6 +124,7 @@ export function SalesNumberSeriesPage({ embedded = false }: { embedded?: boolean
                   <TableCell className="font-mono text-xs">{item.quote_format}</TableCell>
                   <TableCell className="font-mono text-xs">{item.proforma_format}</TableCell>
                   <TableCell className="font-mono text-xs">{item.invoice_format}</TableCell>
+                  <TableCell className="font-mono text-xs">{item.delivery_format}</TableCell>
                   <TableCell className="whitespace-nowrap font-medium tabular-nums">{item.next_order_number}</TableCell>
                   <TableCell className="text-right text-muted-foreground">{item.orders_count}</TableCell>
                   <TableCell className="whitespace-nowrap text-right">
@@ -150,7 +153,7 @@ export function SalesNumberSeriesPage({ embedded = false }: { embedded?: boolean
               ))
             ) : (
               <TableRow>
-                <TableCell colSpan={8} className="py-8 text-center text-sm text-muted-foreground">
+                <TableCell colSpan={9} className="py-8 text-center text-sm text-muted-foreground">
                   No series yet. Until you add one, orders are numbered {previewNumber("{year}-{seq:03d}")} and invoices{" "}
                   {previewNumber("{year}{seq:04d}")}.
                 </TableCell>
@@ -190,6 +193,7 @@ function SeriesFormDialog({
             quote_format: series.quote_format,
             proforma_format: series.proforma_format,
             invoice_format: series.invoice_format,
+            delivery_format: series.delivery_format,
             is_default: series.is_default,
             is_active: series.is_active,
           }
@@ -266,6 +270,12 @@ function SeriesFormDialog({
             value={form.invoice_format}
             example={previewNumber(form.invoice_format, exampleOrder)}
             onChange={set("invoice_format")}
+          />
+          <FormatField
+            label="Delivery note"
+            value={form.delivery_format}
+            example={previewNumber(form.delivery_format, exampleOrder)}
+            onChange={set("delivery_format")}
           />
           <FormatField
             label="Quote"

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { apiFetch } from "@nextintranet/core"
-import { ArrowDown, ArrowUp, BookmarkPlus, ListPlus, Lock, MoreHorizontal, Package, Plus, RotateCcw, Tag, Trash2, TrendingDown, TrendingUp, X } from "lucide-react"
+import { ArrowDown, ArrowUp, BookmarkPlus, ListPlus, Lock, MoreHorizontal, Package, Plus, RotateCcw, Tag, Trash2, TrendingDown, TrendingUp, Truck, Wrench, X } from "lucide-react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
@@ -284,6 +284,7 @@ export function OrderItemsCard({
                         />
                       )}
                     </div>
+                    <DeliveryMark item={item} order={order} />
                     {item.component_id && (
                       <Link
                         to={`/store/component/${item.component_id}`}
@@ -406,6 +407,10 @@ export function OrderItemsCard({
                             onPick={(optionId) => addExtra(item, { option_id: optionId })}
                           />
                         )}
+                        <DropdownMenuItem onClick={() => void patchItem(item, { is_service: !item.is_service }).catch(() => undefined)}>
+                          <Wrench className="mr-2 h-4 w-4" />
+                          {item.is_service ? "Deliver it (not a service)" : "Mark as service (not delivered)"}
+                        </DropdownMenuItem>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem disabled={index === 0} onClick={() => move(index, -1)}>
                           <ArrowUp className="mr-2 h-4 w-4" />
@@ -771,5 +776,34 @@ function PriceListOptionItems({
         </DropdownMenuItem>
       ))}
     </>
+  )
+}
+
+/** Next to a line: "service", or how much of it was delivered ("2/3", green when all). */
+function DeliveryMark({ item, order }: { item: OrderItem; order: OrderDetail }) {
+  if (item.is_service) {
+    return (
+      <span
+        className="mt-1.5 shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground"
+        title="A service is not delivered"
+      >
+        service
+      </span>
+    )
+  }
+  const line = order.delivery?.lines?.[String(item.id)]
+  if (!line || (Number(line.delivered) === 0 && Number(line.planned) === 0)) return null
+  const done = Number(line.delivered) >= Number(line.ordered)
+  const planned = Number(line.planned) > 0 ? `, ${trimDecimal(line.planned)} in a draft` : ""
+  return (
+    <span
+      className={`mt-1.5 inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums ${
+        done ? "text-green-700" : "text-muted-foreground"
+      }`}
+      title={`Delivered ${trimDecimal(line.delivered)} of ${trimDecimal(line.ordered)}${planned}`}
+    >
+      <Truck className="h-3.5 w-3.5" />
+      {trimDecimal(line.delivered)}/{trimDecimal(line.ordered)}
+    </span>
   )
 }

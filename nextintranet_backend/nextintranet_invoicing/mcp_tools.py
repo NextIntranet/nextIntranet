@@ -17,8 +17,11 @@ from nextintranet_warehouse.mcp_tools import _require_read as _require_mcp_read
 from nextintranet_warehouse.mcp_tools import _require_write as _require_mcp_write
 from nextintranet_warehouse.models.component import Component
 
-from . import services
+from . import deliveries, services
 from .models import (
+    Carrier,
+    Delivery,
+    DeliveryStatus,
     CatalogItem,
     Customer,
     DocumentType,
@@ -34,6 +37,8 @@ from .models import (
 )
 from .permissions import SALES_DISABLED_MESSAGE, sales_enabled, sales_users
 from .serializers import (
+    CarrierSerializer,
+    DeliverySerializer,
     CatalogItemSerializer,
     CustomerSerializer,
     NumberSeriesSerializer,
@@ -51,7 +56,7 @@ CUSTOMER_FIELDS = (
     "name", "contact_person", "street", "city", "zip_code", "country", "company_id", "vat_id",
     "email", "phone", "note",
 )
-ITEM_FIELDS = ("name", "description", "quantity", "unit", "unit_price", "discount_percent", "vat_rate", "unit_cost")
+ITEM_FIELDS = ("name", "description", "quantity", "unit", "unit_price", "discount_percent", "vat_rate", "unit_cost", "is_service")
 
 
 def _require_enabled():
@@ -94,7 +99,8 @@ def _parse_date(raw: str, field_name: str) -> date | None:
 def _orders():
     return Order.objects.select_related(
         "seller", "customer", "series", "created_by", "responsible", "payment_method"
-    ).prefetch_related("items__component", "items__extras", "expenses", "documents__payments", "payments__document", "seller__bank_accounts")
+    ).prefetch_related("items__component", "items__extras", "expenses", "documents__payments", "payments__document", "seller__bank_accounts",
+        "deliveries__items__order_item__extras", "deliveries__parcels", "deliveries__carrier")
 
 
 def _responsible_user(username: str):
@@ -157,6 +163,10 @@ def _apply_item(order: Order, raw: dict) -> OrderItem:
     if not serializer.is_valid():
         raise ValueError(json.dumps(serializer.errors, default=str))
     if item is not None:
+        if "quantity" in serializer.validated_data:
+            _run(deliveries.ensure_item_quantity, item, serializer.validated_data["quantity"])
+        if serializer.validated_data.get("is_service") and not item.is_service:
+            _run(deliveries.ensure_can_be_service, item)
         serializer.save()
     else:
         fields = dict(serializer.validated_data)
@@ -205,6 +215,43 @@ def _apply_extras(order: Order, item: OrderItem, extras, remove_ids) -> None:
         item.extras.filter(pk__in=remove_ids).delete()
 
 
+def _resolve_delivery(delivery_id: str) -> Delivery:
+    try:
+        return Delivery.objects.select_related("order").get(pk=uuid.UUID(str(delivery_id).strip()))
+    except (ValueError, Delivery.DoesNotExist):
+        raise ValueError(f"Delivery '{delivery_id}' not found. See list_sales_deliveries.")
+
+
+def _resolve_carrier(value: str) -> Carrier:
+    text = str(value).strip()
+    carrier = Carrier.objects.filter(pk=int(text)).first() if text.isdigit() else None
+    carrier = carrier or Carrier.objects.filter(name__iexact=text).first()
+    if carrier is None:
+        names = ", ".join(Carrier.objects.filter(is_active=True).values_list("name", flat=True))
+        raise ValueError(f"Carrier '{value}' not found. Carriers: {names}.")
+    return carrier
+
+
+def _delivery_items(items):
+    if items is None:
+        return None
+    if not isinstance(items, list):
+        raise ValueError("items must be a list of {item_id, quantity, note}.")
+    return [
+        {"order_item": raw.get("item_id", raw.get("order_item_id")), "quantity": raw.get("quantity"), "note": raw.get("note", "")}
+        for raw in items
+    ]
+
+
+def _delivery_payload(delivery: Delivery) -> dict:
+    payload = _json(DeliverySerializer(Delivery.objects.prefetch_related("items__order_item__extras", "parcels").get(pk=delivery.pk)).data)
+    payload["pdf_url"] = (
+        f"{settings.SITE_URL.rstrip('/')}/api/v1/invoicing/orders/{delivery.order_id}/deliveries/{delivery.pk}/pdf/"
+    )
+    payload["order_delivery"] = _json(OrderDetailSerializer(_orders().get(pk=delivery.order_id)).data)["delivery"]
+    return payload
+
+
 class SalesReadToolset(MCPToolset):
     """Read-only tools for sales orders (zakázky), customers and issued documents."""
 
@@ -214,6 +261,25 @@ class SalesReadToolset(MCPToolset):
         currency; a document uses the one for its currency, else the default)."""
         _require_read(self.request)
         return _json(SellerSerializer(Seller.objects.prefetch_related("bank_accounts"), many=True).data)
+
+    def list_sales_carriers(self) -> list[dict]:
+        """List the carriers deliveries can go with (Settings → Sales), with their tracking link
+        template ({tracking} is replaced by a parcel's number)."""
+        _require_read(self.request)
+        return _json(CarrierSerializer(Carrier.objects.filter(is_active=True), many=True).data)
+
+    def list_sales_deliveries(self, order: str) -> dict:
+        """List the deliveries of an order (delivery notes with their lines and parcels) and its
+        delivery state: per line ordered, delivered (dispatched deliveries), planned (drafts)
+        and left to deliver; state none / partial / delivered. Services are not delivered.
+
+        Args:
+            order: Order UUID or number.
+        """
+        _require_read(self.request)
+        instance = _resolve_order(order)
+        payload = _order_payload(instance)
+        return {"order": payload["number"], "delivery": payload["delivery"], "deliveries": payload["deliveries"]}
 
     def list_sales_payment_methods(self) -> list[dict]:
         """List the forms of payment an order can have (set up in Settings → Sales). A method with
@@ -530,8 +596,9 @@ class SalesWriteToolset(MCPToolset):
         in the UI; add option_ids, a list of the item's option ids, to add those options as
         sub-items; option_prices, {option id: price}, replaces their price list prices),
         component_id (warehouse component) or name (manual item);
-        plus description, quantity, unit, unit_price, discount_percent, vat_rate, unit_cost.
-        Values given here win over the source's defaults.
+        plus description, quantity, unit, unit_price, discount_percent, vat_rate, unit_cost and
+        is_service (a service is never delivered). Values given here win over the source's
+        defaults. A line cannot go below what was already delivered, nor be removed then.
         unit_price is the price of the base item without its sub-items, without VAT when the
         seller is a VAT payer; vat_rate is ignored for sellers who are not VAT payers.
 
@@ -559,7 +626,9 @@ class SalesWriteToolset(MCPToolset):
                 except (ValueError, Component.DoesNotExist) as exc:
                     raise ValueError(f"items[{index}]: {exc}")
             if remove_item_ids:
-                instance.items.filter(pk__in=remove_item_ids).delete()
+                for removed in instance.items.filter(pk__in=remove_item_ids):
+                    _run(deliveries.release_item, removed)
+                    removed.delete()
         return _order_payload(instance)
 
     def create_sales_catalog_item(
@@ -840,6 +909,175 @@ class SalesWriteToolset(MCPToolset):
             changes["document"] = document_id or None
         _run(services.update_payment, instance, payment_id, **changes)
         return _order_payload(instance)
+
+    # -- deliveries -------------------------------------------------------
+    def create_sales_delivery(
+        self,
+        order: str,
+        items: list[dict] | None = None,
+        carrier: str = "",
+        recipient: str = "",
+        contact_person: str = "",
+        phone: str = "",
+        street: str = "",
+        city: str = "",
+        zip_code: str = "",
+        country: str = "",
+        note: str = "",
+        internal_note: str = "",
+        dispatch: bool = False,
+        dispatch_date: str = "",
+    ) -> dict:
+        """Create a delivery (delivery note) of an order. An order can be delivered in several
+        deliveries (partial delivery). Without items it takes everything left to deliver; items is
+        a list of {item_id, quantity, note} (note e.g. serial numbers). Services are never
+        delivered. The address is the customer's unless given. The delivery is a draft (no number,
+        not counted) until dispatched; pass dispatch=True to dispatch it at once. Add tracking
+        numbers with set_sales_delivery_parcels, also after dispatch.
+
+        Args:
+            order: Order UUID or number.
+            items: Optional lines [{item_id, quantity, note}]; everything left when omitted.
+            carrier: Carrier name or id (see list_sales_carriers); the default carrier when empty.
+            recipient, contact_person, phone, street, city, zip_code, country: Delivery address
+                fields; each empty one is taken from the customer.
+            note: Note printed on the delivery note.
+            internal_note: Note not printed.
+            dispatch: Dispatch right away (number, frozen delivery note, counted as delivered).
+            dispatch_date: Dispatch date YYYY-MM-DD (default today).
+        """
+        _require_write(self.request)
+        instance = _resolve_order(order)
+        address = {
+            "recipient": recipient, "contact_person": contact_person, "phone": phone, "street": street,
+            "city": city, "zip_code": zip_code, "country": country,
+        }
+        fields = {key: value for key, value in address.items() if value}
+        if note:
+            fields["note"] = note
+        if internal_note:
+            fields["internal_note"] = internal_note
+        if carrier:
+            fields["carrier"] = _resolve_carrier(carrier)
+        with transaction.atomic():
+            delivery = _run(
+                deliveries.create_delivery,
+                instance,
+                items=_delivery_items(items),
+                user=_mcp_actor_user(self.request),
+                **fields,
+            )
+            if dispatch:
+                _run(
+                    deliveries.dispatch_delivery,
+                    delivery,
+                    dispatch_date=_parse_date(dispatch_date, "dispatch_date"),
+                    user=_mcp_actor_user(self.request),
+                )
+        return _delivery_payload(delivery)
+
+    def update_sales_delivery(
+        self,
+        delivery_id: str,
+        items: list[dict] | None = None,
+        carrier: str | None = None,
+        recipient: str | None = None,
+        contact_person: str | None = None,
+        phone: str | None = None,
+        street: str | None = None,
+        city: str | None = None,
+        zip_code: str | None = None,
+        country: str | None = None,
+        note: str | None = None,
+        internal_note: str | None = None,
+    ) -> dict:
+        """Change a delivery. Lines (items, replacing all: [{item_id, quantity, note}]), address and
+        printed note only while it is a draft; carrier and internal_note also after dispatch.
+        Omitted arguments stay as they are.
+
+        Args:
+            delivery_id: UUID of the delivery.
+            items: New lines of a draft; omit to keep them.
+            carrier: Carrier name or id; "" for none.
+        """
+        _require_write(self.request)
+        delivery = _resolve_delivery(delivery_id)
+        candidates = {
+            "recipient": recipient, "contact_person": contact_person, "phone": phone, "street": street,
+            "city": city, "zip_code": zip_code, "country": country, "note": note, "internal_note": internal_note,
+        }
+        fields = {key: value for key, value in candidates.items() if value is not None}
+        if carrier is not None:
+            fields["carrier"] = _resolve_carrier(carrier) if carrier else None
+        _run(deliveries.update_delivery, delivery, items=_delivery_items(items), **fields)
+        return _delivery_payload(delivery)
+
+    def dispatch_sales_delivery(self, delivery_id: str, dispatch_date: str = "", number: str = "") -> dict:
+        """Dispatch a draft delivery: it gets its number from the order's series, its delivery
+        note is frozen and its units count as delivered. Refused when a line has more than is
+        left to deliver.
+
+        Args:
+            delivery_id: UUID of the delivery.
+            dispatch_date: YYYY-MM-DD, default today.
+            number: Optional own number; the next number of the series when empty.
+        """
+        _require_write(self.request)
+        delivery = _resolve_delivery(delivery_id)
+        _run(
+            deliveries.dispatch_delivery,
+            delivery,
+            dispatch_date=_parse_date(dispatch_date, "dispatch_date"),
+            number=number,
+            user=_mcp_actor_user(self.request),
+        )
+        return _delivery_payload(delivery)
+
+    def mark_sales_delivery_delivered(self, delivery_id: str, delivered_at: str = "") -> dict:
+        """Record that the customer received a dispatched delivery.
+
+        Args:
+            delivery_id: UUID of the delivery.
+            delivered_at: YYYY-MM-DD, default today.
+        """
+        _require_write(self.request)
+        delivery = _resolve_delivery(delivery_id)
+        _run(deliveries.mark_delivered, delivery, _parse_date(delivered_at, "delivered_at"))
+        return _delivery_payload(delivery)
+
+    def cancel_sales_delivery(self, delivery_id: str) -> dict:
+        """Cancel a delivery: a draft is deleted; a dispatched one keeps its number and its units
+        no longer count as delivered.
+
+        Args:
+            delivery_id: UUID of the delivery.
+        """
+        _require_write(self.request)
+        delivery = _resolve_delivery(delivery_id)
+        if delivery.status == DeliveryStatus.DRAFT:
+            order = delivery.order
+            _run(deliveries.delete_delivery, delivery)
+            return {"deleted": True, "order": order.number}
+        _run(deliveries.cancel_delivery, delivery)
+        return _delivery_payload(delivery)
+
+    def set_sales_delivery_parcels(
+        self, delivery_id: str, parcels: list[dict] | None = None, remove_parcel_ids: list[int] | None = None
+    ) -> dict:
+        """Add or change the parcels of a delivery with their tracking numbers, and remove some.
+        Works also after dispatch. Each parcel: {parcel_id (omit to add), tracking_number,
+        tracking_url (optional; otherwise the carrier's link with the number filled in),
+        weight_kg, note}.
+
+        Args:
+            delivery_id: UUID of the delivery.
+            parcels: Parcels to add or change.
+            remove_parcel_ids: Ids of parcels to remove.
+        """
+        _require_write(self.request)
+        delivery = _resolve_delivery(delivery_id)
+        _run(deliveries.set_parcels, delivery, parcels or [], remove_parcel_ids or [])
+        return _delivery_payload(delivery)
 
     def remove_sales_payment(self, order: str, payment_id: int) -> dict:
         """Take back a payment recorded by mistake. Its document is no longer paid if it is not covered.

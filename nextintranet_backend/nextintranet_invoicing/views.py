@@ -16,9 +16,11 @@ from rest_framework.views import APIView
 
 from nextintranet_backend.permissions import AreaAccessPermission
 
-from . import services
+from . import deliveries, services
 from .permissions import SALES_AREA, SalesModuleEnabled, has_sales_level, sales_enabled, sales_users
 from .models import (
+    Carrier,
+    Delivery,
     CatalogItem,
     CatalogItemOption,
     Customer,
@@ -33,8 +35,9 @@ from .models import (
     SalesSettings,
     Seller,
 )
-from .pdf import document_filename, render_document
+from .pdf import delivery_filename, document_filename, render_delivery_note, render_document
 from .serializers import (
+    CarrierSerializer,
     CatalogItemOptionSerializer,
     CatalogItemSerializer,
     CustomerSerializer,
@@ -75,6 +78,14 @@ def _payment_amount(raw):
         return serializers.DecimalField(max_digits=14, decimal_places=2).to_internal_value(raw)
     except serializers.ValidationError:
         raise ValidationError({"detail": "The amount is not a number with at most two decimals."})
+
+
+def _delivery_fields(data) -> dict:
+    """The delivery fields a request sent; `carrier_id` becomes `carrier`."""
+    fields = {key: data[key] for key in (*deliveries.DRAFT_FIELDS, "internal_note") if key in data}
+    if "carrier_id" in data:
+        fields["carrier"] = data["carrier_id"]
+    return fields
 
 
 def _save_changes(serializer, extra_fields=()):
@@ -150,6 +161,18 @@ class PaymentMethodViewSet(SalesViewMixin, viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         last = PaymentMethod.objects.order_by("-position").first()
+        serializer.save(position=(last.position + 1) if last else 1)
+
+
+class CarrierViewSet(SalesViewMixin, viewsets.ModelViewSet):
+    """Carriers deliveries can go with (Settings → Sales)."""
+
+    queryset = Carrier.objects.all()
+    serializer_class = CarrierSerializer
+    pagination_class = None
+
+    def perform_create(self, serializer):
+        last = Carrier.objects.order_by("-position").first()
         serializer.save(position=(last.position + 1) if last else 1)
 
 
@@ -272,7 +295,8 @@ class OrderViewSet(SalesViewMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         queryset = Order.objects.select_related(
             "seller", "customer", "series", "created_by", "responsible", "payment_method"
-        ).prefetch_related("items__component", "items__extras", "expenses", "documents__payments", "payments__document", "seller__bank_accounts")
+        ).prefetch_related("items__component", "items__extras", "expenses", "documents__payments", "payments__document", "seller__bank_accounts",
+            "deliveries__items__order_item__extras", "deliveries__parcels", "deliveries__carrier")
         if self.action != "list":
             return queryset
         params = self.request.query_params
@@ -349,9 +373,9 @@ class OrderViewSet(SalesViewMixin, viewsets.ModelViewSet):
 
     def destroy(self, request, *args, **kwargs):
         order = self.get_object()
-        if order.documents.exists() or order.payments.exists():
+        if order.documents.exists() or order.payments.exists() or order.deliveries.exists():
             return Response(
-                {"detail": "The order has issued documents or payments; cancel the order instead of deleting it."},
+                {"detail": "The order has documents, payments or deliveries; cancel the order instead of deleting it."},
                 status=status.HTTP_409_CONFLICT,
             )
         with transaction.atomic():
@@ -391,10 +415,16 @@ class OrderViewSet(SalesViewMixin, viewsets.ModelViewSet):
         _domain(services.ensure_order_editable, order)
         item = get_object_or_404(OrderItem, pk=item_id, order=order)
         if request.method == "DELETE":
-            item.delete()
+            with transaction.atomic():
+                _domain(deliveries.release_item, item)
+                item.delete()
         else:
             serializer = OrderItemSerializer(item, data=request.data, partial=True)
             serializer.is_valid(raise_exception=True)
+            if "quantity" in serializer.validated_data:
+                _domain(deliveries.ensure_item_quantity, item, serializer.validated_data["quantity"])
+            if serializer.validated_data.get("is_service") and not item.is_service:
+                _domain(deliveries.ensure_can_be_service, item)
             _save_changes(serializer)
         return self._detail(order)
 
@@ -476,6 +506,81 @@ class OrderViewSet(SalesViewMixin, viewsets.ModelViewSet):
                 changes["document"] = request.data.get("document_id") or None
             _domain(services.update_payment, order, int(payment_id), **changes)
         return self._detail(order)
+
+    # -- deliveries: what left the house, in which parcels -----------------
+    def _delivery(self, order, delivery_id) -> Delivery:
+        return get_object_or_404(Delivery, pk=delivery_id, order=order)
+
+    @action(detail=True, methods=["post"], url_path="deliveries")
+    def add_delivery(self, request, pk=None):
+        """A draft delivery: `items` [{order_item_id, quantity, note}] (everything left when
+        omitted), address fields, `carrier_id`, `note`, `internal_note`."""
+        order = self.get_object()
+        fields = _delivery_fields(request.data)
+        _domain(
+            deliveries.create_delivery, order, items=request.data.get("items"), user=request.user, **fields
+        )
+        return self._detail(order, status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["patch", "delete"], url_path=r"deliveries/(?P<delivery_id>[0-9a-f-]{36})")
+    def delivery(self, request, pk=None, delivery_id=None):
+        order = self.get_object()
+        delivery = self._delivery(order, delivery_id)
+        if request.method == "DELETE":
+            _domain(deliveries.delete_delivery, delivery)
+        else:
+            _domain(
+                deliveries.update_delivery, delivery, items=request.data.get("items"), **_delivery_fields(request.data)
+            )
+        return self._detail(order)
+
+    @action(detail=True, methods=["post"], url_path=r"deliveries/(?P<delivery_id>[0-9a-f-]{36})/dispatch")
+    def dispatch_delivery(self, request, pk=None, delivery_id=None):
+        order = self.get_object()
+        _domain(
+            deliveries.dispatch_delivery,
+            self._delivery(order, delivery_id),
+            dispatch_date=_payment_date(request.data.get("dispatch_date")),
+            number=str(request.data.get("number") or ""),
+            user=request.user,
+        )
+        return self._detail(order)
+
+    @action(detail=True, methods=["post"], url_path=r"deliveries/(?P<delivery_id>[0-9a-f-]{36})/delivered")
+    def delivered(self, request, pk=None, delivery_id=None):
+        order = self.get_object()
+        _domain(
+            deliveries.mark_delivered,
+            self._delivery(order, delivery_id),
+            _payment_date(request.data.get("delivered_at")),
+        )
+        return self._detail(order)
+
+    @action(detail=True, methods=["post"], url_path=r"deliveries/(?P<delivery_id>[0-9a-f-]{36})/cancel")
+    def cancel_delivery(self, request, pk=None, delivery_id=None):
+        order = self.get_object()
+        _domain(deliveries.cancel_delivery, self._delivery(order, delivery_id))
+        return self._detail(order)
+
+    @action(detail=True, methods=["post"], url_path=r"deliveries/(?P<delivery_id>[0-9a-f-]{36})/parcels")
+    def delivery_parcels(self, request, pk=None, delivery_id=None):
+        """Create or update parcels (`parcels`: [{parcel_id?, tracking_number, tracking_url,
+        weight_kg, note}]) and remove some (`remove_ids`)."""
+        order = self.get_object()
+        _domain(
+            deliveries.set_parcels,
+            self._delivery(order, delivery_id),
+            request.data.get("parcels") or [],
+            request.data.get("remove_ids") or [],
+        )
+        return self._detail(order)
+
+    @action(detail=True, methods=["get"], url_path=r"deliveries/(?P<delivery_id>[0-9a-f-]{36})/pdf")
+    def delivery_pdf(self, request, pk=None, delivery_id=None):
+        """The delivery note; a draft gets a preview."""
+        order = self.get_object()
+        delivery = self._delivery(order, delivery_id)
+        return _pdf_response(render_delivery_note(delivery), delivery_filename(delivery))
 
     # -- expenses -------------------------------------------------------
     @action(detail=True, methods=["post"], url_path="expenses")

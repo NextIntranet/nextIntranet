@@ -14,6 +14,7 @@ import {
   Field,
   ORDER_FLOW,
   OrderStatusBadge,
+  DeliveryBadge,
   PaymentBadge,
   SALES_API,
   apiErrorMessage,
@@ -205,6 +206,7 @@ export function SalesOrdersPage() {
               <TableHead>Status</TableHead>
               <TableHead className="text-right">Total</TableHead>
               <TableHead>Payment</TableHead>
+              <TableHead>Delivery</TableHead>
               <TableHead>Responsible</TableHead>
               <TableHead>Created</TableHead>
             </TableRow>
@@ -212,7 +214,7 @@ export function SalesOrdersPage() {
           <TableBody>
             {isLoading ? (
               <TableRow>
-                <TableCell colSpan={8} className="py-6">
+                <TableCell colSpan={9} className="py-6">
                   <div className="space-y-2">
                     <Skeleton className="h-5 w-1/2" />
                     <Skeleton className="h-5 w-2/3" />
@@ -252,13 +254,16 @@ export function SalesOrdersPage() {
                   <TableCell>
                     <PaymentBadge payment={order.payment} currency={order.currency} />
                   </TableCell>
+                  <TableCell>
+                    <DeliveryBadge delivery={order.delivery} />
+                  </TableCell>
                   <TableCell className="max-w-40 truncate text-muted-foreground">{order.responsible_name ?? "–"}</TableCell>
                   <TableCell className="whitespace-nowrap text-muted-foreground">{formatDate(order.created_at)}</TableCell>
                 </TableRow>
               ))
             ) : (
               <TableRow>
-                <TableCell colSpan={8} className="py-10 text-center text-sm text-muted-foreground">
+                <TableCell colSpan={9} className="py-10 text-center text-sm text-muted-foreground">
                   {scoped.length ? "No order matches the filter." : "No orders yet. Create the first one."}
                 </TableCell>
               </TableRow>
