@@ -17,6 +17,7 @@ import {
   accountingSettingsKey,
   booksKey,
   directionLabel,
+  proposalModeLabel,
   useAccountingSettings,
   useBooks,
   useCategories,
@@ -24,6 +25,7 @@ import {
   type Book,
   type Category,
   type Direction,
+  type ProposalMode,
 } from "./shared"
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
@@ -198,6 +200,34 @@ function BookEditor({ book, canEdit }: { book: Book; canEdit: boolean }) {
           <Switch checked={book.is_active} disabled={!canEdit} onCheckedChange={(is_active) => void patch({ is_active }).catch(() => undefined)} />
           Active
         </label>
+        <label className="flex items-center gap-1.5" title="Purchases and entries without a seller go to the default book">
+          <Switch checked={book.is_default} disabled={!canEdit} onCheckedChange={(is_default) => void patch({ is_default }).catch(() => undefined)} />
+          Default book
+        </label>
+      </div>
+      <div className="grid gap-2 text-xs text-muted-foreground sm:grid-cols-2">
+        {(
+          [
+            ["sales_payments", "A recorded sales payment or refund makes"],
+            ["order_expenses", "An order expense makes"],
+          ] as const
+        ).map(([key, label]) => (
+          <label key={key} className="space-y-1">
+            {label}
+            <select
+              value={book[key]}
+              disabled={!canEdit}
+              onChange={(event) => void patch({ [key]: event.target.value as ProposalMode }).catch(() => undefined)}
+              className={cn(fieldClass, "h-8")}
+            >
+              {Object.entries(proposalModeLabel).map(([value, text]) => (
+                <option key={value} value={value}>
+                  {text}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
       </div>
       <div className="grid gap-3 md:grid-cols-2">
         <CategoriesEditor book={book} direction="income" canEdit={canEdit} />

@@ -23,6 +23,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { LocationParentSelect } from "@/components/LocationParentSelect"
 import { ComponentAsyncSelect } from "@/components/ComponentAsyncSelect"
+import { LinkedEntriesCard } from "@/components/accounting/LinkedEntriesCard"
 
 const addComponentSelectStyles = {
   control: (base: Record<string, unknown>) => ({
@@ -1146,6 +1147,31 @@ export function PurchaseDetailPage() {
               </div>
             )}
           </div>
+
+          <LinkedEntriesCard
+            target="warehouse.purchase"
+            objectId={purchaseDetail.id}
+            addLabel="Record payment"
+            hint="When the purchase is paid, record it here: an expense entry linked to the purchase and its supplier."
+            prefill={{
+              direction: "expense",
+              amount: String(purchaseDetail.total_price_original_vat ?? purchaseDetail.total_price_original ?? ""),
+              currency: purchaseDetail.currency || undefined,
+              counterparty: purchaseDetail.supplier?.name ?? "",
+              description: `Purchase from ${purchaseDetail.supplier?.name ?? "a supplier"}`,
+              links: [
+                {
+                  target: "warehouse.purchase",
+                  title: "Purchase",
+                  object_id: purchaseDetail.id,
+                  label: `${purchaseDetail.supplier?.name ?? "Purchase"} · ${new Date(purchaseDetail.created_at).toLocaleDateString()}`,
+                },
+                ...(purchaseDetail.supplier?.id
+                  ? [{ target: "warehouse.supplier", title: "Supplier", object_id: String(purchaseDetail.supplier.id), label: purchaseDetail.supplier.name }]
+                  : []),
+              ],
+            }}
+          />
 
           <div className="rounded-lg border border-border/70 p-4">
             <div className="flex items-center gap-2">

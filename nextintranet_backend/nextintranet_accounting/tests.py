@@ -87,6 +87,8 @@ class EntryTests(AccountingTestCase):
         self.assertFalse(loan.tax_relevant)
 
     def test_links_to_intranet_objects_and_urls(self):
+        self.book.sales_payments = "off"  # only the entry made here
+        self.book.save()
         order = sales.create_order(customer=self.customer, user=self.user)
         OrderItem.objects.create(order=order, position=1, name="AMASP01", quantity=1, unit_price=D("1000"))
         invoice = sales.issue_document(order, "invoice")
@@ -200,3 +202,135 @@ class ApiAndMcpTests(AccountingTestCase):
         self.assertIn("invoicing.order", [item["key"] for item in read.list_accounting_link_targets()])
         write.delete_accounting_entry(entry["id"])
         self.assertFalse(Entry.objects.filter(pk=entry["id"]).exists())
+
+
+class ProposalTests(AccountingTestCase):
+    def make_invoice(self):
+        order = sales.create_order(customer=self.customer, user=self.user)
+        OrderItem.objects.create(order=order, position=1, name="AMASP01", quantity=1, unit_price=D("25000"))
+        return order, sales.issue_document(order, "invoice")
+
+    def test_sales_payment_proposes_a_draft_that_follows_it(self):
+        from .models import EntrySource
+
+        order, invoice = self.make_invoice()
+        payment = sales.record_payment(order, "10000", datetime.date(2026, 3, 5), document=invoice)
+        entry = Entry.objects.get(source=EntrySource.SALES_PAYMENT)
+        self.assertEqual((entry.status, entry.direction, entry.amount, entry.number), (EntryStatus.DRAFT, "income", D("10000.00"), ""))
+        self.assertEqual(entry.category.code, "sales")
+        self.assertEqual(entry.counterparty, "Hvězdárna")
+        self.assertEqual(sorted(link.target for link in entry.links.all()),
+                         ["invoicing.customer", "invoicing.document", "invoicing.order", "invoicing.payment"])
+
+        # A draft follows its payment; taking the payment back removes the draft.
+        sales.update_payment(order, payment.id, amount="12000", paid_at=datetime.date(2026, 3, 6))
+        entry.refresh_from_db()
+        self.assertEqual((entry.amount, entry.date), (D("12000.00"), datetime.date(2026, 3, 6)))
+        sales.remove_payment(order, payment.id)
+        self.assertFalse(Entry.objects.filter(pk=entry.pk).exists())
+
+        # A posted entry is the user's: it stays and is only flagged.
+        refund = sales.record_payment(order, "-500", document=invoice)
+        posted = Entry.objects.get(source=EntrySource.SALES_PAYMENT)
+        self.assertEqual((posted.amount, posted.description), (D("-500.00"), f"Refund of Invoice {invoice.number}"))
+        services.post_entries([posted])
+        sales.remove_payment(order, refund.id)
+        posted.refresh_from_db()
+        self.assertTrue(posted.metadata["source_removed"])
+
+    def test_book_decides_draft_posted_or_nothing(self):
+        from .models import EntrySource
+
+        order, invoice = self.make_invoice()
+        self.book.sales_payments = "post"
+        self.book.save()
+        sales.record_payment(order, "1000", datetime.date(2026, 3, 5), document=invoice)
+        self.assertEqual(Entry.objects.get(source=EntrySource.SALES_PAYMENT).number, "P20260001")
+
+        self.book.sales_payments = "off"
+        self.book.save()
+        sales.record_payment(order, "1000", datetime.date(2026, 3, 6), document=invoice)
+        self.assertEqual(Entry.objects.filter(source=EntrySource.SALES_PAYMENT).count(), 1)
+
+        # Nothing at all while the module is off.
+        AccountingSettings.objects.update(enabled=False)
+        self.book.sales_payments = "propose"
+        self.book.save()
+        sales.record_payment(order, "1", datetime.date(2026, 3, 7), document=invoice)
+        self.assertEqual(Entry.objects.filter(source=EntrySource.SALES_PAYMENT).count(), 1)
+
+    def test_order_expense_proposes_an_expense(self):
+        from nextintranet_invoicing.models import OrderExpense
+        from .models import EntrySource
+
+        order, _invoice = self.make_invoice()
+        expense = OrderExpense.objects.create(order=order, date=datetime.date(2026, 3, 1), description="Kurýr",
+                                              supplier="PPL", amount=D("250"))
+        entry = Entry.objects.get(source=EntrySource.ORDER_EXPENSE)
+        self.assertEqual((entry.direction, entry.amount, entry.counterparty, entry.category.code),
+                         ("expense", D("250.00"), "PPL", "services"))
+        self.assertEqual(entry.links.get().target, "invoicing.order")
+        expense.amount = D("300")
+        expense.save()
+        entry.refresh_from_db()
+        self.assertEqual(entry.amount, D("300.00"))
+        expense.delete()
+        self.assertFalse(Entry.objects.filter(pk=entry.pk).exists())
+
+    def test_past_payments_are_proposed_on_request(self):
+        from nextintranet_invoicing.models import OrderExpense
+
+        order, invoice = self.make_invoice()
+        AccountingSettings.objects.update(enabled=False)  # recorded before accounting was on
+        sales.record_payment(order, "25000", datetime.date(2026, 2, 1), document=invoice)
+        OrderExpense.objects.create(order=order, date=datetime.date(2026, 2, 2), description="Kopule", amount=D("900"))
+        AccountingSettings.objects.update(enabled=True)
+        self.assertEqual(Entry.objects.count(), 0)
+
+        start, end = services.fiscal_year(self.book, 2026)
+        from . import proposals
+        self.assertEqual(proposals.propose_missing(self.book, start, end), {"sales_payments": 1, "order_expenses": 1})
+        self.assertEqual(proposals.propose_missing(self.book, start, end), {"sales_payments": 0, "order_expenses": 0})
+        self.assertEqual(Entry.objects.filter(status=EntryStatus.DRAFT).count(), 2)
+
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+        response = client.post(f"/api/v1/accounting/books/{self.book.id}/propose/", {"year": 2026}, format="json")
+        self.assertEqual(response.data, {"sales_payments": 0, "order_expenses": 0})
+        request = SimpleNamespace(auth=ServiceToken(scopes=["mcp:read", "mcp:write"], created_by=self.user))
+        self.assertEqual(AccountingWriteToolset(request=request).propose_accounting_entries(year=2026),
+                         {"sales_payments": 0, "order_expenses": 0})
+
+
+class EntryNotesTests(AccountingTestCase):
+    def test_comments_on_an_entry_follow_accounting_access(self):
+        entry = services.create_entry(self.book, date=datetime.date(2026, 3, 1), direction="expense", amount="100",
+                                      category=self.category("material").id)
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+        created = client.post("/api/v1/core/notes/", {"target": "accounting.entry", "target_id": str(entry.id),
+                                                 "body": "Faktura dorazí poštou."}, format="json")
+        self.assertEqual(created.status_code, 201, created.content)
+        listed = client.get(f"/api/v1/core/notes/?target=accounting.entry&target_id={entry.id}")
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual(len(listed.data["results"] if isinstance(listed.data, dict) else listed.data), 1)
+
+        outsider = get_user_model().objects.create_user(username="sklad", email="s@example.com", password="x")
+        UserAccessPermission.objects.create(user=outsider, area="warehouse", level="write")
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(outsider).access_token}")
+        self.assertEqual(client.get(f"/api/v1/core/notes/?target=accounting.entry&target_id={entry.id}").status_code, 403)
+
+    def test_comments_and_counts_through_mcp_and_api(self):
+        entry = services.create_entry(self.book, date=datetime.date(2026, 3, 2), direction="expense", amount="50",
+                                      category=self.category("material").id)
+        request = SimpleNamespace(auth=ServiceToken(scopes=["mcp:read", "mcp:write"], created_by=self.user))
+        result = AccountingWriteToolset(request=request).add_accounting_entry_comment(entry.number, "Účtenka v šuplíku.")
+        self.assertEqual([comment["body"] for comment in result["comments"]], ["Účtenka v šuplíku."])
+        detail = AccountingReadToolset(request=request).get_accounting_entry(entry.number)
+        self.assertEqual((detail["number"], len(detail["comments"]), detail["attachments"]), (entry.number, 1, []))
+        with self.assertRaises(ValueError):
+            AccountingWriteToolset(request=request).add_accounting_entry_comment(entry.number, " ")
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+        row = client.get(f"/api/v1/accounting/entries/?book={self.book.id}").data[0]
+        self.assertEqual((row["comments_count"], row["attachments_count"]), (1, 0))

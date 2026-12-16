@@ -2,7 +2,7 @@ import { useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { apiFetch } from "@nextintranet/core"
-import { Link2, Plus } from "lucide-react"
+import { Link2, MessageSquare, Paperclip, Plus } from "lucide-react"
 import { toast } from "sonner"
 
 import { BookBar, fiscalYearRange, useBookAndYear } from "@/components/accounting/BookBar"
@@ -208,7 +208,21 @@ export function AccountingEntriesPage() {
                       {!entry.tax_relevant && <span className="ml-1 text-[11px] text-muted-foreground">(not in tax base)</span>}
                     </td>
                     <td className="max-w-72 px-2 py-1">
-                      <div className="truncate">{entry.description || "–"}</div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate">{entry.description || "–"}</span>
+                        {Boolean(entry.attachments_count) && (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-muted-foreground" title={`${entry.attachments_count} attached`}>
+                            <Paperclip className="h-3 w-3" />
+                            {entry.attachments_count}
+                          </span>
+                        )}
+                        {Boolean(entry.comments_count) && (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-muted-foreground" title={`${entry.comments_count} comments`}>
+                            <MessageSquare className="h-3 w-3" />
+                            {entry.comments_count}
+                          </span>
+                        )}
+                      </div>
                       {entry.counterparty && <div className="truncate text-xs text-muted-foreground">{entry.counterparty}</div>}
                     </td>
                     <td className="max-w-64 px-2 py-1">
@@ -254,6 +268,7 @@ export function AccountingEntriesPage() {
         initialDirection={dialog?.direction ?? "expense"}
         onClose={() => setDialog(null)}
         onSaved={refresh}
+        onCreated={(entry) => setDialog({ entry, direction: entry.direction })}
       />
     </div>
   )

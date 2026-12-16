@@ -5,7 +5,9 @@ import { apiFetch } from "@nextintranet/core"
 import { ExternalLink, Link2, Plus, X } from "lucide-react"
 import { toast } from "sonner"
 
+import { AttachmentGallery } from "@/components/attachments/AttachmentGallery"
 import { confirmAction } from "@/components/ConfirmDialog"
+import { NotesPanel } from "@/components/notes/NotesPanel"
 import { Field, apiErrorMessage, fieldClass, parseDecimal, todayIso, trimDecimal } from "@/components/sales/shared"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -27,7 +29,7 @@ import {
 } from "./shared"
 
 /** A link not saved yet: an intranet object or an outside URL. */
-interface PendingLink {
+export interface PendingLink {
   target: string
   /** What kind of object it is, for the chip. */
   title: string
@@ -36,24 +38,41 @@ interface PendingLink {
   label: string
 }
 
+/** What a new entry starts with, e.g. from the purchase it pays. */
+export interface EntryPrefill {
+  direction?: Direction
+  date?: string
+  amount?: string
+  currency?: string
+  counterparty?: string
+  description?: string
+  document_number?: string
+  links?: PendingLink[]
+}
+
 /**
  * Adds or edits an entry: amount, date, category, who and what, and the intranet objects it is
- * about. `entry` null with `open` true starts a new one.
+ * about. `entry` null with `open` true starts a new one, from `prefill` when given.
  */
 export function EntryDialog({
   open,
   book,
   entry,
   initialDirection = "expense",
+  prefill,
   onClose,
   onSaved,
+  onCreated,
 }: {
   open: boolean
   book: Book
   entry: Entry | null
   initialDirection?: Direction
+  prefill?: EntryPrefill
   onClose: () => void
   onSaved: () => void
+  /** A new entry was saved with "Add and attach files": open it to attach files and comment. */
+  onCreated?: (entry: Entry) => void
 }) {
   const { data: categories } = useCategories(book.id)
   const [direction, setDirection] = useState<Direction>(initialDirection)
@@ -73,18 +92,19 @@ export function EntryDialog({
 
   useEffect(() => {
     if (!open) return
-    setDirection(entry?.direction ?? initialDirection)
-    setDate(entry?.date ?? todayIso())
-    setAmount(entry ? trimDecimal(entry.amount) : "")
-    setCurrency(entry?.currency ?? book.currency)
+    const start = entry ? undefined : prefill
+    setDirection(entry?.direction ?? start?.direction ?? initialDirection)
+    setDate(entry?.date ?? start?.date ?? todayIso())
+    setAmount(entry ? trimDecimal(entry.amount) : (start?.amount ?? ""))
+    setCurrency(entry?.currency ?? start?.currency ?? book.currency)
     setRate(entry && entry.currency !== book.currency ? trimDecimal(entry.rate) : "")
     setCategoryId(entry?.category_id ? String(entry.category_id) : "")
     setPaymentMethod(entry?.payment_method ?? "bank")
-    setCounterparty(entry?.counterparty ?? "")
-    setDescription(entry?.description ?? "")
-    setDocumentNumber(entry?.document_number ?? "")
+    setCounterparty(entry?.counterparty ?? start?.counterparty ?? "")
+    setDescription(entry?.description ?? start?.description ?? "")
+    setDocumentNumber(entry?.document_number ?? start?.document_number ?? "")
     setTaxRelevant(entry ? entry.tax_relevant : null)
-    setNewLinks([])
+    setNewLinks(start?.links ?? [])
     setRemovedLinks([])
   }, [open, entry?.id])
 
@@ -108,7 +128,7 @@ export function EntryDialog({
             : null
   const savedLinks = (entry?.links ?? []).filter((link) => !removedLinks.includes(link.id))
 
-  const save = async (post: boolean) => {
+  const save = async (post: boolean, keepOpen = false) => {
     if (problem) return
     setBusy(true)
     const body: Record<string, unknown> = {
@@ -137,10 +157,16 @@ export function EntryDialog({
           await apiFetch(`${ACCOUNTING_API}/entries/post/`, { method: "POST", body: JSON.stringify({ ids: [entry.id] }) })
         }
       } else {
-        await apiFetch(`${ACCOUNTING_API}/entries/`, {
+        const created = await apiFetch<Entry>(`${ACCOUNTING_API}/entries/`, {
           method: "POST",
           body: JSON.stringify({ ...body, book_id: book.id, post }),
         })
+        if (keepOpen && onCreated) {
+          toast.success("Entry added; attach its files below.")
+          onSaved()
+          onCreated(created)
+          return
+        }
       }
       toast.success(entry ? "Entry saved." : post ? "Entry added." : "Draft saved.")
       onSaved()
@@ -297,6 +323,22 @@ export function EntryDialog({
           <LinkPicker onPick={(link) => setNewLinks((previous) => [...previous, link])} />
         </section>
 
+        {entry ? (
+          <div className="grid gap-4 border-t border-border/60 pt-3 md:grid-cols-2">
+            <section className="space-y-1.5">
+              <div className="text-sm font-medium">Attachments</div>
+              <p className="text-xs text-muted-foreground">The receipt, the supplier's invoice, a statement — PDFs open in the viewer.</p>
+              <AttachmentGallery target="accounting.entry" targetId={entry.id} />
+            </section>
+            <section className="space-y-1.5">
+              <div className="text-sm font-medium">Comments</div>
+              <NotesPanel target="accounting.entry" targetId={entry.id} emptyText="No comments yet." />
+            </section>
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground">Attachments (e.g. a PDF receipt) and comments can be added once the entry is saved.</p>
+        )}
+
         {problem && <p className="text-xs font-medium text-rose-600">{problem}</p>}
 
         <DialogFooter className="gap-2 sm:justify-between sm:space-x-0">
@@ -314,6 +356,11 @@ export function EntryDialog({
             {(!entry || entry.status === "draft") && (
               <Button type="button" variant="outline" disabled={Boolean(problem) || busy} onClick={() => void save(false)}>
                 {entry ? "Save draft" : "Save as draft"}
+              </Button>
+            )}
+            {!entry && onCreated && (
+              <Button type="button" variant="outline" disabled={Boolean(problem) || busy} onClick={() => void save(true, true)}>
+                Add and attach files
               </Button>
             )}
             <Button type="button" disabled={Boolean(problem) || busy} onClick={() => void save(true)}>

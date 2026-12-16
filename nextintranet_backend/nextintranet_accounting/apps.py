@@ -8,6 +8,7 @@ class NextintranetAccountingConfig(AppConfig):
 
     def ready(self) -> None:
         from . import mcp  # noqa: F401 — ensure MCP toolsets load before mcp_server.init()
+        from . import signals  # noqa: F401 — proposals from sales payments and order expenses
 
         from nextintranet_backend.notes_registry import register_target
 

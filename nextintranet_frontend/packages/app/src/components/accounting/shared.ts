@@ -28,7 +28,20 @@ export interface Book {
   is_vat_payer: boolean
   income_number_format: string
   expense_number_format: string
+  /** Gets purchases and other entries without a seller. */
+  is_default: boolean
+  /** What a recorded sales payment does: nothing, a draft entry, or a posted entry. */
+  sales_payments: ProposalMode
+  order_expenses: ProposalMode
   is_active: boolean
+}
+
+export type ProposalMode = "off" | "propose" | "post"
+
+export const proposalModeLabel: Record<ProposalMode, string> = {
+  off: "Nothing",
+  propose: "Draft entry to confirm",
+  post: "Posted entry",
 }
 
 export interface Category {
@@ -75,6 +88,9 @@ export interface Entry {
   status: EntryStatus
   source: EntrySource
   links: EntryLink[]
+  /** Only in lists. */
+  attachments_count?: number | null
+  comments_count?: number | null
   created_by_name: string
   created_at: string
 }

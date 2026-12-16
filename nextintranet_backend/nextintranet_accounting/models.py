@@ -38,6 +38,12 @@ class BookMode(models.TextChoices):
     DOUBLE_ENTRY = "double_entry", _("Accounting (účetnictví)")
 
 
+class ProposalMode(models.TextChoices):
+    OFF = "off", _("Nothing")
+    PROPOSE = "propose", _("Draft entry to confirm")
+    POST = "post", _("Posted entry")
+
+
 class Book(NIModel):
     """The records of one seller: tax records now, double-entry accounting later."""
 
@@ -58,15 +64,30 @@ class Book(NIModel):
     expense_number_format = models.CharField(
         max_length=64, default="V{year}{seq:04d}", verbose_name=_("Expense entry number")
     )
+    # The book purchases and other entries without a seller go to.
+    is_default = models.BooleanField(default=False, verbose_name=_("Default book"))
+    # What a recorded sales payment and an order expense do here: nothing, a draft entry to
+    # confirm, or a posted entry right away.
+    sales_payments = models.CharField(
+        max_length=8, choices=ProposalMode.choices, default=ProposalMode.PROPOSE, verbose_name=_("Sales payments")
+    )
+    order_expenses = models.CharField(
+        max_length=8, choices=ProposalMode.choices, default=ProposalMode.PROPOSE, verbose_name=_("Order expenses")
+    )
     is_active = models.BooleanField(default=True, verbose_name=_("Active"))
 
     class Meta:
-        ordering = ["name"]
+        ordering = ["-is_default", "name"]
         verbose_name = _("Book")
         verbose_name_plural = _("Books")
 
     def __str__(self):
         return self.name
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if self.is_default:
+            Book.objects.exclude(pk=self.pk).filter(is_default=True).update(is_default=False)
 
 
 class Direction(models.TextChoices):

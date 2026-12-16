@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { usePluginInstances } from "@/plugins/usePluginInstances"
+import { LinkedEntriesCard } from "@/components/accounting/LinkedEntriesCard"
 
 interface Supplier {
   id: string
@@ -454,6 +455,18 @@ export function SuppliersPage() {
                         {supplierDetail.contact_info || "No contact info."}
                       </p>
                     </div>
+                    <LinkedEntriesCard
+                      target="warehouse.supplier"
+                      objectId={String(supplierDetail.id)}
+                      hint="Expenses paid to this supplier show here once they are linked to it."
+                      prefill={{
+                        direction: "expense",
+                        counterparty: supplierDetail.name,
+                        links: [
+                          { target: "warehouse.supplier", title: "Supplier", object_id: String(supplierDetail.id), label: supplierDetail.name },
+                        ],
+                      }}
+                    />
                     <div className="space-y-1">
                       <p className="text-xs font-semibold uppercase text-muted-foreground">
                         API plugin

@@ -1,6 +1,6 @@
 # Accounting and tax records (účetnictví, daňová evidence) — plan
 
-Status: **step 1 implemented** (core of tax records: books, categories, entries with links, overview report, MCP, UI). Steps 2–5 are open. Answers taken until told otherwise: tax records first, payments propose draft entries, bank import from files first; Air Bank has no client API (PSD2 only for licensed providers), so its statements come in as files or through an aggregator.
+Status: **steps 1 and 2 implemented** (core of tax records; proposals from sales payments and order expenses, catching up past ones, purchases paid from the purchase page, Accounting card on order / purchase / supplier, comments and attachments on entries). Steps 3–5 are open. Answers taken until told otherwise: tax records first, payments propose draft entries, bank import from files first; Air Bank has no client API (PSD2 only for licensed providers), so its statements come in as files or through an aggregator.
 
 ## Today
 

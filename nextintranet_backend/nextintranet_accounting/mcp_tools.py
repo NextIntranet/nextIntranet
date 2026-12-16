@@ -14,7 +14,7 @@ from nextintranet_warehouse.mcp_tools import _require_read as _require_mcp_read
 from nextintranet_warehouse.mcp_tools import _require_write as _require_mcp_write
 
 from . import links as link_registry
-from . import services
+from . import proposals, services
 from .models import Book, Entry, EntryStatus
 from .permissions import ACCOUNTING_DISABLED_MESSAGE, accounting_enabled
 from .serializers import BookSerializer, CategorySerializer, EntrySerializer
@@ -191,8 +191,18 @@ class AccountingReadToolset(MCPToolset):
                 Q(number__icontains=query) | Q(description__icontains=query) | Q(counterparty__icontains=query)
                 | Q(document_number__icontains=query) | Q(links__label__icontains=query)
             )
-        entries = queryset.distinct()[: _clamp_list_limit(limit, 200, 1000)]
+        entries = services.with_counts(queryset.distinct())[: _clamp_list_limit(limit, 200, 1000)]
         return _json(EntrySerializer(entries, many=True).data)
+
+    def get_accounting_entry(self, entry_id: str) -> dict:
+        """One entry with its links, comments and attached files (name, caption, type, download URL).
+
+        Args:
+            entry_id: Entry UUID or number.
+        """
+        _require_read(self.request)
+        entry = _resolve_entry(entry_id)
+        return {**_entry_payload(entry), **services.entry_comments(entry)}
 
     def accounting_report(self, book: str = "", year: int = 0, date_from: str = "", date_to: str = "") -> dict:
         """Report of a book for a period from posted entries: income, expense, result, tax-relevant
@@ -338,6 +348,40 @@ class AccountingWriteToolset(MCPToolset):
         entries = [_resolve_entry(entry_id) for entry_id in entry_ids or []]
         posted = _run(services.post_entries, [entry for entry in entries if entry.status == EntryStatus.DRAFT])
         return {"posted": [entry.number for entry in posted]}
+
+    def propose_accounting_entries(self, book: str = "", year: int = 0, date_from: str = "", date_to: str = "") -> dict:
+        """Create draft entries for the sales payments (and refunds) and order expenses of a period
+        that have no entry yet, e.g. those recorded before accounting was turned on. New payments
+        and expenses get theirs automatically as the book is set up (sales_payments /
+        order_expenses: off, propose, post). Confirm drafts with post_accounting_entries.
+
+        Args:
+            book: Book UUID or name; the only active book when empty.
+            year: Fiscal year starting in this year; the current one when empty.
+            date_from, date_to: A custom period YYYY-MM-DD instead of the year.
+        """
+        _require_write(self.request)
+        instance = _resolve_book(book)
+        if date_from or date_to:
+            default_start, default_end = services.fiscal_year(instance, services.fiscal_year_of(instance, date.today()))
+            start = _parse_date(date_from, "date_from") or default_start
+            end = _parse_date(date_to, "date_to") or default_end
+        else:
+            start, end = services.fiscal_year(instance, year or services.fiscal_year_of(instance, date.today()))
+        return _run(proposals.propose_missing, instance, start, end)
+
+    def add_accounting_entry_comment(self, entry_id: str, text: str) -> dict:
+        """Write a comment to an entry (Markdown), e.g. why it is or is not tax-relevant or what is
+        still missing. Files (a PDF receipt) are attached in the intranet's entry dialog.
+
+        Args:
+            entry_id: Entry UUID or number.
+            text: The comment.
+        """
+        _require_write(self.request)
+        entry = _resolve_entry(entry_id)
+        _run(services.add_comment, entry, text, _mcp_actor_user(self.request))
+        return services.entry_comments(entry)
 
     def delete_accounting_entry(self, entry_id: str) -> dict:
         """Delete an entry entered by mistake.

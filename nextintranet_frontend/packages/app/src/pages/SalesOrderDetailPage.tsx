@@ -50,11 +50,13 @@ import { NotFoundPage } from "@/pages/NotFoundPage"
 import { cn } from "@/lib/utils"
 import { confirmAction } from "@/components/ConfirmDialog"
 import { useBreadcrumbTitle } from "@/components/breadcrumbTitle"
+import { LinkedEntriesCard } from "@/components/accounting/LinkedEntriesCard"
+import { useAccountingSettings } from "@/components/accounting/shared"
 
 /** Key of orders in the backend notes registry (notes and files hang off it). */
 const ORDER_NOTES_TARGET = "invoicing.order"
 
-type CardId = "items" | "payments" | "deliveries" | "expenses" | "notes" | "documents" | "files" | "customer" | "profit" | "details"
+type CardId = "items" | "payments" | "deliveries" | "accounting" | "expenses" | "notes" | "documents" | "files" | "customer" | "profit" | "details"
 
 /**
  * What each step of the order puts first. Cards listed in `open` start unfolded; the rest
@@ -63,32 +65,32 @@ type CardId = "items" | "payments" | "deliveries" | "expenses" | "notes" | "docu
 const STEP_LAYOUT: Record<OrderStatus, { left: CardId[]; right: CardId[]; open: CardId[] }> = {
   draft: {
     left: ["items", "notes", "expenses", "payments", "deliveries"],
-    right: ["customer", "documents", "details", "files", "profit"],
+    right: ["customer", "documents", "details", "files", "profit", "accounting"],
     open: ["items", "notes", "customer", "documents", "details", "files"],
   },
   quoted: {
     left: ["items", "notes", "expenses", "payments", "deliveries"],
-    right: ["documents", "customer", "files", "profit", "details"],
+    right: ["documents", "customer", "files", "profit", "accounting", "details"],
     open: ["items", "notes", "documents", "customer", "files"],
   },
   in_progress: {
     left: ["items", "payments", "deliveries", "expenses", "notes"],
-    right: ["documents", "files", "customer", "profit", "details"],
+    right: ["documents", "files", "customer", "profit", "accounting", "details"],
     open: ["deliveries", "items", "payments", "expenses", "notes", "documents", "files", "customer"],
   },
   awaiting_payment: {
     left: ["payments", "deliveries", "notes", "items", "expenses"],
-    right: ["documents", "customer", "profit", "files", "details"],
+    right: ["documents", "customer", "profit", "accounting", "files", "details"],
     open: ["deliveries", "payments", "notes", "documents", "customer"],
   },
   paid: {
     left: ["payments", "deliveries", "notes", "items", "expenses"],
-    right: ["profit", "documents", "customer", "files", "details"],
-    open: ["deliveries", "payments", "notes", "profit", "documents"],
+    right: ["profit", "accounting", "documents", "customer", "files", "details"],
+    open: ["deliveries", "payments", "notes", "profit", "accounting", "documents"],
   },
   cancelled: {
     left: ["notes", "items", "expenses", "payments", "deliveries"],
-    right: ["documents", "customer", "files", "details", "profit"],
+    right: ["documents", "customer", "files", "details", "profit", "accounting"],
     open: ["notes", "documents"],
   },
 }
@@ -143,6 +145,8 @@ export function SalesOrderDetailPage() {
   const { data: me } = useMe()
   const canEdit = hasAreaLevel(me, "sales", "write")
   const { data: order, isLoading, error } = useOrder(id)
+  const { data: accountingSettings } = useAccountingSettings()
+  const accountingOn = Boolean(accountingSettings?.enabled) && hasAreaLevel(me, "accounting", "read")
   useBreadcrumbTitle(order?.number)
   const [pageRef, width] = useWidth()
   const [cardState, setCardState] = useState<CardState>(readCardState)
@@ -183,12 +187,33 @@ export function SalesOrderDetailPage() {
   // Deliveries once there is something to deliver, or something was delivered.
   const deliverable = order.deliveries.length > 0 || Object.keys(order.delivery.lines).length > 0
   const shown = (card: CardId) =>
-    card === "payments" ? asksForMoney : card === "deliveries" ? deliverable && order.status !== "draft" : true
+    card === "payments"
+      ? asksForMoney
+      : card === "deliveries"
+        ? deliverable && order.status !== "draft"
+        : card === "accounting"
+          ? accountingOn
+          : true
 
   const cards: Record<CardId, ReactNode> = {
     items: <OrderItemsCard order={order} canEdit={canEdit} />,
     payments: <OrderPaymentsCard order={order} canEdit={canEdit} />,
     deliveries: <OrderDeliveriesCard order={order} canEdit={canEdit} />,
+    accounting: (
+      <LinkedEntriesCard
+        target="invoicing.order"
+        objectId={order.id}
+        sellerId={order.seller.id}
+        addLabel="Add entry"
+        hint="Recorded payments and order expenses come here as draft entries to confirm; anything else can be added."
+        prefill={{
+          direction: "expense",
+          currency: order.currency,
+          description: `Order ${order.number}${order.title ? ` – ${order.title}` : ""}`,
+          links: [{ target: "invoicing.order", title: "Sales order", object_id: order.id, label: `${order.number} ${order.title}`.trim() }],
+        }}
+      />
+    ),
     expenses: <OrderExpensesCard order={order} canEdit={canEdit} />,
     notes: (
       <SectionCard title="Notes">

@@ -14,7 +14,7 @@ from nextintranet_backend.permissions import AreaAccessPermission
 from nextintranet_invoicing.calc import to_decimal
 
 from . import links as link_registry
-from . import services
+from . import proposals, services
 from .models import AccountingSettings, Book, Category, Entry, EntryStatus
 from .permissions import ACCOUNTING_AREA, AccountingModuleEnabled, accounting_enabled, has_accounting_level
 from .serializers import BookSerializer, CategorySerializer, EntrySerializer
@@ -96,21 +96,31 @@ class BookViewSet(AccountingViewMixin, viewsets.ModelViewSet):
         book = _domain(services.create_book, seller, **data)
         serializer.instance = book
 
+    def _period(self, book, params):
+        if params.get("year"):
+            try:
+                return services.fiscal_year(book, int(params["year"]))
+            except ValueError:
+                raise ValidationError({"detail": "The year is a number, e.g. 2026."})
+        today = datetime.date.today()
+        default_from, default_to = services.fiscal_year(book, services.fiscal_year_of(book, today))
+        return (
+            _date(params.get("date_from"), "date_from") or default_from,
+            _date(params.get("date_to"), "date_to") or default_to,
+        )
+
+    @action(detail=True, methods=["post"], url_path="propose")
+    def propose(self, request, pk=None):
+        """Draft entries for the period's sales payments and order expenses that have none yet."""
+        book = self.get_object()
+        date_from, date_to = self._period(book, request.data)
+        return Response(proposals.propose_missing(book, date_from, date_to))
+
     @action(detail=True, methods=["get"], url_path="report")
     def report(self, request, pk=None):
         """The book for a period: `date_from`/`date_to`, or `year` (the fiscal year starting in it)."""
         book = self.get_object()
-        params = request.query_params
-        if params.get("year"):
-            try:
-                date_from, date_to = services.fiscal_year(book, int(params["year"]))
-            except ValueError:
-                raise ValidationError({"detail": "The year is a number, e.g. 2026."})
-        else:
-            today = datetime.date.today()
-            default_from, default_to = services.fiscal_year(book, services.fiscal_year_of(book, today))
-            date_from = _date(params.get("date_from"), "date_from") or default_from
-            date_to = _date(params.get("date_to"), "date_to") or default_to
+        date_from, date_to = self._period(book, request.query_params)
         return Response(_stringify(_domain(services.report, book, date_from, date_to)))
 
 
@@ -148,7 +158,9 @@ class EntryViewSet(AccountingViewMixin, viewsets.ModelViewSet):
     serializer_class = EntrySerializer
 
     def get_queryset(self):
-        queryset = Entry.objects.select_related("book", "category", "created_by").prefetch_related("links")
+        queryset = services.with_counts(
+            Entry.objects.select_related("book", "category", "created_by").prefetch_related("links")
+        )
         if self.action != "list":
             return queryset
         params = self.request.query_params

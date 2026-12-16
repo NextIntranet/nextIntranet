@@ -239,6 +239,68 @@ def delete_entry(entry: Entry) -> None:
     entry.delete()
 
 
+def with_counts(queryset):
+    """Entries with how many files are attached and comments written (notes registry)."""
+    from django.contrib.contenttypes.models import ContentType
+    from django.db.models import Count, IntegerField, OuterRef, Subquery
+    from django.db.models.functions import Cast, Coalesce
+
+    from nextintranet_backend.models.note import Attachment, Note
+
+    content_type = ContentType.objects.get_for_model(Entry)
+
+    def counted(model):
+        rows = (
+            model.objects.filter(content_type=content_type, object_id=Cast(OuterRef("pk"), models_char()))
+            .order_by().values("object_id").annotate(total=Count("id")).values("total")
+        )
+        return Coalesce(Subquery(rows, output_field=IntegerField()), 0)
+
+    return queryset.annotate(attachments_count=counted(Attachment), comments_count=counted(Note))
+
+
+def models_char():
+    from django.db.models import CharField
+
+    return CharField()
+
+
+def entry_comments(entry: Entry) -> dict:
+    """The comments and attached files of an entry."""
+    from django.contrib.contenttypes.models import ContentType
+
+    from nextintranet_backend.models.note import Attachment, Note
+
+    content_type = ContentType.objects.get_for_model(Entry)
+    notes = Note.objects.filter(content_type=content_type, object_id=str(entry.pk)).select_related("author").order_by("created_at")
+    files = Attachment.objects.filter(content_type=content_type, object_id=str(entry.pk)).order_by("created_at")
+    return {
+        "comments": [
+            {"id": str(note.pk), "author": (note.author.get_full_name() or note.author.get_username()) if note.author else "",
+             "body": note.body, "created_at": note.created_at.isoformat()}
+            for note in notes
+        ],
+        "attachments": [
+            {"id": str(item.pk), "name": item.original_name, "caption": item.caption, "mime_type": item.mime_type,
+             "size": item.size, "url": item.file.url if item.file else ""}
+            for item in files
+        ],
+    }
+
+
+def add_comment(entry: Entry, body: str, user=None):
+    from django.contrib.contenttypes.models import ContentType
+
+    from nextintranet_backend.models.note import Note
+
+    text = (body or "").strip()
+    if not text:
+        raise ValidationError("The comment is empty.")
+    return Note.objects.create(
+        content_type=ContentType.objects.get_for_model(Entry), object_id=str(entry.pk), author=user, body=text
+    )
+
+
 def linked_entries(target: str, object_id) -> list[Entry]:
     """The entries that point at an intranet object (for its "Accounting" card)."""
     return list(

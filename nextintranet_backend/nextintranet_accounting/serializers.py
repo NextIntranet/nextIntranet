@@ -15,7 +15,8 @@ class BookSerializer(serializers.ModelSerializer):
         model = Book
         fields = [
             "id", "seller_id", "seller_name", "name", "mode", "currency", "fiscal_year_start", "is_vat_payer",
-            "income_number_format", "expense_number_format", "is_active", "created_at",
+            "income_number_format", "expense_number_format", "is_default", "sales_payments", "order_expenses",
+            "is_active", "created_at",
         ]
         read_only_fields = ["created_at"]
         # Empty: the book is named after its seller.
@@ -70,6 +71,9 @@ class EntrySerializer(serializers.ModelSerializer):
     category_id = serializers.IntegerField(read_only=True, allow_null=True)
     category_name = serializers.CharField(source="category.name", read_only=True, default=None)
     links = EntryLinkSerializer(many=True, read_only=True)
+    # Annotated by the list (services.with_counts); absent elsewhere.
+    attachments_count = serializers.IntegerField(read_only=True, default=None)
+    comments_count = serializers.IntegerField(read_only=True, default=None)
     created_by_name = serializers.SerializerMethodField()
 
     class Meta:
@@ -78,7 +82,7 @@ class EntrySerializer(serializers.ModelSerializer):
             "id", "book_id", "number", "date", "direction", "category_id", "category_name", "amount", "currency",
             "rate", "amount_base", "vat_rate", "vat_base", "vat_amount", "tax_relevant", "payment_method",
             "counterparty", "description", "document_number", "status", "source", "metadata", "links",
-            "created_by_name", "created_at", "updated_at",
+            "attachments_count", "comments_count", "created_by_name", "created_at", "updated_at",
         ]
 
     def get_created_by_name(self, obj) -> str:

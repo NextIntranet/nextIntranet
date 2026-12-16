@@ -1,16 +1,41 @@
 import { Link } from "react-router-dom"
-import { useQuery } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { apiFetch } from "@nextintranet/core"
+import { Sparkles } from "lucide-react"
+import { toast } from "sonner"
 
 import { BookBar, useBookAndYear } from "@/components/accounting/BookBar"
 import { ACCOUNTING_API, type Report, type ReportCategory } from "@/components/accounting/shared"
-import { formatDate, formatMoney } from "@/components/sales/shared"
+import { apiErrorMessage, formatDate, formatMoney } from "@/components/sales/shared"
+import { Button } from "@/components/ui/button"
+import { hasAreaLevel, useMe } from "@/hooks/useMe"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
 
 /** The year at a glance: income, expenses, tax base, categories, months and what is waiting. */
 export function AccountingOverviewPage() {
   const { books, isLoading, book, year, setYear, selectBook } = useBookAndYear()
+  const queryClient = useQueryClient()
+  const { data: me } = useMe()
+  const canEdit = hasAreaLevel(me, "accounting", "write")
+  const propose = useMutation({
+    mutationFn: () =>
+      apiFetch<{ sales_payments: number; order_expenses: number }>(`${ACCOUNTING_API}/books/${book?.id}/propose/`, {
+        method: "POST",
+        body: JSON.stringify({ year }),
+      }),
+    onSuccess: (created) => {
+      queryClient.invalidateQueries({ queryKey: ["accounting-report"] })
+      queryClient.invalidateQueries({ queryKey: ["accounting-entries"] })
+      const total = created.sales_payments + created.order_expenses
+      toast.success(
+        total
+          ? `${total} draft ${total === 1 ? "entry" : "entries"}: ${created.sales_payments} from payments, ${created.order_expenses} from order expenses.`
+          : "Every payment and order expense of the year is in the books already.",
+      )
+    },
+    onError: (error) => toast.error(apiErrorMessage(error, "Failed to propose the entries.")),
+  })
   const { data: report } = useQuery<Report>({
     queryKey: ["accounting-report", book?.id, year],
     queryFn: () => apiFetch<Report>(`${ACCOUNTING_API}/books/${book?.id}/report/?year=${year}`),
@@ -32,7 +57,20 @@ export function AccountingOverviewPage() {
             {report ? ` · ${formatDate(report.date_from)} – ${formatDate(report.date_to)}` : ""}
           </p>
         </div>
-        <BookBar books={books} book={book} year={year} onBook={selectBook} onYear={setYear} />
+        <div className="flex flex-wrap items-center gap-2">
+          {canEdit && (
+            <Button
+              variant="outline"
+              disabled={propose.isPending}
+              title="Draft entries for the year's sales payments and order expenses that are not in the books yet"
+              onClick={() => propose.mutate()}
+            >
+              <Sparkles />
+              Propose from sales
+            </Button>
+          )}
+          <BookBar books={books} book={book} year={year} onBook={selectBook} onYear={setYear} />
+        </div>
       </div>
 
       {!report ? (
