@@ -12,6 +12,7 @@ import { Toaster } from "@/components/ui/sonner"
 import { HardwareScannerListener } from "@/components/HardwareScannerListener"
 import { QuickActionsFab } from "@/components/QuickActionsFab"
 import { HotkeysProvider } from "@/lib/hotkeys"
+import { ConfirmDialogHost } from "@/components/ConfirmDialog"
 
 export function Layout() {
   return (
@@ -32,6 +33,7 @@ export function Layout() {
               <GlobalHotkeys />
               <HotkeysHelpDialog />
               <Toaster richColors />
+              <ConfirmDialogHost />
             </SidebarProvider>
           </HotkeysProvider>
         </PdfViewerProvider>

@@ -19,7 +19,7 @@ import { downloadAuthed } from "@/lib/download"
 import { cn } from "@/lib/utils"
 
 import { useOrderAction } from "./CommitField"
-import { RecordPaymentDialog, useDocumentPayments } from "./OrderPaymentsCard"
+import { RecordPaymentDialog, useOrderPayments } from "./OrderPaymentsCard"
 import {
   DocumentStatusBadge,
   Field,
@@ -39,6 +39,7 @@ import {
   type OrderDocument,
 } from "./shared"
 import { usePaymentMethods } from "./useOrderOptions"
+import { confirmAction } from "@/components/ConfirmDialog"
 
 const DOC_TYPES: DocType[] = ["quote", "proforma", "invoice"]
 
@@ -64,7 +65,7 @@ export function OrderDocumentsCard({ order, canEdit }: { order: OrderDetail; can
   const [issueType, setIssueType] = useState<DocType | null>(null)
   const [paying, setPaying] = useState<OrderDocument | null>(null)
   const canIssue = canEdit && order.status !== "cancelled"
-  const { record } = useDocumentPayments(order)
+  const payments = useOrderPayments(order)
 
   const refreshOrder = () => {
     queryClient.invalidateQueries({ queryKey: ["sales-order", order.id] })
@@ -111,7 +112,7 @@ export function OrderDocumentsCard({ order, canEdit }: { order: OrderDetail; can
       })()}
     >
       {canIssue && (
-        <div className="flex flex-wrap gap-2 border-b border-border/60 px-4 py-3">
+        <div className="flex flex-wrap gap-2 border-b border-border/60 px-4 py-2">
           {DOC_TYPES.map((docType) => (
             <Button key={docType} variant="outline" size="sm" onClick={() => setIssueType(docType)}>
               <Plus />
@@ -133,7 +134,7 @@ export function OrderDocumentsCard({ order, canEdit }: { order: OrderDetail; can
             const inactive = cancelled || document.status === "replaced"
             const payable = document.doc_type !== "quote"
             return (
-              <li key={document.id} className="px-4 py-2.5">
+              <li key={document.id} className="px-4 py-1.5">
                <div className="flex items-start gap-3">
                 <FileText
                   className={cn("mt-0.5 h-5 w-5 shrink-0", inactive ? "text-muted-foreground/50" : "text-muted-foreground")}
@@ -190,7 +191,7 @@ export function OrderDocumentsCard({ order, canEdit }: { order: OrderDetail; can
                     {canEdit && !inactive && (
                       <>
                         <DropdownMenuSeparator />
-                        {payable && document.status === "issued" && (
+                        {payable && (document.status === "issued" || document.status === "paid") && (
                           <DropdownMenuItem onClick={() => setPaying(document)}>
                             <CheckCircle2 className="mr-2 h-4 w-4" />
                             Record payment…
@@ -210,9 +211,15 @@ export function OrderDocumentsCard({ order, canEdit }: { order: OrderDetail; can
                         )}
                         <DropdownMenuItem
                           className="text-rose-600 focus:text-rose-600"
-                          onClick={() => {
+                          onClick={async () => {
                             const label = `${docTypeLabel[document.doc_type]} ${document.number}`
-                            if (window.confirm(`Cancel ${label}? It keeps its number and stays in the records as cancelled.`)) {
+                            // Money already received stays on the cancelled document and stops counting for the order.
+                            const received = Number(document.paid_amount) > 0
+                              ? ` Warning: ${formatMoney(document.paid_amount, document.currency)} was already received on it. ` +
+                                "The payment stays on the order and counts toward its balance; " +
+                                "in Payments you can move it to another document."
+                              : ""
+                            if (await confirmAction(`Cancel ${label}? It keeps its number and stays in the records as cancelled.${received}`)) {
                               documentAction.mutate({ document, action: "cancel" })
                             }
                           }}
@@ -234,13 +241,11 @@ export function OrderDocumentsCard({ order, canEdit }: { order: OrderDetail; can
       <IssueDocumentDialog order={order} docType={issueType} onClose={() => setIssueType(null)} />
       <RecordPaymentDialog
         open={paying !== null}
-        targets={paying ? [paying] : []}
-        busy={record.isPending}
+        order={order}
+        documentId={paying?.id}
+        busy={payments.busy}
         onClose={() => setPaying(null)}
-        onRecord={(document, body) => {
-          record.mutate({ document, body })
-          setPaying(null)
-        }}
+        onRecord={(body) => payments.record(body, () => setPaying(null))}
       />
     </SectionCard>
   )
@@ -279,8 +284,11 @@ function IssueDocumentDialog({
     bank_account_id: "",
   })
   // The due date is entered as days after the issue date, or switched to an exact date.
-  const [dueMode, setDueMode] = useState<"days" | "date">("days")
+  const [dueMode, setDueMode] = useState<DateMode>("days")
   const [dueDays, setDueDays] = useState("")
+  // The validity of a quote, the same way: days from the issue date, or an exact date.
+  const [validMode, setValidMode] = useState<DateMode>("days")
+  const [validDays, setValidDays] = useState("")
   const { data: paymentMethods } = usePaymentMethods(Boolean(docType))
 
   const { data: defaults } = useQuery<DocumentDefaults>({
@@ -305,6 +313,9 @@ function IssueDocumentDialog({
     // The seller's due days, which the suggested due date was counted with.
     const days = defaults.due_date ? daysBetweenIso(defaults.issue_date, defaults.due_date) : null
     setDueDays(String(days ?? order.seller.default_due_days))
+    setValidMode("days")
+    const validFor = defaults.valid_until ? daysBetweenIso(defaults.issue_date, defaults.valid_until) : null
+    setValidDays(validFor === null ? "" : String(validFor))
   }, [defaults, order.seller.default_due_days])
 
   if (!docType) return null
@@ -325,29 +336,19 @@ function IssueDocumentDialog({
   const replacedQuotes = order.documents.filter(
     (document) => document.doc_type === "quote" && document.status === "issued",
   )
-  const parsedDueDays = /^\d{1,4}$/.test(dueDays.trim()) ? Number(dueDays.trim()) : null
-  // In days mode the due date follows the issue date.
-  const dueDate =
-    dueMode === "days"
-      ? parsedDueDays !== null && form.issue_date
-        ? addDaysIso(form.issue_date, parsedDueDays)
-        : ""
-      : form.due_date
-  const dueOffset = form.issue_date && dueDate ? daysBetweenIso(form.issue_date, dueDate) : null
-
-  const switchDueMode = (mode: "days" | "date") => {
-    if (mode === dueMode) return
-    if (mode === "date") {
-      setForm((previous) => ({ ...previous, due_date: dueDate || previous.due_date }))
-    } else if (dueOffset !== null && dueOffset >= 0) {
-      setDueDays(String(dueOffset))
-    }
-    setDueMode(mode)
-  }
+  // Unpaid proformas a new proforma cancels, so the customer is not asked to pay twice.
+  const cancelledProformas = order.documents.filter(
+    (document) => document.doc_type === "proforma" && document.status === "issued" && Number(document.paid_amount) === 0,
+  )
+  // In days mode the date follows the issue date.
+  const dueDate = resolveDate(dueMode, dueDays, form.due_date, form.issue_date)
+  const validUntil = resolveDate(validMode, validDays, form.valid_until, form.issue_date)
 
   const problem =
-    payable && dueMode === "days" && parsedDueDays === null
+    payable && dueMode === "days" && parseDays(dueDays) === null
       ? "Enter the due date as a whole number of days."
+      : docType === "quote" && validMode === "days" && validDays.trim() !== "" && parseDays(validDays) === null
+      ? "Enter the validity as a whole number of days."
       : order.items.length === 0
       ? "Add at least one item first."
       : order.items.some((item) => !item.name.trim())
@@ -365,7 +366,7 @@ function IssueDocumentDialog({
           issue_date: form.issue_date || null,
           due_date: payable ? dueDate || null : null,
           taxable_date: form.taxable_date || null,
-          valid_until: form.valid_until || null,
+          valid_until: docType === "quote" ? validUntil || null : null,
           ...(form.payment_method_id ? { payment_method_id: Number(form.payment_method_id) } : {}),
           ...(payable && form.bank_account_id ? { bank_account_id: form.bank_account_id } : {}),
         },
@@ -394,61 +395,19 @@ function IssueDocumentDialog({
             <Input type="date" value={form.issue_date} onChange={set("issue_date")} />
           </Field>
           {payable && (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-medium text-foreground">Due</span>
-                <div className="inline-flex rounded-md border border-input p-0.5" role="group" aria-label="Enter the due date as">
-                  {(
-                    [
-                      ["days", "In days"],
-                      ["date", "Exact date"],
-                    ] as const
-                  ).map(([mode, label]) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      aria-pressed={dueMode === mode}
-                      onClick={() => switchDueMode(mode)}
-                      className={cn(
-                        "rounded px-2 py-0.5 text-xs transition-colors",
-                        dueMode === mode
-                          ? "bg-primary text-primary-foreground"
-                          : "text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {dueMode === "days" ? (
-                <div className="flex items-center gap-2">
-                  <span className="text-sm text-muted-foreground">+</span>
-                  <Input
-                    aria-label="Due in days after the issue date"
-                    value={dueDays}
-                    inputMode="numeric"
-                    className="w-20 text-right tabular-nums"
-                    onFocus={(event) => event.currentTarget.select()}
-                    onChange={(event) => setDueDays(event.target.value)}
-                  />
-                  <span className="text-sm text-muted-foreground">days</span>
-                </div>
-              ) : (
-                <Input type="date" aria-label="Due date" value={form.due_date} onChange={set("due_date")} />
-              )}
-              <span className={cn("block text-xs", dueOffset !== null && dueOffset < 0 ? "text-rose-600" : "text-muted-foreground")}>
-                {dueMode === "days"
-                  ? dueDate
-                    ? `Due on ${formatDate(dueDate)}.`
-                    : "A whole number of days after the issue date."
-                  : dueOffset === null
-                    ? "Pick the date."
-                    : dueOffset < 0
-                      ? "Before the issue date."
-                      : `${dueOffset} days after the issue date.`}
-              </span>
-            </div>
+            <DateOrDaysField
+              label="Due"
+              modes={["In days", "Exact date"]}
+              issueDate={form.issue_date}
+              mode={dueMode}
+              onModeChange={setDueMode}
+              days={dueDays}
+              onDaysChange={setDueDays}
+              date={form.due_date}
+              onDateChange={(due_date) => setForm((previous) => ({ ...previous, due_date }))}
+              resolved={dueDate}
+              resultText={(date) => `Due on ${formatDate(date)}.`}
+            />
           )}
           {docType === "invoice" && order.seller.is_vat_payer && (
             <Field label="Date of taxable supply">
@@ -456,9 +415,20 @@ function IssueDocumentDialog({
             </Field>
           )}
           {docType === "quote" && (
-            <Field label="Valid until">
-              <Input type="date" value={form.valid_until} onChange={set("valid_until")} />
-            </Field>
+            <DateOrDaysField
+              label="Valid"
+              modes={["For days", "Until date"]}
+              issueDate={form.issue_date}
+              mode={validMode}
+              onModeChange={setValidMode}
+              days={validDays}
+              onDaysChange={setValidDays}
+              date={form.valid_until}
+              onDateChange={(valid_until) => setForm((previous) => ({ ...previous, valid_until }))}
+              resolved={validUntil}
+              resultText={(date) => `Valid until ${formatDate(date)}.`}
+              optional
+            />
           )}
           {payable && (
             <Field label="Payment method">
@@ -525,6 +495,13 @@ function IssueDocumentDialog({
               current quote without a new version, use Update from order.
             </p>
           )}
+          {docType === "proforma" && cancelledProformas.length > 0 && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              The new proforma takes the place of the unpaid{" "}
+              {cancelledProformas.map((document) => document.number).join(", ")}, which will be cancelled. A proforma
+              that was paid in part stays.
+            </p>
+          )}
           {problem && <p className="mt-1 text-xs font-medium text-rose-600">{problem}</p>}
         </div>
 
@@ -556,5 +533,120 @@ function IssueDocumentDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+type DateMode = "days" | "date"
+
+function parseDays(text: string): number | null {
+  return /^\d{1,4}$/.test(text.trim()) ? Number(text.trim()) : null
+}
+
+/** The date a days-or-date field stands for: the issue date plus the days, or the date itself. */
+function resolveDate(mode: DateMode, days: string, date: string, issueDate: string): string {
+  if (mode === "date") return date
+  const parsed = parseDays(days)
+  return parsed !== null && issueDate ? addDaysIso(issueDate, parsed) : ""
+}
+
+/** A date entered as a number of days after the issue date, or switched to an exact date. */
+function DateOrDaysField({
+  label,
+  modes,
+  issueDate,
+  mode,
+  onModeChange,
+  days,
+  onDaysChange,
+  date,
+  onDateChange,
+  resolved,
+  resultText,
+  optional,
+}: {
+  label: string
+  /** Labels of the two switch positions: days, then date. */
+  modes: [string, string]
+  issueDate: string
+  mode: DateMode
+  onModeChange: (mode: DateMode) => void
+  days: string
+  onDaysChange: (days: string) => void
+  date: string
+  onDateChange: (date: string) => void
+  /** The date the field comes to now. */
+  resolved: string
+  resultText: (date: string) => string
+  /** May be left empty. */
+  optional?: boolean
+}) {
+  const offset = issueDate && resolved ? daysBetweenIso(issueDate, resolved) : null
+
+  // Switching keeps the date: the days become the date and the other way round.
+  const switchMode = (next: DateMode) => {
+    if (next === mode) return
+    if (next === "date") onDateChange(resolved || date)
+    else if (offset !== null && offset >= 0) onDaysChange(String(offset))
+    else if (!resolved) onDaysChange("")
+    onModeChange(next)
+  }
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm font-medium text-foreground">{label}</span>
+        <div className="inline-flex rounded-md border border-input p-0.5" role="group" aria-label={`Enter ${label.toLowerCase()} as`}>
+          {(
+            [
+              ["days", modes[0]],
+              ["date", modes[1]],
+            ] as const
+          ).map(([value, text]) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={mode === value}
+              onClick={() => switchMode(value)}
+              className={cn(
+                "rounded px-2 py-0.5 text-xs transition-colors",
+                mode === value ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {text}
+            </button>
+          ))}
+        </div>
+      </div>
+      {mode === "days" ? (
+        <div className="flex items-center gap-2">
+          <span className="text-sm text-muted-foreground">+</span>
+          <Input
+            aria-label={`${label} in days after the issue date`}
+            value={days}
+            inputMode="numeric"
+            placeholder={optional ? "–" : undefined}
+            className="w-20 text-right tabular-nums"
+            onFocus={(event) => event.currentTarget.select()}
+            onChange={(event) => onDaysChange(event.target.value)}
+          />
+          <span className="text-sm text-muted-foreground">days</span>
+        </div>
+      ) : (
+        <Input type="date" aria-label={`${label} date`} value={date} onChange={(event) => onDateChange(event.target.value)} />
+      )}
+      <span className={cn("block text-xs", offset !== null && offset < 0 ? "text-rose-600" : "text-muted-foreground")}>
+        {resolved
+          ? offset !== null && offset < 0
+            ? "Before the issue date."
+            : mode === "days"
+              ? resultText(resolved)
+              : `${offset} days after the issue date.`
+          : optional
+            ? "Leave empty for no limit."
+            : mode === "days"
+              ? "A whole number of days after the issue date."
+              : "Pick the date."}
+      </span>
+    </div>
   )
 }

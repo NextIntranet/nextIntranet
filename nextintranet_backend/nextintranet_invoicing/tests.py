@@ -18,12 +18,14 @@ from .calc import compute_totals, line_net
 from .mcp_tools import SalesReadToolset, SalesWriteToolset
 from .models import (
     CatalogItem,
+    CatalogItemOption,
     Customer,
     DocumentStatus,
     NumberSeries,
     Order,
     OrderExpense,
     OrderItem,
+    OrderItemExtra,
     OrderStatus,
     PaymentMethod,
     Seller,
@@ -365,6 +367,171 @@ class DocumentFlowTests(SalesTestCase):
         self.assertEqual(invoice.snapshot["customer"]["name"], "Odběratel a.s.")
         self.assertEqual(invoice.snapshot["items"][1]["total_net"], "900.00")
 
+    def test_sub_items_are_one_line_with_one_price_on_the_document(self):
+        order = services.create_order(customer=self.customer)
+        camera = OrderItem.objects.create(
+            order=order, position=1, name="AMASP01", quantity=2, unit_price=D("25000"), list_price=D("26000"),
+            vat_rate=21, discount_percent=10,
+        )
+        OrderItemExtra.objects.create(item=camera, position=1, name="Skleněná kopule", unit_price=D("1200"))
+        OrderItemExtra.objects.create(item=camera, position=2, name="Rozšíření úložiště", unit_price=D("0"))
+
+        invoice = services.issue_document(order, "invoice", user=self.user)
+        line = invoice.snapshot["items"][0]
+
+        # (25000 + 1200) × 2 − 10 %
+        self.assertEqual((line["unit_price"], line["total_net"], invoice.total_net), ("26200.0000", "47160.00", D("47160.00")))
+        self.assertEqual(line["base_price"], "25000.0000")
+        self.assertEqual(line["extras"], [{"name": "Skleněná kopule", "unit_price": "1200.0000"},
+                                          {"name": "Rozšíření úložiště", "unit_price": "0.0000"}])
+        # The price list price is for the UI only and never reaches a document.
+        self.assertNotIn("list_price", str(invoice.snapshot))
+        self.assertTrue(render_document(invoice).startswith(b"%PDF"))
+
+        OrderItemExtra.objects.create(item=camera, position=3, name=" ", unit_price=D("1"))
+        with self.assertRaises(ValidationError):
+            services.issue_document(order, "quote")
+
+    def test_payments_without_a_document_refunds_and_overpayments(self):
+        order = self.make_order()  # 2299.00 with VAT
+        # Money that came before any document belongs to the order.
+        advance = services.record_payment(order, "500", datetime.date(2026, 3, 1), note="Hotově")
+        self.assertIsNone(advance.document)
+        with self.assertRaises(ValidationError):
+            services.record_payment(order)  # no amount and no document to pay off
+        with self.assertRaises(ValidationError):
+            services.record_payment(order, "0")
+        summary = services.payment_summary(order)
+        self.assertEqual((summary["state"], summary["paid_amount"], summary["unpaid_amount"]), ("none", D("500.00"), D("0")))
+
+        proforma = services.issue_document(order, "proforma")
+        summary = services.payment_summary(order)
+        self.assertEqual((summary["paid_amount"], summary["unpaid_amount"]), (D("500.00"), D("1799.00")))
+
+        # Paired with the proforma later: the proforma counts it, the order total stays.
+        services.update_payment(order, advance.id, document=proforma.id, metadata={"bank_transaction_id": "TX-1"})
+        proforma.refresh_from_db()
+        self.assertEqual((services.paid_amount(proforma), proforma.status), (D("500.00"), DocumentStatus.ISSUED))
+
+        # Paid over: the proforma is paid and the order shows the overpayment.
+        services.record_payment(order, "2000", document=proforma)
+        proforma.refresh_from_db()
+        summary = services.payment_summary(order)
+        self.assertEqual(proforma.status, DocumentStatus.PAID)
+        self.assertEqual((summary["state"], summary["overpaid_amount"]), ("paid", D("201.00")))
+
+        # The overpayment given back: a negative payment.
+        services.record_payment(order, "-201", note="Vráceno")
+        summary = services.payment_summary(order)
+        self.assertEqual((summary["paid_amount"], summary["unpaid_amount"], summary["overpaid_amount"]),
+                         (D("2299.00"), D("0"), D("0")))
+
+        # A refund on the document itself reopens it.
+        refund = services.record_payment(order, "-300", document=proforma)
+        proforma.refresh_from_db()
+        self.assertEqual(proforma.status, DocumentStatus.ISSUED)
+        services.remove_payment(order, refund.id)
+        proforma.refresh_from_db()
+        self.assertEqual(proforma.status, DocumentStatus.PAID)
+
+        # Moved off the document: it is no longer covered.
+        services.update_payment(order, advance.id, document=None)
+        proforma.refresh_from_db()
+        self.assertEqual(proforma.status, DocumentStatus.ISSUED)
+
+        # Payments go only to the order's live proformas and invoices.
+        quote = services.issue_document(order, "quote")
+        other = services.issue_document(self.make_order(), "proforma")
+        for target in (quote.id, other.id):
+            with self.assertRaises(ValidationError):
+                services.update_payment(order, advance.id, document=target)
+
+    def test_payment_amount_and_date_change_unless_an_invoice_deducted_it(self):
+        order = self.make_order()  # 2299.00
+        proforma = services.issue_document(order, "proforma")
+        payment = services.record_payment(order, "2299", datetime.date(2026, 3, 1), document=proforma)
+        proforma.refresh_from_db()
+        self.assertEqual(proforma.status, DocumentStatus.PAID)
+
+        services.update_payment(order, payment.id, amount="2000", paid_at=datetime.date(2026, 3, 2))
+        payment.refresh_from_db()
+        proforma.refresh_from_db()
+        self.assertEqual((payment.amount, payment.date, proforma.status),
+                         (D("2000.00"), datetime.date(2026, 3, 2), DocumentStatus.ISSUED))
+        with self.assertRaises(ValidationError):
+            services.update_payment(order, payment.id, amount="0")
+
+        invoice = services.issue_document(order, "invoice")
+        self.assertEqual(services.payment_lock(payment), invoice)
+        for change in ({"amount": "1"}, {"paid_at": datetime.date(2026, 3, 3)}, {"document": None}):
+            with self.assertRaises(ValidationError):
+                services.update_payment(order, payment.id, **change)
+        with self.assertRaises(ValidationError):
+            services.remove_payment(order, payment.id)
+        # The note and metadata still change.
+        services.update_payment(order, payment.id, note="Záloha", metadata={"bank_transaction_id": "TX-9"})
+        payment.refresh_from_db()
+        self.assertEqual((payment.note, payment.metadata), ("Záloha", {"bank_transaction_id": "TX-9"}))
+        from .serializers import OrderPaymentSerializer
+        self.assertEqual(OrderPaymentSerializer(payment).data["locked_by"], invoice.number)
+
+    def test_payment_on_a_cancelled_document_still_counts_for_the_order(self):
+        order = self.make_order()
+        first = services.issue_document(order, "proforma")
+        services.pay_document(first, amount="2000")
+        services.cancel_document(first)
+        second = services.issue_document(order, "proforma")
+        summary = services.payment_summary(order)
+        self.assertEqual((summary["paid_amount"], summary["unpaid_amount"]), (D("2000.00"), D("299.00")))
+        # It can be moved to the new proforma, but nothing new goes to the cancelled one.
+        payment = first.payments.get()
+        with self.assertRaises(ValidationError):
+            services.record_payment(order, "1", document=first)
+        services.update_payment(order, payment.id, document=second.id)
+        self.assertEqual(services.paid_amount(second), D("2000.00"))
+
+    def test_new_proforma_cancels_the_unpaid_ones_but_keeps_a_part_paid_one(self):
+        order = self.make_order()
+        first = services.issue_document(order, "proforma")
+        part_paid = services.issue_document(order, "proforma")
+        first.refresh_from_db()
+        self.assertEqual(first.status, DocumentStatus.CANCELLED)
+
+        services.pay_document(part_paid, amount=D("100"))
+        latest = services.issue_document(order, "proforma")
+        part_paid.refresh_from_db()
+        self.assertEqual((part_paid.status, latest.status), (DocumentStatus.ISSUED, DocumentStatus.ISSUED))
+
+        # Quotes and invoices leave proformas alone.
+        services.issue_document(order, "quote")
+        latest.refresh_from_db()
+        self.assertEqual(latest.status, DocumentStatus.ISSUED)
+
+    def test_part_paid_proforma_takes_the_new_amount_on_update(self):
+        order = self.make_order()  # 2299.00 with VAT
+        proforma = services.issue_document(order, "proforma")
+        services.pay_document(proforma, amount=D("1000"))
+
+        order.items.filter(name="Čidlo").update(unit_price=D("600"))  # +200 net, 2541.00 with VAT
+        refreshed = services.refresh_document(proforma)
+        self.assertEqual((refreshed.total, refreshed.status, services.remaining_amount(refreshed)),
+                         (D("2541.00"), DocumentStatus.ISSUED, D("1541.00")))
+        self.assertEqual(refreshed.snapshot["total"], "2541.00")
+
+        # Lowered to exactly what was received: the proforma is paid.
+        order.items.filter(name="Montáž").delete()
+        order.items.filter(name="Čidlo").update(quantity=1, unit_price=D("826.4463"))  # 826.45 + 21 % = 1000.00
+        paid = services.refresh_document(proforma)
+        self.assertEqual((paid.total, paid.status), (D("1000.00"), DocumentStatus.PAID))
+
+        # Below what was received: the proforma is paid and the rest shows on the order as paid over.
+        order.items.filter(name="Čidlo").update(unit_price=D("100"))  # 121.00 with VAT
+        over = services.refresh_document(services.pay_document(services.unpay_document(paid), amount=D("999")))
+        self.assertEqual((over.total, over.status), (D("121.00"), DocumentStatus.PAID))
+        summary = services.payment_summary(order)
+        self.assertEqual((summary["state"], summary["unpaid_amount"], summary["overpaid_amount"]),
+                         ("paid", D("0"), D("878.00")))
+
     def test_quote_can_be_refreshed_from_the_order_but_an_invoice_cannot(self):
         order = self.make_order()
         quote = services.issue_document(order, "quote")
@@ -414,8 +581,6 @@ class DocumentFlowTests(SalesTestCase):
         # Past the due date the rest is overdue, whatever was paid before.
         self.assertEqual(services.payment_summary(order, today=datetime.date(2026, 4, 1))["state"], "overdue")
 
-        with self.assertRaises(ValidationError):
-            services.pay_document(invoice, amount="1299.01")
         with self.assertRaises(ValidationError):
             services.pay_document(invoice, amount="0")
 
@@ -663,6 +828,105 @@ class ApiTests(SalesTestCase):
         listed = self.client.get("/api/v1/invoicing/orders/?search=dodáv")
         self.assertEqual(len(listed.data), 1)
         self.assertEqual(listed.data[0]["payment"]["state"], "paid")
+
+    def test_sub_items_of_a_line_are_edited_over_the_api(self):
+        catalog = CatalogItem.objects.create(name="AMASP01", prices={"CZK": "25000"})
+        dome = CatalogItemOption.objects.create(item=catalog, name="Skleněná kopule", prices={"CZK": "1200"})
+        order = services.create_order(customer=self.customer)
+        base = f"/api/v1/invoicing/orders/{order.id}/items/"
+        line = self.client.post(base, {"catalog_item_id": str(catalog.id)}, format="json").data["items"][0]
+        extras_url = f"{base}{line['id']}/extras/"
+
+        from_option = self.client.post(extras_url, {"option_id": dome.id}, format="json")
+        self.assertEqual(from_option.status_code, 201, from_option.content)
+        custom = self.client.post(extras_url, {"name": "Montáž na stožár", "unit_price": "800"}, format="json").data
+        line = custom["items"][0]
+        self.assertEqual([(extra["name"], extra["unit_price"], extra["list_price"]) for extra in line["extras"]],
+                         [("Skleněná kopule", "1200.0000", "1200.0000"), ("Montáž na stožár", "800.0000", None)])
+        # A sub-item without a price list price leaves the line without one to compare to.
+        self.assertEqual((line["full_unit_price"], line["full_list_price"]), ("27000.0000", None))
+        # The typed-in sub-item has nothing to differ from; the rest matches the price list.
+        self.assertEqual(line["list_difference"], "0.0000")
+        self.assertEqual(custom["totals"]["total_net"], "27000.00")
+
+        dome_extra, mount = line["extras"]
+        self.client.delete(f"{extras_url}{mount['id']}/")
+        patched = self.client.patch(f"{extras_url}{dome_extra['id']}/", {"unit_price": "1000"}, format="json").data
+        line = patched["items"][0]
+        self.assertEqual((line["full_unit_price"], line["full_list_price"], line["list_difference"]),
+                         ("26000.0000", "26200.0000", "-200.0000"))
+        # A sub-item can lower the price: a discount such as "Extra sale".
+        sale = self.client.post(extras_url, {"name": "Extra sale", "unit_price": "-1500"}, format="json")
+        self.assertEqual(sale.status_code, 201, sale.content)
+        self.assertEqual(sale.data["items"][0]["full_unit_price"], "24500.0000")
+        self.client.delete(f"{extras_url}{sale.data['items'][0]['extras'][-1]['id']}/")
+
+        # An option of another price list item, or any option on a manual line, is refused.
+        manual = self.client.post(base, {"name": "Ruční"}, format="json").data["items"][1]
+        self.assertEqual(self.client.post(f"{base}{manual['id']}/extras/", {"option_id": dome.id}, format="json").status_code, 400)
+        other_order = services.create_order(customer=self.customer)
+        self.assertEqual(
+            self.client.patch(f"/api/v1/invoicing/orders/{other_order.id}/items/{line['id']}/extras/{dome_extra['id']}/",
+                              {"unit_price": "1"}, format="json").status_code,
+            404,
+        )
+
+        order.status = OrderStatus.PAID
+        order.save()
+        self.assertEqual(self.client.post(extras_url, {"name": "Pozdě"}, format="json").status_code, 400)
+
+    def test_order_payments_over_the_api(self):
+        order = self.make_order()
+        proforma = services.issue_document(order, "proforma")
+        url = f"/api/v1/invoicing/orders/{order.id}/payments/"
+
+        loose = self.client.post(url, {"amount": "300", "paid_at": "2026-03-01", "note": "Hotově"}, format="json")
+        self.assertEqual(loose.status_code, 201, loose.content)
+        payment = loose.data["payments"][0]
+        self.assertEqual((payment["document_id"], payment["amount"], payment["note"]), (None, "300.00", "Hotově"))
+        self.assertEqual(loose.data["payment"]["paid_amount"], "300.00")
+
+        paired = self.client.patch(f"{url}{payment['id']}/", {"document_id": str(proforma.id)}, format="json").data
+        self.assertEqual((paired["payments"][0]["document_number"], paired["payments"][0]["document_type"]),
+                         (proforma.number, "proforma"))
+        rest = self.client.post(url, {"document_id": str(proforma.id)}, format="json").data  # pays what is left
+        self.assertEqual(rest["documents"][0]["status"], "paid")
+        refund = self.client.post(url, {"amount": "-100", "note": "Vráceno"}, format="json").data
+        self.assertEqual(refund["payment"]["unpaid_amount"], "100.00")
+        self.assertEqual(self.client.post(url, {"amount": "abc"}, format="json").status_code, 400)
+
+        detached = self.client.patch(f"{url}{payment['id']}/", {"document_id": None}, format="json").data
+        self.assertIsNone(next(p for p in detached["payments"] if p["id"] == payment["id"])["document_id"])
+        self.assertEqual(self.client.delete(f"{url}{payment['id']}/").status_code, 200)
+        self.assertEqual(self.client.delete(f"/api/v1/invoicing/orders/{order.id}/").status_code, 409)
+
+    def test_payment_note_and_metadata_can_be_changed(self):
+        order = self.make_order()
+        proforma = services.issue_document(order, "proforma")
+        url = f"/api/v1/invoicing/documents/{proforma.id}/"
+        paid = self.client.post(f"{url}pay/", {"amount": "100", "note": "Záloha", "metadata": {"source": "manual"}},
+                                format="json")
+        self.assertEqual(paid.status_code, 200, paid.content)
+        payment = paid.data["payments"][0]
+        self.assertEqual((payment["note"], payment["metadata"]), ("Záloha", {"source": "manual"}))
+
+        changed = self.client.patch(
+            f"{url}payments/{payment['id']}/",
+            {"note": "Záloha převodem", "metadata": {"bank_transaction_id": "TX-42", "source": None}},
+            format="json",
+        )
+        self.assertEqual(changed.status_code, 200, changed.content)
+        self.assertEqual((changed.data["payments"][0]["note"], changed.data["payments"][0]["metadata"]),
+                         ("Záloha převodem", {"bank_transaction_id": "TX-42"}))
+        # The amount stays; only the note and the metadata change.
+        self.assertEqual(changed.data["paid_amount"], "100.00")
+        self.assertEqual(self.client.patch(f"{url}payments/{payment['id']}/", {"metadata": "x"}, format="json").status_code, 400)
+        self.assertEqual(self.client.patch(f"{url}payments/999999/", {"note": "x"}, format="json").status_code, 400)
+
+        # Pairing still works once the document is cancelled.
+        services.cancel_document(proforma)
+        late = self.client.patch(f"{url}payments/{payment['id']}/", {"metadata": {"matched": True}}, format="json")
+        self.assertEqual(late.data["payments"][0]["metadata"], {"bank_transaction_id": "TX-42", "matched": True})
 
     def test_overlapping_field_saves_do_not_undo_each_other(self):
         from .serializers import OrderItemSerializer
@@ -945,21 +1209,31 @@ class ApiTests(SalesTestCase):
         items_url = f"/api/v1/invoicing/orders/{order.id}/items/"
         plain = self.client.post(items_url, {"catalog_item_id": camera["id"]}, format="json").data["items"][-1]
         self.assertEqual((plain["unit_price"], plain["description"]), ("20000.0000", "Allsky"))
+        self.assertEqual((plain["catalog_item_id"], plain["list_price"], plain["extras"]), (camera["id"], "20000.0000", []))
+        manual = self.client.post(items_url, {"name": "Ruční", "unit_price": "5"}, format="json").data["items"][-1]
+        self.assertEqual((manual["list_price"], manual["list_difference"]), (None, None))
         chosen = self.client.post(
             items_url, {"catalog_item_id": camera["id"], "option_ids": [chip_a["id"], chip_b["id"]]}, format="json"
         ).data["items"][-1]
-        self.assertEqual(chosen["unit_price"], "28000.0000")
-        # Each option is listed with what it adds, in the order's currency and language.
-        self.assertEqual(chosen["description"], "Allsky\n+ Čip A: 3 000,00 Kč\n+ Čip B: 5 000,00 Kč")
+        # The ticked options become sub-items; the base price and the description stay the item's own.
+        self.assertEqual((chosen["unit_price"], chosen["description"]), ("20000.0000", "Allsky"))
+        self.assertEqual(
+            [(extra["option_id"], extra["name"], extra["unit_price"], extra["list_price"]) for extra in chosen["extras"]],
+            [(chip_a["id"], "Čip A", "3000.0000", "3000.0000"), (chip_b["id"], "Čip B", "5000.0000", "5000.0000")],
+        )
+        self.assertEqual((chosen["full_unit_price"], chosen["full_list_price"], chosen["total_net"]),
+                         ("28000.0000", "28000.0000", "28000.00"))
 
-        # Prices typed for the options in the dialog replace the price list ones; a free one shows none.
+        # Prices typed for the options in the dialog replace the price list ones, which stay as the reference.
         typed = self.client.post(
             items_url,
             {"catalog_item_id": camera["id"], "option_ids": [chip_a["id"], chip_b["id"]],
              "option_prices": {str(chip_a["id"]): "2500.5", str(chip_b["id"]): "0"}},
             format="json",
         ).data["items"][-1]
-        self.assertEqual((typed["unit_price"], typed["description"]), ("22500.5000", "Allsky\n+ Čip A: 2 500,50 Kč\n+ Čip B"))
+        self.assertEqual([(extra["unit_price"], extra["list_price"]) for extra in typed["extras"]],
+                         [("2500.5000", "3000.0000"), ("0.0000", "5000.0000")])
+        self.assertEqual((typed["full_unit_price"], typed["full_list_price"]), ("22500.5000", "28000.0000"))
         bad = self.client.post(
             items_url,
             {"catalog_item_id": camera["id"], "option_ids": [chip_a["id"]], "option_prices": {str(chip_a["id"]): "x"}},
@@ -972,16 +1246,17 @@ class ApiTests(SalesTestCase):
             f"/api/v1/invoicing/orders/{english.id}/items/",
             {"catalog_item_id": camera["id"], "option_ids": [chip_b["id"]]}, format="json",
         ).data["items"][-1]
-        self.assertEqual((in_english["unit_price"], in_english["description"]), ("1010.0000", "Allsky\n+ Čip B: 210.00 €"))
+        # The base price is converted, the option has a euro price of its own.
+        self.assertEqual((in_english["unit_price"], in_english["extras"][0]["unit_price"], in_english["full_unit_price"]),
+                         ("800.0000", "210.0000", "1010.0000"))
 
-        # A price the user confirmed in the dialog wins over the computed one.
+        # A base price the user confirmed in the dialog wins; the price list one is kept beside it.
         confirmed = self.client.post(
-            items_url, {"catalog_item_id": camera["id"], "option_ids": [chip_b["id"]], "unit_price": "24500"},
+            items_url, {"catalog_item_id": camera["id"], "option_ids": [chip_b["id"]], "unit_price": "19500"},
             format="json",
         ).data["items"][-1]
-        self.assertEqual(
-            (confirmed["unit_price"], confirmed["description"]), ("24500.0000", "Allsky\n+ Čip B: 5 000,00 Kč")
-        )
+        self.assertEqual((confirmed["unit_price"], confirmed["list_price"], confirmed["full_unit_price"]),
+                         ("19500.0000", "20000.0000", "24500.0000"))
 
         other = self.client.post(url, {"name": "Jiná položka"}, format="json").data
         foreign = self.client.post(f"{url}{other['id']}/options/", {"name": "Cizí", "prices": {"CZK": "1"}}, format="json").data["options"][0]
@@ -1118,10 +1393,6 @@ class ApiTests(SalesTestCase):
             ("issued", "1000.50", "1298.50"),
         )
         self.assertEqual(part.data["payments"][0]["note"], "1. část")
-        too_much = self.client.post(f"{url}pay/", {"amount": "5000"}, format="json")
-        self.assertEqual(too_much.status_code, 400)
-        self.assertIn("1298.50", too_much.data["detail"])
-
         listed = self.client.get("/api/v1/invoicing/orders/").data[0]
         self.assertEqual(
             (listed["status"], listed["payment"]["state"], listed["payment"]["paid_amount"], listed["payment"]["unpaid_amount"]),
@@ -1230,3 +1501,70 @@ class McpTests(SalesTestCase):
             write.issue_sales_document(order.number, "receipt")
         with self.assertRaisesMessage(ValueError, "needs a name"):
             write.set_sales_order_items(order.number, items=[{"quantity": 1}])
+
+    def test_sub_items_through_mcp(self):
+        write = self._toolset(SalesWriteToolset, "mcp:write")
+        catalog = CatalogItem.objects.create(name="AMASP01", prices={"CZK": "25000"})
+        dome = CatalogItemOption.objects.create(item=catalog, name="Skleněná kopule", prices={"CZK": "1200"})
+        order = write.create_sales_order(
+            customer_id=str(self.customer.id),
+            items=[{"catalog_item_id": str(catalog.id), "option_ids": [dome.id],
+                    "extras": [{"name": "Rozšíření úložiště", "unit_price": 900}]}],
+        )
+        line = order["items"][0]
+        self.assertEqual([extra["name"] for extra in line["extras"]], ["Skleněná kopule", "Rozšíření úložiště"])
+        self.assertEqual(line["full_unit_price"], "27100.0000")
+
+        storage = line["extras"][1]
+        order = write.set_sales_order_items(
+            order["number"],
+            [{"item_id": line["id"], "unit_price": 24000, "extras": [{"extra_id": storage["id"], "unit_price": 1000}],
+              "remove_extra_ids": [line["extras"][0]["id"]]}],
+        )
+        line = order["items"][0]
+        self.assertEqual([(extra["name"], extra["unit_price"]) for extra in line["extras"]], [("Rozšíření úložiště", "1000.0000")])
+        self.assertEqual((line["unit_price"], line["list_price"], line["full_unit_price"]), ("24000.0000", "25000.0000", "25000.0000"))
+        order = write.set_sales_order_items(order["number"], [{"item_id": line["id"], "extras": [{"option_id": dome.id}]}])
+        self.assertEqual(order["items"][0]["extras"][-1]["unit_price"], "1200.0000")
+        with self.assertRaises(ValueError):
+            write.set_sales_order_items(order["number"], [{"item_id": line["id"], "extras": [{"unit_price": 5}]}])
+
+    def test_document_is_refreshed_through_mcp(self):
+        write = self._toolset(SalesWriteToolset, "mcp:write")
+        order = self.make_order()
+        proforma = services.issue_document(order, "proforma")
+        order.items.filter(name="Čidlo").update(unit_price=D("600"))
+        self.assertEqual(write.refresh_sales_document(str(proforma.id))["total"], "2541.00")
+
+    def test_cancelling_a_paid_document_through_mcp_warns(self):
+        write = self._toolset(SalesWriteToolset, "mcp:write")
+        proforma = services.issue_document(self.make_order(), "proforma")
+        services.pay_document(proforma, amount=D("100"))
+        cancelled = write.cancel_sales_document(str(proforma.id))
+        self.assertEqual(cancelled["status"], "cancelled")
+        self.assertIn("100.00", cancelled["warning"])
+
+    def test_payment_metadata_through_mcp(self):
+        write = self._toolset(SalesWriteToolset, "mcp:write")
+        proforma = services.issue_document(self.make_order(), "proforma")
+        paid = write.mark_sales_document_paid(str(proforma.id), amount="100", metadata={"bank_transaction_id": "TX-1"})
+        payment = paid["payments"][0]
+        self.assertEqual(payment["metadata"], {"bank_transaction_id": "TX-1"})
+        updated = write.update_sales_payment(proforma.order.number, payment["id"], note="Spárováno",
+                                             metadata={"account": "19-2000145399/0800"})
+        self.assertEqual((updated["payments"][0]["note"], updated["payments"][0]["metadata"]),
+                         ("Spárováno", {"bank_transaction_id": "TX-1", "account": "19-2000145399/0800"}))
+
+    def test_order_payments_through_mcp(self):
+        write = self._toolset(SalesWriteToolset, "mcp:write")
+        order = self.make_order()
+        proforma = services.issue_document(order, "proforma")
+        result = write.record_sales_order_payment(order.number, "500", note="Hotově", metadata={"source": "cash"})
+        payment = result["payments"][0]
+        self.assertEqual((payment["document_id"], result["payment"]["unpaid_amount"]), (None, "1799.00"))
+        moved = write.update_sales_payment(order.number, payment["id"], document_id=str(proforma.id))
+        self.assertEqual(moved["payments"][0]["document_number"], proforma.number)
+        refunded = write.record_sales_order_payment(order.number, "-500", document_id=str(proforma.id))
+        self.assertEqual(refunded["payment"]["paid_amount"], "0.00")
+        removed = write.remove_sales_payment(order.number, payment["id"])
+        self.assertEqual(len(removed["payments"]), 1)

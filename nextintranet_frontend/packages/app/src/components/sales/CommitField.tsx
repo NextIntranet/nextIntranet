@@ -63,9 +63,13 @@ interface CommitInputProps {
   disabled?: boolean
   placeholder?: string
   className?: string
+  /** A short muted text inside the field on the right, e.g. the currency of an amount. */
+  suffix?: string
   "aria-label"?: string
   /** Lets the items table find a row's name field to focus it. */
   "data-item-name"?: number
+  /** Lets the items table find a sub-item's name field to focus it. */
+  "data-extra-name"?: number
 }
 
 const commitClass = cn(
@@ -79,7 +83,7 @@ const commitClass = cn(
  * re-mounts when the saved value changes, so a server-side normalisation shows up without
  * fighting the user's typing in other fields.
  */
-export function CommitInput({ value, onCommit, numeric, allowEmpty, multiline, className, ...rest }: CommitInputProps) {
+export function CommitInput({ value, onCommit, numeric, allowEmpty, multiline, className, suffix, ...rest }: CommitInputProps) {
   const save = (input: HTMLInputElement | HTMLTextAreaElement, next: string) => {
     // A refused save must not leave the typed text looking as if it was stored.
     Promise.resolve(onCommit(next)).catch(() => {
@@ -139,16 +143,25 @@ export function CommitInput({ value, onCommit, numeric, allowEmpty, multiline, c
     )
   }
 
-  return (
+  const input = (
     <input
       key={value}
       defaultValue={value}
       inputMode={numeric ? "decimal" : undefined}
       onBlur={(event) => commit(event.currentTarget)}
       onKeyDown={onKeyDown}
-      className={cn(commitClass, numeric && "text-right tabular-nums", className)}
+      className={cn(commitClass, numeric && "text-right tabular-nums", suffix && "pr-7", className)}
       {...rest}
     />
+  )
+  if (!suffix) return input
+  return (
+    <div className="relative">
+      {input}
+      <span className="pointer-events-none absolute inset-y-0 right-1.5 flex items-center text-[11px] text-muted-foreground">
+        {suffix}
+      </span>
+    </div>
   )
 }
 

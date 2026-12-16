@@ -14,6 +14,7 @@ import { hasAreaLevel, useMe } from "@/hooks/useMe"
 import { CommitInput } from "./CommitField"
 import { SALES_API, apiErrorMessage, type PaymentMethod } from "./shared"
 import { paymentMethodsKey, usePaymentMethods } from "./useOrderOptions"
+import { confirmAction } from "@/components/ConfirmDialog"
 
 /** The forms of payment orders can choose from. Every field saves when you leave it. */
 export function PaymentMethodsEditor() {
@@ -122,9 +123,9 @@ export function PaymentMethodsEditor() {
                         variant="ghost"
                         className="h-8 w-8"
                         aria-label={`Delete ${method.name}`}
-                        onClick={() => {
+                        onClick={async () => {
                           const consequence = "Orders that use it go back to the default; issued documents keep it."
-                          if (window.confirm(`Delete the payment method ${method.name}? ${consequence}`)) {
+                          if (await confirmAction(`Delete the payment method ${method.name}? ${consequence}`)) {
                             quietly(request(`${method.id}/`, "DELETE"))
                           }
                         }}

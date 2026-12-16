@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react"
+import { Fragment, useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { apiFetch } from "@nextintranet/core"
-import { ArrowDown, ArrowUp, BookmarkPlus, Lock, MoreHorizontal, Package, Plus, Tag, Trash2, X } from "lucide-react"
+import { ArrowDown, ArrowUp, BookmarkPlus, ListPlus, Lock, MoreHorizontal, Package, Plus, RotateCcw, Tag, Trash2, TrendingDown, TrendingUp, X } from "lucide-react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -22,12 +23,14 @@ import {
   SALES_API,
   SectionCard,
   apiErrorMessage,
+  currencySymbol,
   formatMoney,
   orderStatusLabel,
   trimDecimal,
   type CatalogItem,
   type OrderDetail,
   type OrderItem,
+  type OrderItemExtra,
 } from "./shared"
 
 const headClass = "px-2 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
@@ -44,6 +47,8 @@ export function OrderItemsCard({
   const action = useOrderAction(order.id)
   const editable = canEdit && order.is_editable
   const vatPayer = order.seller.is_vat_payer
+  // Every amount in the table carries the order's currency, small, inside its field.
+  const symbol = currencySymbol(order.currency)
   const [showCosts, setShowCosts] = useState(false)
   const [focusItemId, setFocusItemId] = useState<number | null>(null)
   // A picked item that needs a decision first: options to tick, or a price in another currency.
@@ -51,15 +56,39 @@ export function OrderItemsCard({
   // Which search is open under the "add item" buttons; closed until one of them is clicked.
   const [addingFrom, setAddingFrom] = useState<"price-list" | "warehouse" | null>(null)
 
-  // A new custom item starts empty, so put the cursor straight into its name.
+  const [focusExtraId, setFocusExtraId] = useState<number | null>(null)
+
+  // A new custom item or sub-item starts empty, so put the cursor straight into its name.
   useEffect(() => {
     if (focusItemId === null) return
     document.querySelector<HTMLInputElement>(`[data-item-name="${focusItemId}"]`)?.focus()
     setFocusItemId(null)
   }, [focusItemId])
+  useEffect(() => {
+    if (focusExtraId === null) return
+    document.querySelector<HTMLInputElement>(`[data-extra-name="${focusExtraId}"]`)?.focus()
+    setFocusExtraId(null)
+  }, [focusExtraId])
 
   const patchItem = (item: OrderItem, body: Record<string, unknown>) =>
     action.mutateAsync({ path: `items/${item.id}/`, method: "PATCH", body })
+
+  const extraPath = (item: OrderItem, extra?: OrderItemExtra) =>
+    `items/${item.id}/extras/${extra ? `${extra.id}/` : ""}`
+  const patchExtra = (item: OrderItem, extra: OrderItemExtra, body: Record<string, unknown>) =>
+    action.mutateAsync({ path: extraPath(item, extra), method: "PATCH", body })
+  const addExtra = (item: OrderItem, body: Record<string, unknown>) =>
+    action.mutate(
+      { path: extraPath(item), method: "POST", body },
+      {
+        onSuccess: (updated) => {
+          // A typed-in sub-item starts without a name: put the cursor into it.
+          if (body.option_id) return
+          const extras = updated.items.find((line) => line.id === item.id)?.extras ?? []
+          setFocusExtraId(extras[extras.length - 1]?.id ?? null)
+        },
+      },
+    )
 
   const addItem = (body: Record<string, unknown>, focus: boolean) =>
     action.mutate(
@@ -73,6 +102,27 @@ export function OrderItemsCard({
 
   const queryClient = useQueryClient()
   const { baseCode, currencies } = useCurrencies()
+  // How far the prices of the order are from the price list, before discounts; UI only.
+  const listDeviation = order.items.reduce(
+    (sum, item) => (item.list_difference === null ? sum : sum + Number(item.quantity) * Number(item.list_difference)),
+    0,
+  )
+  const deviationRow = Math.abs(listDeviation) >= 0.005 && (
+    <>
+      <dt className="text-xs text-muted-foreground" title={LIST_HINT}>
+        Difference from price list
+      </dt>
+      <dd
+        className={`text-right text-xs tabular-nums ${listDeviation < 0 ? "text-amber-700" : "text-sky-700"}`}
+        title={LIST_HINT}
+      >
+        {listDeviation > 0 ? "+" : ""}
+        {formatMoney(listDeviation, order.currency)}
+      </dd>
+    </>
+  )
+  // Cells after the unit price: discount, VAT, unit cost, total and the actions.
+  const trailingColumns = 3 + (vatPayer ? 1 : 0) + (showCosts ? 1 : 0)
   // What a foreign-currency order comes to in the base currency today, for orientation.
   const approxTotal = approxInBase([{ currency: order.currency, amount: order.totals.total }], currencies, baseCode)
   const approxRow = approxTotal !== null && (
@@ -86,8 +136,8 @@ export function OrderItemsCard({
     </>
   )
   const saveToPriceList = useMutation({
-    mutationFn: (item: OrderItem) =>
-      apiFetch(`${SALES_API}/catalog-items/`, {
+    mutationFn: async (item: OrderItem) => {
+      const created = await apiFetch<CatalogItem>(`${SALES_API}/catalog-items/`, {
         method: "POST",
         body: JSON.stringify({
           name: item.name,
@@ -98,7 +148,16 @@ export function OrderItemsCard({
           unit_cost: order.currency === baseCode ? item.unit_cost : null,
           vat_rate: vatPayer ? item.vat_rate : null,
         }),
-      }),
+      })
+      // The sub-items become the options of the new price list item.
+      for (const extra of item.extras) {
+        await apiFetch(`${SALES_API}/catalog-items/${created.id}/options/`, {
+          method: "POST",
+          body: JSON.stringify({ name: extra.name, prices: { [order.currency]: extra.unit_price } }),
+        })
+      }
+      return created
+    },
     onSuccess: (_created, item) => {
       queryClient.invalidateQueries({ queryKey: ["sales-catalog-items"] })
       toast.success(`${item.name} saved to the price list.`)
@@ -196,9 +255,12 @@ export function OrderItemsCard({
             </tr>
           </thead>
           <tbody>
-            {order.items.map((item, index) => (
-              <tr key={item.id} className="border-b border-border/40 align-top">
-                <td className="py-1.5 pl-2.5 pr-2">
+            {order.items.map((item, index) => {
+              const hasExtras = item.extras.length > 0
+              return (
+              <Fragment key={item.id}>
+              <tr className={`${hasExtras ? "" : "border-b border-border/40"} align-top`}>
+                <td className="py-1 pl-2.5 pr-2">
                   <div className="flex items-start gap-1">
                     <div className="min-w-0 flex-1">
                       <CommitInput
@@ -233,7 +295,7 @@ export function OrderItemsCard({
                     )}
                   </div>
                 </td>
-                <td className="px-1 py-1.5">
+                <td className="px-1 py-1">
                   <CommitInput
                     aria-label="Quantity"
                     numeric
@@ -242,7 +304,7 @@ export function OrderItemsCard({
                     onCommit={(quantity) => patchItem(item, { quantity })}
                   />
                 </td>
-                <td className="px-1 py-1.5">
+                <td className="px-1 py-1">
                   <CommitInput
                     aria-label="Unit"
                     value={item.unit}
@@ -250,18 +312,44 @@ export function OrderItemsCard({
                     onCommit={(unit) => patchItem(item, { unit })}
                   />
                 </td>
-                <td className="px-1 py-1.5">
-                  <CommitInput
-                    aria-label="Unit price"
-                    numeric
-                    value={trimDecimal(item.unit_price)}
-                    disabled={!editable}
-                    onCommit={(unit_price) => patchItem(item, { unit_price })}
+                <td className="px-1 py-1">
+<div className="flex items-center gap-0.5">
+<ListPriceHint
+                    price={item.full_unit_price}
+                    listPrice={item.full_list_price}
+                    difference={item.list_difference}
+                    currency={order.currency}
+                    onReset={editable && !hasExtras && item.list_price !== null
+                      ? () => void patchItem(item, { unit_price: item.list_price }).catch(() => undefined)
+                      : undefined}
                   />
+<div className="min-w-0 flex-1">
+                  {hasExtras ? (
+                    // The sum of the parts below; each part is priced on its own row.
+                    <div
+                      className="px-1.5 py-1 text-right font-medium tabular-nums"
+                      title="Base price plus sub-items; the document prints this one price"
+                    >
+                      {trimDecimal(item.full_unit_price)}
+                      <span className="ml-1 text-[11px] font-normal text-muted-foreground">{symbol}</span>
+                    </div>
+                  ) : (
+                    <CommitInput
+                      aria-label="Unit price"
+                    suffix={symbol}
+                      numeric
+                      value={trimDecimal(item.unit_price)}
+                      disabled={!editable}
+                      onCommit={(unit_price) => patchItem(item, { unit_price })}
+                    />
+                  )}
+</div>
+</div>
                 </td>
-                <td className="px-1 py-1.5">
+                <td className="px-1 py-1">
                   <CommitInput
                     aria-label="Discount percent"
+                    suffix="%"
                     numeric
                     value={trimDecimal(item.discount_percent)}
                     disabled={!editable}
@@ -269,9 +357,10 @@ export function OrderItemsCard({
                   />
                 </td>
                 {vatPayer && (
-                  <td className="px-1 py-1.5">
+                  <td className="px-1 py-1">
                     <CommitInput
                       aria-label="VAT rate"
+                    suffix="%"
                       numeric
                       value={trimDecimal(item.vat_rate)}
                       disabled={!editable}
@@ -280,9 +369,10 @@ export function OrderItemsCard({
                   </td>
                 )}
                 {showCosts && (
-                  <td className="px-1 py-1.5">
+                  <td className="px-1 py-1">
                     <CommitInput
                       aria-label="Unit cost"
+                    suffix={symbol}
                       numeric
                       allowEmpty
                       value={trimDecimal(item.unit_cost)}
@@ -293,10 +383,10 @@ export function OrderItemsCard({
                     />
                   </td>
                 )}
-                <td className="whitespace-nowrap px-2 py-2.5 text-right font-medium tabular-nums">
+                <td className="whitespace-nowrap px-2 py-1.5 text-right font-medium tabular-nums">
                   {formatMoney(item.total_net, order.currency)}
                 </td>
-                <td className="py-1.5 pr-2 text-right">
+                <td className="py-1 pr-2 text-right">
                   {editable && (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
@@ -305,6 +395,18 @@ export function OrderItemsCard({
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
+                        <DropdownMenuItem onClick={() => addExtra(item, { name: "" })}>
+                          <ListPlus className="mr-2 h-4 w-4" />
+                          Add sub-item
+                        </DropdownMenuItem>
+                        {item.catalog_item_id && (
+                          <PriceListOptionItems
+                            item={item}
+                            currency={order.currency}
+                            onPick={(optionId) => addExtra(item, { option_id: optionId })}
+                          />
+                        )}
+                        <DropdownMenuSeparator />
                         <DropdownMenuItem disabled={index === 0} onClick={() => move(index, -1)}>
                           <ArrowUp className="mr-2 h-4 w-4" />
                           Move up
@@ -332,7 +434,102 @@ export function OrderItemsCard({
                   )}
                 </td>
               </tr>
-            ))}
+              {hasExtras && (
+                <>
+                  <tr className="align-top">
+                    <td className="py-0.5 pl-4 pr-2">
+                      <div className="px-1.5 py-1 text-xs text-muted-foreground">Base price</div>
+                    </td>
+                    <td colSpan={2} />
+                    <td className="px-1 py-0.5">
+<div className="flex items-center gap-0.5">
+<ListPriceHint
+                        price={item.unit_price}
+                        listPrice={item.list_price}
+                        currency={order.currency}
+                        onReset={editable && item.list_price !== null
+                          ? () => void patchItem(item, { unit_price: item.list_price }).catch(() => undefined)
+                          : undefined}
+                      />
+<div className="min-w-0 flex-1">
+                      <CommitInput
+                        aria-label="Base price"
+                    suffix={symbol}
+                        numeric
+                        value={trimDecimal(item.unit_price)}
+                        disabled={!editable}
+                        className="py-0.5 text-xs"
+                        onCommit={(unit_price) => patchItem(item, { unit_price })}
+                      />
+</div>
+</div>
+                    </td>
+                    <td colSpan={trailingColumns} />
+                  </tr>
+                  {item.extras.map((extra, extraIndex) => (
+                    <tr
+                      key={extra.id}
+                      className={`align-top ${extraIndex === item.extras.length - 1 ? "border-b border-border/40" : ""}`}
+                    >
+                      <td className="py-0.5 pl-4 pr-2">
+                        <div className="flex items-start gap-1">
+                          <span className="mt-1 text-xs text-muted-foreground">•</span>
+                          <CommitInput
+                            aria-label="Sub-item name"
+                            value={extra.name}
+                            disabled={!editable}
+                            placeholder="Sub-item name, e.g. Glass dome"
+                            data-extra-name={extra.id}
+                            className="py-0.5 text-xs"
+                            onCommit={(name) => patchExtra(item, extra, { name })}
+                          />
+                        </div>
+                      </td>
+                      <td colSpan={2} />
+                      <td className="px-1 py-0.5">
+<div className="flex items-center gap-0.5">
+<ListPriceHint
+                          price={extra.unit_price}
+                          listPrice={extra.list_price}
+                          currency={order.currency}
+                          onReset={editable && extra.list_price !== null
+                            ? () => void patchExtra(item, extra, { unit_price: extra.list_price }).catch(() => undefined)
+                            : undefined}
+                        />
+<div className="min-w-0 flex-1">
+                        <CommitInput
+                          aria-label={`Price of ${extra.name || "the sub-item"}`}
+                    suffix={symbol}
+                          numeric
+                          value={trimDecimal(extra.unit_price)}
+                          disabled={!editable}
+                          className="py-0.5 text-xs"
+                          onCommit={(unit_price) => patchExtra(item, extra, { unit_price })}
+                        />
+</div>
+</div>
+                      </td>
+                      <td colSpan={trailingColumns - 1} />
+                      <td className="py-0.5 pr-2 text-right">
+                        {editable && (
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="h-7 w-7"
+                            aria-label={`Remove ${extra.name || "the sub-item"}`}
+                            onClick={() => action.mutate({ path: extraPath(item, extra), method: "DELETE" })}
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </>
+              )}
+              </Fragment>
+              )
+            })}
             {order.items.length === 0 && (
               <tr>
                 <td colSpan={9} className="px-4 py-8 text-center text-sm text-muted-foreground">
@@ -427,6 +624,7 @@ export function OrderItemsCard({
                 {formatMoney(order.totals.total, order.currency)}
               </dd>
               {approxRow}
+              {deviationRow}
             </>
           ) : (
             <>
@@ -435,11 +633,143 @@ export function OrderItemsCard({
                 {formatMoney(order.totals.total, order.currency)}
               </dd>
               {approxRow}
+              {deviationRow}
               <dt className="col-span-2 text-xs text-muted-foreground">The seller is not a VAT payer; no VAT is charged.</dt>
             </>
           )}
         </dl>
       </div>
     </SectionCard>
+  )
+}
+
+const LIST_HINT = "The price list price when the item was added to the order. Shown here only, never on documents."
+
+/**
+ * A small icon before a price that differs from the price list; hovering it (or clicking,
+ * on a touch screen) shows what the list says, by how much the price differs and a way back.
+ */
+function ListPriceHint({
+  price,
+  listPrice,
+  difference: knownDifference,
+  currency,
+  onReset,
+}: {
+  price: string
+  listPrice: string | null
+  /** For a whole line, whose parts may not all be in the price list: the difference of those that are. */
+  difference?: string | null
+  currency: string
+  onReset?: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const closeTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(closeTimer.current), [])
+
+  if (knownDifference === undefined && listPrice === null) return null
+  if (knownDifference === null) return null
+  const difference = knownDifference !== undefined ? Number(knownDifference) : Number(price) - Number(listPrice)
+  if (Math.abs(difference) < 0.00005) return null
+  const percent = listPrice !== null && Number(listPrice) ? (difference / Number(listPrice)) * 100 : null
+  const tone = difference < 0 ? "text-amber-600" : "text-sky-600"
+  const Icon = difference < 0 ? TrendingDown : TrendingUp
+
+  // The card stays open while the pointer moves from the icon onto it, so its button can be clicked.
+  const show = () => {
+    window.clearTimeout(closeTimer.current)
+    setOpen(true)
+  }
+  const hide = () => {
+    window.clearTimeout(closeTimer.current)
+    closeTimer.current = window.setTimeout(() => setOpen(false), 150)
+  }
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className={`shrink-0 rounded p-0.5 hover:bg-muted ${tone}`}
+          aria-label="Differs from the price list"
+          onMouseEnter={show}
+          onMouseLeave={hide}
+        >
+          <Icon className="h-3.5 w-3.5" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        side="top"
+        align="end"
+        className="w-auto max-w-xs p-3 text-xs"
+        onMouseEnter={show}
+        onMouseLeave={hide}
+        onOpenAutoFocus={(event) => event.preventDefault()}
+      >
+        <dl className="grid grid-cols-[auto_auto] gap-x-4 gap-y-0.5 tabular-nums">
+          {listPrice !== null && (
+            <>
+              <dt className="text-muted-foreground">Price list</dt>
+              <dd className="text-right">{formatMoney(listPrice, currency)}</dd>
+            </>
+          )}
+          <dt className="text-muted-foreground">Difference</dt>
+          <dd className={`text-right font-medium ${tone}`}>
+            {difference > 0 ? "+" : ""}
+            {formatMoney(difference, currency)}
+            {percent !== null && ` (${percent > 0 ? "+" : ""}${percent.toFixed(1)} %)`}
+          </dd>
+        </dl>
+        <p className="mt-2 text-muted-foreground">{LIST_HINT}</p>
+        {onReset && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="mt-2 h-7 w-full text-xs"
+            onClick={() => {
+              setOpen(false)
+              onReset()
+            }}
+          >
+            <RotateCcw className="h-3 w-3" />
+            Use the price list price
+          </Button>
+        )}
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+/** The options of the line's price list item that it does not have yet, to add as sub-items. */
+function PriceListOptionItems({
+  item,
+  currency,
+  onPick,
+}: {
+  item: OrderItem
+  currency: string
+  onPick: (optionId: number) => void
+}) {
+  // Rendered only while the menu is open, so the price list item is read when needed.
+  const { data } = useQuery<CatalogItem>({
+    queryKey: ["sales-catalog-item", item.catalog_item_id, currency],
+    queryFn: () => apiFetch<CatalogItem>(`${SALES_API}/catalog-items/${item.catalog_item_id}/?currency=${currency}`),
+  })
+  const used = new Set(item.extras.map((extra) => extra.option_id))
+  const available = (data?.options ?? []).filter((option) => !used.has(option.id))
+  return (
+    <>
+      {available.map((option) => (
+        <DropdownMenuItem key={option.id} onClick={() => onPick(option.id)}>
+          <Plus className="mr-2 h-4 w-4" />
+          <span className="flex-1">{option.name}</span>
+          {option.price && (
+            <span className="ml-4 text-xs tabular-nums text-muted-foreground">
+              +{formatMoney(option.price.unit_price, currency)}
+            </span>
+          )}
+        </DropdownMenuItem>
+      ))}
+    </>
   )
 }

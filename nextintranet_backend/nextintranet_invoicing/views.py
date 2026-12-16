@@ -28,6 +28,7 @@ from .models import (
     OrderDocument,
     OrderExpense,
     OrderItem,
+    OrderItemExtra,
     PaymentMethod,
     SalesSettings,
     Seller,
@@ -41,6 +42,7 @@ from .serializers import (
     OrderDetailSerializer,
     OrderDocumentSerializer,
     OrderExpenseSerializer,
+    OrderItemExtraSerializer,
     OrderItemSerializer,
     OrderListSerializer,
     PaymentMethodSerializer,
@@ -56,6 +58,23 @@ def _domain(call, *args, **kwargs):
         return call(*args, **kwargs)
     except DjangoValidationError as exc:
         raise ValidationError({"detail": "; ".join(exc.messages)})
+
+
+def _payment_date(raw):
+    try:
+        return datetime.date.fromisoformat(raw) if raw else None
+    except (TypeError, ValueError):
+        raise ValidationError({"detail": "Use the YYYY-MM-DD format for the payment date."})
+
+
+def _payment_amount(raw):
+    """A payment amount as a decimal, or None when not given; negative is a refund."""
+    if raw in (None, ""):
+        return None
+    try:
+        return serializers.DecimalField(max_digits=14, decimal_places=2).to_internal_value(raw)
+    except serializers.ValidationError:
+        raise ValidationError({"detail": "The amount is not a number with at most two decimals."})
 
 
 def _save_changes(serializer, extra_fields=()):
@@ -253,7 +272,7 @@ class OrderViewSet(SalesViewMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         queryset = Order.objects.select_related(
             "seller", "customer", "series", "created_by", "responsible", "payment_method"
-        ).prefetch_related("items__component", "expenses", "documents__payments", "seller__bank_accounts")
+        ).prefetch_related("items__component", "items__extras", "expenses", "documents__payments", "payments__document", "seller__bank_accounts")
         if self.action != "list":
             return queryset
         params = self.request.query_params
@@ -330,9 +349,9 @@ class OrderViewSet(SalesViewMixin, viewsets.ModelViewSet):
 
     def destroy(self, request, *args, **kwargs):
         order = self.get_object()
-        if order.documents.exists():
+        if order.documents.exists() or order.payments.exists():
             return Response(
-                {"detail": "The order has issued documents; cancel the order instead of deleting it."},
+                {"detail": "The order has issued documents or payments; cancel the order instead of deleting it."},
                 status=status.HTTP_409_CONFLICT,
             )
         with transaction.atomic():
@@ -354,17 +373,16 @@ class OrderViewSet(SalesViewMixin, viewsets.ModelViewSet):
             except (CatalogItem.DoesNotExist, DjangoValidationError, ValueError):
                 raise ValidationError({"detail": "Price list item not found."})
         option_ids = request.data.get("option_ids") or []
-        if not isinstance(option_ids, list) or (option_ids and catalog_item is None):
-            raise ValidationError({"detail": "Options can only be given as a list together with a price list item."})
-        fields = _domain(
-            services.new_item_fields,
+        if not isinstance(option_ids, list):
+            raise ValidationError({"detail": "Options are given as a list of option ids."})
+        _domain(
+            services.create_order_item,
             order,
             dict(serializer.validated_data),
             catalog_item,
             option_ids,
             request.data.get("option_prices"),
         )
-        OrderItem.objects.create(order=order, **fields)
         return self._detail(order, status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["patch", "delete"], url_path=r"items/(?P<item_id>\d+)")
@@ -380,6 +398,38 @@ class OrderViewSet(SalesViewMixin, viewsets.ModelViewSet):
             _save_changes(serializer)
         return self._detail(order)
 
+    # -- sub-items: surcharges of a line, printed under it with one price for the line
+    @action(detail=True, methods=["post"], url_path=r"items/(?P<item_id>\d+)/extras")
+    def add_extra(self, request, pk=None, item_id=None):
+        order = self.get_object()
+        _domain(services.ensure_order_editable, order)
+        item = get_object_or_404(OrderItem, pk=item_id, order=order)
+        if request.data.get("option_id"):
+            fields = _domain(services.extra_from_option, item, request.data["option_id"], order.currency)
+            serializer = OrderItemExtraSerializer(data={k: v for k, v in request.data.items() if k != "option_id"})
+            serializer.is_valid(raise_exception=True)
+            fields.update(serializer.validated_data)
+        else:
+            serializer = OrderItemExtraSerializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            fields = dict(serializer.validated_data)
+        fields.setdefault("position", services.next_extra_position(item))
+        OrderItemExtra.objects.create(item=item, **fields)
+        return self._detail(order, status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["patch", "delete"], url_path=r"items/(?P<item_id>\d+)/extras/(?P<extra_id>\d+)")
+    def extra(self, request, pk=None, item_id=None, extra_id=None):
+        order = self.get_object()
+        _domain(services.ensure_order_editable, order)
+        extra = get_object_or_404(OrderItemExtra, pk=extra_id, item_id=item_id, item__order=order)
+        if request.method == "DELETE":
+            extra.delete()
+        else:
+            serializer = OrderItemExtraSerializer(extra, data=request.data, partial=True)
+            serializer.is_valid(raise_exception=True)
+            _save_changes(serializer)
+        return self._detail(order)
+
     @action(detail=True, methods=["post"], url_path="items/reorder")
     def reorder_items(self, request, pk=None):
         order = self.get_object()
@@ -388,6 +438,43 @@ class OrderViewSet(SalesViewMixin, viewsets.ModelViewSet):
         ids = [item_id for item_id in request.data.get("ids", []) if item_id in items]
         for position, item_id in enumerate(ids, start=1):
             OrderItem.objects.filter(pk=item_id).update(position=position)
+        return self._detail(order)
+
+    # -- payments: money received for the order, or given back -------------
+    @action(detail=True, methods=["post"], url_path="payments")
+    def add_payment(self, request, pk=None):
+        """Record a payment: `amount` (negative for a refund; empty pays what is left on the
+        document), `paid_at`, optional `document_id`, `note` and `metadata`."""
+        order = self.get_object()
+        _domain(
+            services.record_payment,
+            order,
+            _payment_amount(request.data.get("amount")),
+            _payment_date(request.data.get("paid_at")),
+            document=request.data.get("document_id") or None,
+            note=str(request.data.get("note") or ""),
+            metadata=request.data.get("metadata"),
+            user=request.user,
+        )
+        return self._detail(order, status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["patch", "delete"], url_path=r"payments/(?P<payment_id>\d+)")
+    def payment(self, request, pk=None, payment_id=None):
+        """Change a payment's note, metadata (merged; null removes a key), amount, date
+        (`paid_at`) or document (`document_id`, null for none) with PATCH, or take it back with DELETE."""
+        order = self.get_object()
+        if request.method == "DELETE":
+            _domain(services.remove_payment, order, int(payment_id))
+        else:
+            changes = {
+                "note": request.data.get("note"),
+                "metadata": request.data.get("metadata"),
+                "amount": _payment_amount(request.data.get("amount")),
+                "paid_at": _payment_date(request.data.get("paid_at")),
+            }
+            if "document_id" in request.data:
+                changes["document"] = request.data.get("document_id") or None
+            _domain(services.update_payment, order, int(payment_id), **changes)
         return self._detail(order)
 
     # -- expenses -------------------------------------------------------
@@ -477,28 +564,36 @@ class DocumentViewSet(SalesViewMixin, viewsets.ReadOnlyModelViewSet):
 
     @action(detail=True, methods=["post"], url_path="pay")
     def pay(self, request, pk=None):
-        raw = request.data.get("paid_at")
-        try:
-            paid_at = datetime.date.fromisoformat(raw) if raw else None
-        except (TypeError, ValueError):
-            raise ValidationError({"detail": "Use the YYYY-MM-DD format for the payment date."})
+        paid_at = _payment_date(request.data.get("paid_at"))
         # Without an amount the whole rest is paid; with one this is a payment in part.
-        amount = request.data.get("amount")
-        if amount not in (None, ""):
-            try:
-                amount = serializers.DecimalField(max_digits=14, decimal_places=2).to_internal_value(amount)
-            except serializers.ValidationError:
-                raise ValidationError({"detail": "The paid amount is not a number with at most two decimals."})
+        amount = _payment_amount(request.data.get("amount"))
         note = str(request.data.get("note") or "")[:255]
-        return self._change(services.pay_document, paid_at, amount, note=note, user=request.user)
+        return self._change(
+            services.pay_document, paid_at, amount, note=note, metadata=request.data.get("metadata"), user=request.user
+        )
 
     @action(detail=True, methods=["post"], url_path="unpay")
     def unpay(self, request, pk=None):
         return self._change(services.unpay_document)
 
-    @action(detail=True, methods=["delete"], url_path=r"payments/(?P<payment_id>\d+)")
+    @action(detail=True, methods=["patch", "delete"], url_path=r"payments/(?P<payment_id>\d+)")
     def payment(self, request, pk=None, payment_id=None):
-        """Take back one payment of a document."""
+        """Change the note or metadata of one payment of a document (PATCH), or take it back (DELETE).
+
+        Metadata is merged into what is stored; a key set to null is removed.
+        """
+        if request.method == "PATCH":
+            document = self.get_object()
+            if not document.payments.filter(pk=payment_id).exists():
+                raise ValidationError({"detail": "This payment does not belong to the document."})
+            _domain(
+                services.update_payment,
+                document.order,
+                int(payment_id),
+                note=request.data.get("note"),
+                metadata=request.data.get("metadata"),
+            )
+            return Response(self.get_serializer(self.get_queryset().get(pk=document.pk)).data)
         return self._change(services.unpay_document, payment_id=int(payment_id))
 
     @action(detail=True, methods=["post"], url_path="cancel")

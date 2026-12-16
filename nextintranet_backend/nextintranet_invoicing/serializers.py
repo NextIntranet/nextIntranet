@@ -17,6 +17,7 @@ from .models import (
     OrderDocument,
     OrderExpense,
     OrderItem,
+    OrderItemExtra,
     PaymentMethod,
     Seller,
     SellerBankAccount,
@@ -27,6 +28,7 @@ from .services import (
     order_totals,
     paid_amount,
     payment_method_snapshot,
+    payment_lock,
     payment_summary,
     price_in_currency,
     remaining_amount,
@@ -217,7 +219,7 @@ class PricedSerializer(serializers.ModelSerializer):
 
 class CatalogItemOptionSerializer(PricedSerializer):
     # An option without a price would go into orders for free without anyone noticing.
-    price_required_message = "An option needs a price in at least one currency; enter 0 if it is free."
+    price_required_message = "A sub-item needs a price in at least one currency; enter 0 if it is free."
 
     class Meta:
         model = CatalogItemOption
@@ -257,22 +259,55 @@ class CustomerSerializer(serializers.ModelSerializer):
         return getattr(obj, "orders_count", 0)
 
 
+class OrderItemExtraSerializer(serializers.ModelSerializer):
+    """A sub-item of an order line; its price is added to the line's unit price."""
+
+    option_id = serializers.IntegerField(read_only=True, allow_null=True)
+
+    class Meta:
+        model = OrderItemExtra
+        fields = ["id", "option_id", "name", "unit_price", "list_price", "position"]
+        # A negative price is allowed: a sub-item can be a discount, e.g. "Extra sale".
+        read_only_fields = ["list_price", "position"]
+
+
 class OrderItemSerializer(serializers.ModelSerializer):
     component_id = serializers.PrimaryKeyRelatedField(
         source="component", queryset=Component.objects.all(), required=False, allow_null=True
     )
     component_name = serializers.CharField(source="component.name", read_only=True, default=None)
+    catalog_item_id = serializers.UUIDField(read_only=True, allow_null=True)
+    extras = OrderItemExtraSerializer(many=True, read_only=True)
+    # The base price plus the sub-items: what the document prints as the unit price.
+    full_unit_price = serializers.SerializerMethodField()
+    # The same from the price list, to show a deviation; null for lines not from the price list.
+    full_list_price = serializers.SerializerMethodField()
+    # Price minus price list price per unit, over the parts that have one; null without any.
+    list_difference = serializers.SerializerMethodField()
     total_net = serializers.SerializerMethodField()
 
     class Meta:
         model = OrderItem
         fields = [
-            "id", "position", "component_id", "component_name", "name", "description", "quantity", "unit",
-            "unit_price", "discount_percent", "vat_rate", "unit_cost", "total_net",
+            "id", "position", "component_id", "component_name", "catalog_item_id", "name", "description",
+            "quantity", "unit", "unit_price", "list_price", "extras", "full_unit_price", "full_list_price",
+            "list_difference", "discount_percent", "vat_rate", "unit_cost", "total_net",
         ]
+        read_only_fields = ["list_price"]
+
+    def get_full_unit_price(self, obj) -> str:
+        return str(obj.full_unit_price)
+
+    def get_full_list_price(self, obj) -> str | None:
+        value = obj.full_list_price
+        return None if value is None else str(value)
+
+    def get_list_difference(self, obj) -> str | None:
+        value = obj.list_difference
+        return None if value is None else str(value)
 
     def get_total_net(self, obj) -> str:
-        return str(line_net(obj.quantity, obj.unit_price, obj.discount_percent))
+        return str(line_net(obj.quantity, obj.full_unit_price, obj.discount_percent))
 
     def validate_discount_percent(self, value):
         if value < 0 or value > 100:
@@ -295,7 +330,29 @@ class OrderExpenseSerializer(serializers.ModelSerializer):
 class DocumentPaymentSerializer(serializers.ModelSerializer):
     class Meta:
         model = DocumentPayment
-        fields = ["id", "date", "amount", "note"]
+        fields = ["id", "date", "amount", "note", "metadata"]
+
+
+class OrderPaymentSerializer(serializers.ModelSerializer):
+    """A payment of the order with the document it went to, if any; negative is a refund."""
+
+    document_id = serializers.UUIDField(read_only=True, allow_null=True)
+    document_number = serializers.CharField(source="document.number", read_only=True, default=None)
+    document_type = serializers.CharField(source="document.doc_type", read_only=True, default=None)
+    document_status = serializers.CharField(source="document.status", read_only=True, default=None)
+    # The invoice that deducted the payment as an advance: then only its note and metadata can change.
+    locked_by = serializers.SerializerMethodField()
+
+    class Meta:
+        model = DocumentPayment
+        fields = [
+            "id", "date", "amount", "note", "metadata", "document_id", "document_number", "document_type",
+            "document_status", "locked_by",
+        ]
+
+    def get_locked_by(self, obj) -> str | None:
+        invoice = payment_lock(obj)
+        return invoice.number if invoice else None
 
 
 class OrderDocumentSerializer(serializers.ModelSerializer):
@@ -428,6 +485,8 @@ class OrderDetailSerializer(OrderListSerializer):
     items = OrderItemSerializer(many=True, read_only=True)
     expenses = OrderExpenseSerializer(many=True, read_only=True)
     documents = OrderDocumentSerializer(many=True, read_only=True)
+    # Every payment of the order, also those without a document and refunds.
+    payments = OrderPaymentSerializer(many=True, read_only=True)
 
     class Meta(OrderListSerializer.Meta):
-        fields = OrderListSerializer.Meta.fields + ["seller", "customer", "items", "expenses", "documents"]
+        fields = OrderListSerializer.Meta.fields + ["seller", "customer", "items", "expenses", "documents", "payments"]

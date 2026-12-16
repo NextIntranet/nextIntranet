@@ -355,12 +355,73 @@ class OrderItem(models.Model):
     vat_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0)
     # What one unit costs us; only used for the margin overview, never printed.
     unit_cost = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True)
+    # The price list entry the line was made from; the price list works as a template, so the
+    # line keeps its own copy of everything and may be changed freely afterwards.
+    catalog_item = models.ForeignKey(
+        CatalogItem, on_delete=models.SET_NULL, null=True, blank=True, related_name="order_items"
+    )
+    # The price list price of the base item in the order currency when the line was made;
+    # only shown in the UI next to `unit_price` so a deviation is visible, never printed.
+    list_price = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True)
 
     class Meta:
         ordering = ["position", "id"]
 
     def __str__(self):
         return f"{self.quantity} × {self.name}"
+
+    @property
+    def full_unit_price(self):
+        """The base price plus the prices of all sub-items: what one unit is sold for."""
+        return self.unit_price + sum((extra.unit_price for extra in self.extras.all()), 0)
+
+    @property
+    def full_list_price(self):
+        """The price list price of the whole line, or None when any part of it has none."""
+        extras = list(self.extras.all())
+        parts = [self.list_price, *(extra.list_price for extra in extras)]
+        if any(part is None for part in parts):
+            return None
+        return sum(parts, 0)
+
+    @property
+    def list_difference(self):
+        """How far one unit is from the price list, over the parts that have a price list price.
+
+        A sub-item typed in by hand has none and is left out, so it does not count as a
+        deviation. None when no part comes from the price list.
+        """
+        parts = [(self.unit_price, self.list_price)]
+        parts += [(extra.unit_price, extra.list_price) for extra in self.extras.all()]
+        listed = [price - list_price for price, list_price in parts if list_price is not None]
+        return sum(listed, 0) if listed else None
+
+
+class OrderItemExtra(models.Model):
+    """A sub-item of an order line sold for a surcharge, e.g. a glass dome to a camera.
+
+    It is not a line of its own: its price is added to the unit price of the line and the
+    document prints it as a bullet under the line's name, with one price for the whole line.
+    It goes with every unit of the line and the line's discount applies to it too.
+    """
+
+    item = models.ForeignKey(OrderItem, on_delete=models.CASCADE, related_name="extras")
+    # The price list option it was made from, if any.
+    option = models.ForeignKey(
+        CatalogItemOption, on_delete=models.SET_NULL, null=True, blank=True, related_name="order_extras"
+    )
+    name = models.CharField(max_length=255, blank=True)
+    # Per unit of the line; net when the seller is a VAT payer, like OrderItem.unit_price.
+    unit_price = models.DecimalField(max_digits=14, decimal_places=4, default=0)
+    # The option's price list price in the order currency when it was added; UI only.
+    list_price = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True)
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["position", "id"]
+
+    def __str__(self):
+        return self.name
 
 
 class OrderExpense(models.Model):
@@ -442,12 +503,23 @@ class OrderDocument(NIModel):
 
 
 class DocumentPayment(models.Model):
-    """Money received for a proforma invoice or an invoice. A document paid in parts has several."""
+    """Money received for an order, usually for one of its proforma invoices or invoices.
 
-    document = models.ForeignKey(OrderDocument, on_delete=models.CASCADE, related_name="payments")
+    A payment may have no document (money that came without one, or one not paired yet), and
+    its document can be changed later. A negative amount is money given back (a refund); a
+    payment may exceed what is asked, which shows on the order as an overpayment.
+    """
+
+    order = models.ForeignKey(Order, on_delete=models.PROTECT, related_name="payments")
+    document = models.ForeignKey(
+        OrderDocument, on_delete=models.CASCADE, null=True, blank=True, related_name="payments"
+    )
     date = models.DateField()
     amount = models.DecimalField(max_digits=14, decimal_places=2)
     note = models.CharField(max_length=255, blank=True)
+    # Free-form data of other systems, e.g. the bank transaction the payment was paired with:
+    # {"bank_transaction_id": "…", "account": "…"}. Never printed.
+    metadata = models.JSONField(default=dict, blank=True, verbose_name=_("Metadata"))
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )

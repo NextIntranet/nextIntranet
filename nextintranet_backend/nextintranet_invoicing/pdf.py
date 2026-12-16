@@ -565,11 +565,24 @@ class DocumentPDF(FPDF):
         description_width = self._table_columns[0][2] - 3
 
         for item in self.data["items"]:
+            # A line with sub-items names the price of each part in brackets; the price column
+            # on the right holds one price for the whole line.
+            extras = item.get("extras") or []
+            name = item.get("name") or ""
+            if extras:
+                name = f"{name} ({self.unit_money(item.get('base_price'))})"
             self.set_font(FONT, "", 9)
-            name_lines = self.wrap(item.get("name"), description_width) or [""]
+            name_lines = self.wrap(name, description_width) or [""]
+            self.set_font(FONT, "", 8)
+            extra_lines = []
+            for extra in extras:
+                price = to_decimal(extra.get("unit_price"))
+                text = f"{extra.get('name') or ''} ({self.unit_money(price)})" if price else extra.get("name") or ""
+                wrapped = self.wrap(text, description_width - 4) or [""]
+                extra_lines.extend((index == 0, line) for index, line in enumerate(wrapped))
             self.set_font(FONT, "", 7.5)
             note_lines = self.wrap(item.get("description"), description_width)
-            height = 1.6 + len(name_lines) * 4.4 + len(note_lines) * 3.6 + 1.6
+            height = 1.6 + len(name_lines) * 4.4 + len(extra_lines) * 3.9 + len(note_lines) * 3.6 + 1.6
             self.ensure_space(height)
             top = self.get_y()
 
@@ -579,6 +592,14 @@ class DocumentPDF(FPDF):
                 self.set_xy(MARGIN + 1, y)
                 self.cell(description_width, 4.4, line)
                 y += 4.4
+            self.set_font(FONT, "", 8)
+            for first, line in extra_lines:
+                if first:
+                    self.set_xy(MARGIN + 2, y)
+                    self.cell(3, 3.9, "•")
+                self.set_xy(MARGIN + 5, y)
+                self.cell(description_width - 4, 3.9, line)
+                y += 3.9
             self.set_font(FONT, "", 7.5)
             self.set_text_color(105)
             for line in note_lines:

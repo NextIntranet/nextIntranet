@@ -1,5 +1,6 @@
 """MCP tools for sales orders ("zakázky"): customers, orders, items, expenses and documents."""
 import json
+from decimal import Decimal
 import uuid
 from datetime import date
 
@@ -26,6 +27,7 @@ from .models import (
     OrderDocument,
     OrderExpense,
     OrderItem,
+    OrderItemExtra,
     OrderStatus,
     PaymentMethod,
     Seller,
@@ -38,6 +40,7 @@ from .serializers import (
     OrderDetailSerializer,
     OrderDocumentSerializer,
     OrderExpenseSerializer,
+    OrderItemExtraSerializer,
     OrderItemSerializer,
     OrderListSerializer,
     PaymentMethodSerializer,
@@ -91,7 +94,7 @@ def _parse_date(raw: str, field_name: str) -> date | None:
 def _orders():
     return Order.objects.select_related(
         "seller", "customer", "series", "created_by", "responsible", "payment_method"
-    ).prefetch_related("items__component", "expenses", "documents__payments", "seller__bank_accounts")
+    ).prefetch_related("items__component", "items__extras", "expenses", "documents__payments", "payments__document", "seller__bank_accounts")
 
 
 def _responsible_user(username: str):
@@ -155,19 +158,51 @@ def _apply_item(order: Order, raw: dict) -> OrderItem:
         raise ValueError(json.dumps(serializer.errors, default=str))
     if item is not None:
         serializer.save()
-        return item
+    else:
+        fields = dict(serializer.validated_data)
+        if not fields.get("name") and catalog_item is None and not fields.get("component"):
+            raise ValueError("A new item needs a name, a catalog_item_id or a component_id.")
+        item = _run(
+            services.create_order_item,
+            order,
+            fields,
+            catalog_item,
+            raw.get("option_ids") or (),
+            raw.get("option_prices"),
+        )
+    _apply_extras(order, item, raw.get("extras") or (), raw.get("remove_extra_ids") or ())
+    return item
 
-    fields = _run(
-        services.new_item_fields,
-        order,
-        dict(serializer.validated_data),
-        catalog_item,
-        raw.get("option_ids") or (),
-        raw.get("option_prices"),
-    )
-    if not fields.get("name"):
-        raise ValueError("A new item needs a name, a catalog_item_id or a component_id.")
-    return OrderItem.objects.create(order=order, **fields)
+
+def _apply_extras(order: Order, item: OrderItem, extras, remove_ids) -> None:
+    """Create or update the sub-items of a line, then remove the listed ones."""
+    if not isinstance(extras, (list, tuple)):
+        raise ValueError("extras must be a list of objects.")
+    for index, raw in enumerate(extras):
+        if not isinstance(raw, dict):
+            raise ValueError(f"extras[{index}] must be an object.")
+        data = {key: raw[key] for key in ("name", "unit_price") if raw.get(key) is not None}
+        extra = None
+        if raw.get("extra_id") is not None:
+            extra = item.extras.filter(pk=raw["extra_id"]).first()
+            if extra is None:
+                raise ValueError(f"extras[{index}]: extra_id {raw['extra_id']} does not belong to this item.")
+        serializer = OrderItemExtraSerializer(extra, data=data, partial=True)
+        if not serializer.is_valid():
+            raise ValueError(f"extras[{index}]: {json.dumps(serializer.errors, default=str)}")
+        if extra is not None:
+            serializer.save()
+            continue
+        fields = {}
+        if raw.get("option_id") is not None:
+            fields = _run(services.extra_from_option, item, raw["option_id"], order.currency)
+        fields.update(serializer.validated_data)
+        if not fields.get("name"):
+            raise ValueError(f"extras[{index}]: a new sub-item needs a name or an option_id.")
+        fields.setdefault("position", services.next_extra_position(item))
+        OrderItemExtra.objects.create(item=item, **fields)
+    if remove_ids:
+        item.extras.filter(pk__in=remove_ids).delete()
 
 
 class SalesReadToolset(MCPToolset):
@@ -389,6 +424,7 @@ class SalesWriteToolset(MCPToolset):
         price, VAT and cost), component_id (warehouse component; fills name, price and cost) or
         name (manual item), plus description, quantity, unit, unit_price, discount_percent,
         vat_rate, unit_cost. unit_price is without VAT when the seller is a VAT payer.
+        option_ids, option_prices and extras (sub-items) work as in set_sales_order_items.
 
         Args:
             customer_id: UUID of the customer (see list_customers / create_customer).
@@ -489,14 +525,22 @@ class SalesWriteToolset(MCPToolset):
         """Add or update items of a sales order, and optionally remove items.
 
         Each entry in items is a dict with: item_id (int, omit to create); for a new item one of
-        catalog_item_id (price list item, see list_sales_catalog_items; add option_ids, a list of
-        the item's option ids, to include optional extras: their prices are added and they are
-        listed with them in the description; option_prices, {option id: price}, replaces price
-        list prices), component_id (warehouse component) or name (manual item);
+        catalog_item_id (price list item, see list_sales_catalog_items; the price list is a
+        template: the line copies it and remembers the price list price only to show deviations
+        in the UI; add option_ids, a list of the item's option ids, to add those options as
+        sub-items; option_prices, {option id: price}, replaces their price list prices),
+        component_id (warehouse component) or name (manual item);
         plus description, quantity, unit, unit_price, discount_percent, vat_rate, unit_cost.
         Values given here win over the source's defaults.
-        unit_price is without VAT when the seller is a VAT payer; vat_rate is ignored for sellers
-        who are not VAT payers.
+        unit_price is the price of the base item without its sub-items, without VAT when the
+        seller is a VAT payer; vat_rate is ignored for sellers who are not VAT payers.
+
+        Sub-items (extras) are surcharges sold with every unit of the line, e.g. a glass dome to
+        a camera. Their prices are added to the line's unit price; the document shows one line
+        with one price and lists them as bullets with their prices in brackets. An item entry
+        may carry extras, a list of {extra_id (omit to create), option_id (an option of the
+        line's price list item), name, unit_price}, and remove_extra_ids, ids of sub-items to
+        delete. In the result, full_unit_price is the base price plus the sub-items.
 
         Args:
             order: Order UUID or number.
@@ -693,17 +737,22 @@ class SalesWriteToolset(MCPToolset):
         )
         return _document_payload(document)
 
-    def mark_sales_document_paid(self, document_id: str, paid_at: str = "", amount: str = "", note: str = "") -> dict:
+    def mark_sales_document_paid(
+        self, document_id: str, paid_at: str = "", amount: str = "", note: str = "", metadata: dict | None = None
+    ) -> dict:
         """Record a payment received for a proforma invoice or an invoice. Without an amount the
         whole rest is paid; with a smaller one the document stays issued, partly paid (see its
-        paid_amount, remaining_amount and payments). Paying the last open invoice in full moves
-        the order to paid.
+        paid_amount, remaining_amount and payments); a larger one is an overpayment and a negative
+        one a refund. Paying the last open invoice in full moves the order to paid. For money
+        without a document use record_sales_order_payment.
 
         Args:
             document_id: UUID of the document.
             paid_at: Payment date in ISO format YYYY-MM-DD (default today).
             amount: Amount received, for a payment in part; everything that is left when empty.
             note: Optional note to the payment.
+            metadata: Optional data of other systems kept with the payment, e.g. the bank
+                transaction it was paired with: {"bank_transaction_id": "...", "account": "..."}.
         """
         _require_write(self.request)
         document = OrderDocument.objects.select_related("order").get(id=document_id)
@@ -713,16 +762,125 @@ class SalesWriteToolset(MCPToolset):
             _parse_date(paid_at, "paid_at"),
             amount or None,
             note=note,
+            metadata=metadata,
             user=_mcp_actor_user(self.request),
         )
         return _document_payload(paid)
 
-    def cancel_sales_document(self, document_id: str) -> dict:
-        """Cancel an issued document. It keeps its number and stays in the records as cancelled.
+    def record_sales_order_payment(
+        self,
+        order: str,
+        amount: str,
+        paid_at: str = "",
+        document_id: str = "",
+        note: str = "",
+        metadata: dict | None = None,
+    ) -> dict:
+        """Record money received for an order, or given back. A negative amount is a refund. With
+        document_id the payment goes to that proforma invoice or invoice (more than is left is an
+        overpayment and the document is paid); without one it belongs to the order only, e.g. money
+        that came without a document, until it is paired with one (update_sales_payment). The
+        order's payment summary counts every payment: paid_amount, unpaid_amount, overpaid_amount.
+
+        Args:
+            order: Order UUID or number.
+            amount: The amount, e.g. "1500" or "-200" for a refund.
+            paid_at: Payment date in ISO format YYYY-MM-DD (default today).
+            document_id: Optional UUID of the proforma invoice or invoice it pays.
+            note: Optional note.
+            metadata: Optional data of other systems, e.g. {"bank_transaction_id": "..."}.
+        """
+        _require_write(self.request)
+        instance = _resolve_order(order)
+        _run(
+            services.record_payment,
+            instance,
+            amount,
+            _parse_date(paid_at, "paid_at"),
+            document=document_id or None,
+            note=note,
+            metadata=metadata,
+            user=_mcp_actor_user(self.request),
+        )
+        return _order_payload(instance)
+
+    def update_sales_payment(
+        self,
+        order: str,
+        payment_id: int,
+        note: str | None = None,
+        metadata: dict | None = None,
+        document_id: str | None = None,
+        amount: str = "",
+        paid_at: str = "",
+    ) -> dict:
+        """Change a payment of an order: its note, its metadata (e.g. to pair it with a bank
+        transaction; merged into what it has, a key set to null is removed), its amount, date or
+        the document it pays. A payment whose proforma an invoice deducted (locked_by) keeps its
+        amount, date and document; only its note and metadata change.
+
+        Args:
+            order: Order UUID or number.
+            payment_id: Integer id of the payment (see the order's payments).
+            note: New note; omit to keep it.
+            metadata: Keys to set, e.g. {"bank_transaction_id": "..."}; null removes a key.
+            document_id: UUID of the proforma invoice or invoice it pays; "" for none; omit to keep it.
+            amount: New amount (negative for a refund); omit to keep it.
+            paid_at: New date YYYY-MM-DD; omit to keep it.
+        """
+        _require_write(self.request)
+        instance = _resolve_order(order)
+        changes = {
+            "note": note,
+            "metadata": metadata,
+            "amount": amount or None,
+            "paid_at": _parse_date(paid_at, "paid_at") if paid_at else None,
+        }
+        if document_id is not None:
+            changes["document"] = document_id or None
+        _run(services.update_payment, instance, payment_id, **changes)
+        return _order_payload(instance)
+
+    def remove_sales_payment(self, order: str, payment_id: int) -> dict:
+        """Take back a payment recorded by mistake. Its document is no longer paid if it is not covered.
+
+        Args:
+            order: Order UUID or number.
+            payment_id: Integer id of the payment (see the order's payments).
+        """
+        _require_write(self.request)
+        instance = _resolve_order(order)
+        _run(services.remove_payment, instance, payment_id)
+        return _order_payload(instance)
+
+    def refresh_sales_document(self, document_id: str) -> dict:
+        """Update an issued quote or proforma invoice from its order after the items changed. It
+        keeps its number and dates. A proforma paid in part keeps its payments and becomes paid
+        when they now cover it; an update below what was already received is refused. An
+        invoice cannot be updated: cancel it and issue a new one.
 
         Args:
             document_id: UUID of the document.
         """
         _require_write(self.request)
         document = OrderDocument.objects.select_related("order").get(id=document_id)
-        return _document_payload(_run(services.cancel_document, document))
+        return _document_payload(_run(services.refresh_document, document, user=_mcp_actor_user(self.request)))
+
+    def cancel_sales_document(self, document_id: str) -> dict:
+        """Cancel an issued document. It keeps its number and stays in the records as cancelled.
+        Payments already received on it stay recorded on the order and still count toward its
+        balance; move them to another document with update_sales_payment. The result's warning
+        says so when the document had some.
+
+        Args:
+            document_id: UUID of the document.
+        """
+        _require_write(self.request)
+        document = OrderDocument.objects.select_related("order").get(id=document_id)
+        payload = _document_payload(_run(services.cancel_document, document))
+        if Decimal(payload.get("paid_amount") or 0) > 0:
+            payload["warning"] = (
+                f"{payload['paid_amount']} {payload['currency']} was received on this document. The payment "
+                "stays on the order and counts toward its balance; move it to another document with update_sales_payment."
+            )
+        return payload

@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { hasAreaLevel, useMe } from "@/hooks/useMe"
+import { confirmAction } from "@/components/ConfirmDialog"
 
 type SeriesForm = Pick<
   NumberSeries,
@@ -135,8 +136,8 @@ export function SalesNumberSeriesPage({ embedded = false }: { embedded?: boolean
                             variant="ghost"
                             className="h-8 w-8"
                             aria-label={`Delete ${item.name}`}
-                            onClick={() => {
-                              if (window.confirm(`Delete number series ${item.name}?`)) remove.mutate(item)
+                            onClick={async () => {
+                              if (await confirmAction(`Delete number series ${item.name}?`)) remove.mutate(item)
                             }}
                           >
                             <Trash2 className="h-4 w-4" />

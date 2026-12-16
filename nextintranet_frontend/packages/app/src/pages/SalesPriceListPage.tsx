@@ -9,6 +9,7 @@ import { CommitInput } from "@/components/sales/CommitField"
 import {
   SALES_API,
   apiErrorMessage,
+  formatMoney,
   parseDecimal,
   trimDecimal,
   type CatalogItem,
@@ -19,6 +20,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { hasAreaLevel, useMe } from "@/hooks/useMe"
+import { confirmAction } from "@/components/ConfirmDialog"
 
 const headClass = "px-2 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
 
@@ -70,7 +72,7 @@ export function SalesPriceListPage() {
     })
       .then(refresh)
       .catch((error) => {
-        toast.error(apiErrorMessage(error, "Failed to save the option."))
+        toast.error(apiErrorMessage(error, "Failed to save the sub-item."))
         throw error
       })
 
@@ -118,9 +120,11 @@ export function SalesPriceListPage() {
           <Link to="/settings#currencies" className="text-primary hover:underline">
             Settings → Currencies
           </Link>
-          ; where it has none, an order gets the price converted by the exchange rate (shown as ≈). An item can also
-          have options, extras with their own price that are ticked when it goes into an order. Every field saves
-          when you leave it.
+          ; where it has none, an order gets the price converted by the exchange rate (shown as ≈). An item works as a
+          template: an order gets a copy of it that can be changed there, and the order shows how far its price is
+          from the price list. An item can also have sub-items, extras for a surcharge (e.g. a glass dome to a
+          camera) that are ticked when it goes into an order; the document shows them under the item, with one
+          price for the whole line. Every field saves when you leave it.
         </p>
       </div>
 
@@ -181,6 +185,7 @@ export function SalesPriceListPage() {
                         onCommit={(description) => patch(item, { description })}
                       />
                     )}
+                    <FullPrices item={item} />
                     {canEdit && item.options.length === 0 && !optionsOpen.has(item.id) && (
                       <button
                         type="button"
@@ -188,7 +193,7 @@ export function SalesPriceListPage() {
                         onClick={() => setOptionsOpen((previous) => new Set(previous).add(item.id))}
                       >
                         <ListPlus className="h-3.5 w-3.5" />
-                        Add options
+                        Add sub-items
                       </button>
                     )}
                   </td>
@@ -216,6 +221,7 @@ export function SalesPriceListPage() {
                   <td className="px-1 py-1.5">
                     <CommitInput
                       aria-label="VAT rate"
+                      suffix="%"
                       numeric
                       allowEmpty
                       value={trimDecimal(item.vat_rate)}
@@ -243,8 +249,8 @@ export function SalesPriceListPage() {
                         variant="ghost"
                         className="h-8 w-8"
                         aria-label={`Delete ${item.name}`}
-                        onClick={() => {
-                          if (window.confirm(`Delete ${item.name} from the price list? Orders keep their copy.`)) {
+                        onClick={async () => {
+                          if (await confirmAction(`Delete ${item.name} from the price list? Orders keep their copy.`)) {
                             remove.mutate(item)
                           }
                         }}
@@ -352,7 +358,7 @@ function OptionRow({
         <div className="flex items-center gap-1">
           <span className="text-xs text-muted-foreground">+</span>
           <CommitInput
-            aria-label="Option name"
+            aria-label="Sub-item name"
             value={option.name}
             disabled={!canEdit}
             className="text-xs"
@@ -369,7 +375,7 @@ function OptionRow({
       {currencies.map((currency) => (
         <td key={currency.code} className="px-1 py-1">
           <CommitInput
-            aria-label={`Option price in ${currency.code}`}
+            aria-label={`Sub-item price in ${currency.code}`}
             numeric
             allowEmpty
             value={trimDecimal(option.prices[currency.code])}
@@ -384,7 +390,7 @@ function OptionRow({
       <td />
       <td className="py-1 pr-2 text-right">
         {canEdit && (
-          <Button size="icon" variant="ghost" className="h-7 w-7" aria-label={`Delete option ${option.name}`} onClick={onDelete}>
+          <Button size="icon" variant="ghost" className="h-7 w-7" aria-label={`Delete sub-item ${option.name}`} onClick={onDelete}>
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
         )}
@@ -422,7 +428,7 @@ function NewOptionRow({
       entered[code] = parsed
     }
     if (Object.keys(entered).length === 0) {
-      toast.error("Enter the price of the option in at least one currency (0 if it is free).")
+      toast.error("Enter the price of the sub-item in at least one currency (0 if it is free).")
       return
     }
     setBusy(true)
@@ -445,8 +451,8 @@ function NewOptionRow({
     <tr className="border-b border-border/40 bg-muted/20">
       <td className="py-1.5 pl-8 pr-2">
         <input
-          aria-label={`New option of ${itemName}`}
-          placeholder="Add an option, e.g. Second sensor"
+          aria-label={`New sub-item of ${itemName}`}
+          placeholder="Add a sub-item, e.g. Glass dome"
           className={inputClass}
           value={name}
           onChange={(event) => setName(event.target.value)}
@@ -457,7 +463,7 @@ function NewOptionRow({
       {currencies.map((currency) => (
         <td key={currency.code} className="px-1 py-1.5">
           <input
-            aria-label={`New option price in ${currency.code}`}
+            aria-label={`New sub-item price in ${currency.code}`}
             placeholder="Price"
             inputMode="decimal"
             className={`${inputClass} text-right tabular-nums`}
@@ -470,9 +476,27 @@ function NewOptionRow({
       <td colSpan={3} className="py-1.5 pl-1 pr-2 text-right">
         <Button type="button" size="sm" variant="outline" className="h-7 text-xs" disabled={!name.trim() || busy} onClick={add}>
           <Plus />
-          Add option
+          Add sub-item
         </Button>
       </td>
     </tr>
+  )
+}
+
+/** What the item comes to with all its sub-items, in every currency where each part has a price of its own. */
+function FullPrices({ item }: { item: CatalogItem }) {
+  if (item.options.length === 0) return null
+  const totals = Object.keys(item.prices)
+    .filter((code) => item.options.every((option) => option.prices[code] !== undefined))
+    .sort()
+    .map((code) =>
+      formatMoney(
+        item.options.reduce((sum, option) => sum + Number(option.prices[code]), Number(item.prices[code])),
+        code,
+      ),
+    )
+  if (totals.length === 0) return null
+  return (
+    <div className="px-1.5 text-xs text-muted-foreground">With all sub-items: {totals.join(" · ")}</div>
   )
 }

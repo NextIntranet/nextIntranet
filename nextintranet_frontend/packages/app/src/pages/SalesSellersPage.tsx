@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { hasAreaLevel, useMe } from "@/hooks/useMe"
+import { confirmAction } from "@/components/ConfirmDialog"
 
 type SellerForm = Omit<Seller, "id" | "default_due_days"> & { default_due_days: string }
 
@@ -123,8 +124,8 @@ export function SalesSellersPage({ embedded = false }: { embedded?: boolean } = 
                       variant="ghost"
                       className="h-8 w-8"
                       aria-label={`Delete ${seller.name}`}
-                      onClick={() => {
-                        if (window.confirm(`Delete seller profile ${seller.name}?`)) {
+                      onClick={async () => {
+                        if (await confirmAction(`Delete seller profile ${seller.name}?`)) {
                           remove.mutate(seller)
                         }
                       }}

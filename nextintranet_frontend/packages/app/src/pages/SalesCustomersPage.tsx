@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { hasAreaLevel, useMe } from "@/hooks/useMe"
+import { confirmAction } from "@/components/ConfirmDialog"
 
 export function SalesCustomersPage() {
   const queryClient = useQueryClient()
@@ -127,9 +128,9 @@ export function SalesCustomersPage() {
                         variant="ghost"
                         className="h-8 w-8"
                         aria-label={`Delete ${customer.name}`}
-                        onClick={(event) => {
+                        onClick={async (event) => {
                           event.stopPropagation()
-                          if (window.confirm(`Delete customer ${customer.name}?`)) {
+                          if (await confirmAction(`Delete customer ${customer.name}?`)) {
                             remove.mutate(customer)
                           }
                         }}

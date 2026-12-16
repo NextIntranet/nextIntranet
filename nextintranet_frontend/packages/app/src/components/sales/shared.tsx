@@ -146,16 +146,40 @@ export interface Customer {
   orders_count?: number
 }
 
+/** A sub-item of an order line, sold with every unit of it for a surcharge. */
+export interface OrderItemExtra {
+  id: number
+  /** The price list option it was made from. */
+  option_id: number | null
+  name: string
+  unit_price: string
+  /** The option's price list price when it was added; null for a sub-item typed in. */
+  list_price: string | null
+  position: number
+}
+
 export interface OrderItem {
   id: number
   position: number
   component_id: string | null
   component_name: string | null
+  /** The price list item the line was made from; the line is a copy and may differ from it. */
+  catalog_item_id: string | null
   name: string
   description: string
   quantity: string
   unit: string
+  /** The price of the base item, without its sub-items. */
   unit_price: string
+  /** The base item's price list price when the line was made; never printed. */
+  list_price: string | null
+  extras: OrderItemExtra[]
+  /** Base price plus sub-items: the unit price a document prints. */
+  full_unit_price: string
+  /** The same from the price list; null when any part has no price list price. */
+  full_list_price: string | null
+  /** Price minus price list price per unit, over the parts that have one; null without any. */
+  list_difference: string | null
   discount_percent: string
   vat_rate: string
   unit_cost: string | null
@@ -177,6 +201,8 @@ export interface DocumentPayment {
   date: string
   amount: string
   note: string
+  /** Data of other systems, e.g. the bank transaction the payment was paired with. */
+  metadata: Record<string, unknown>
 }
 
 export interface OrderDocument {
@@ -221,10 +247,23 @@ export interface OrderTotals {
 
 export interface OrderPayment {
   state: PaymentState
-  /** Everything received on the order's proformas and invoices. */
+  /** Everything received for the order, refunds taken off; also money without a document. */
   paid_amount: string
   unpaid_amount: string
+  /** Received beyond what the documents ask for. */
+  overpaid_amount: string
   next_due_date: string | null
+}
+
+/** One payment of the order; negative is money given back. */
+export interface OrderPaymentRow extends DocumentPayment {
+  /** The proforma or invoice it pays; null for money not paired with a document. */
+  document_id: string | null
+  document_number: string | null
+  document_type: DocType | null
+  document_status: DocStatus | null
+  /** The invoice that deducted the payment as an advance: then only its note and metadata can change. */
+  locked_by: string | null
 }
 
 export interface OrderSummary {
@@ -262,6 +301,8 @@ export interface OrderDetail extends OrderSummary {
   items: OrderItem[]
   expenses: OrderExpense[]
   documents: OrderDocument[]
+  /** Every payment of the order, also those without a document and refunds. */
+  payments: OrderPaymentRow[]
 }
 
 /** The normal path of an order; "cancelled" stands outside of it. */
@@ -311,7 +352,12 @@ export function PaymentBadge({ payment, currency }: { payment: OrderPayment; cur
     return <span className="text-sm text-muted-foreground">–</span>
   }
   if (payment.state === "paid") {
-    return <span className={cn(badgeClass, "bg-green-100 text-green-700")}>Paid</span>
+    const over = Number(payment.overpaid_amount)
+    return (
+      <span className={cn(badgeClass, over > 0 ? "bg-sky-100 text-sky-800" : "bg-green-100 text-green-700")}>
+        {over > 0 ? `Paid · ${formatMoney(over, currency)} over` : "Paid"}
+      </span>
+    )
   }
   const overdue = payment.state === "overdue"
   const partly = Number(payment.paid_amount) > 0
@@ -350,6 +396,19 @@ export function DocumentStatusBadge({ document }: { document: OrderDocument }) {
     return <span className={cn(badgeClass, "bg-rose-100 text-rose-700")}>{partly ? "Partly paid · overdue" : "Overdue"}</span>
   }
   return <span className={cn(badgeClass, "bg-amber-100 text-amber-800")}>{partly ? "Partly paid" : "Unpaid"}</span>
+}
+
+/** A short sign of the currency for a field label or suffix, e.g. "Kč", "€", "$"; the code itself when there is none. */
+export function currencySymbol(currency: string): string {
+  try {
+    const part = new Intl.NumberFormat(undefined, { style: "currency", currency, currencyDisplay: "narrowSymbol" })
+      .formatToParts(0)
+      .find((piece) => piece.type === "currency")
+    return part?.value ?? currency
+  } catch {
+    // Not an ISO currency code.
+    return currency
+  }
 }
 
 export function formatMoney(value: string | number | null | undefined, currency: string): string {

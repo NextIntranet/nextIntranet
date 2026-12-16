@@ -59,7 +59,7 @@ export function AddItemDialog({
   // Option prices typed over the listed ones, by option id.
   const [typedOptionPrices, setTypedOptionPrices] = useState<Record<number, string>>({})
   const [price, setPrice] = useState("")
-  // Once the user types a price, ticking options no longer overwrites it.
+  // Once the user types a price, a recomputed base no longer overwrites it.
   const [priceTouched, setPriceTouched] = useState(false)
   const [quantity, setQuantity] = useState("1")
   const [remember, setRemember] = useState(true)
@@ -91,7 +91,7 @@ export function AddItemDialog({
   const options = pending?.kind === "catalog" ? pending.item.options : []
   const chosen = options.filter((option) => selected.has(option.id))
   const optionPrice = (option: CatalogItemOption) => typedOptionPrices[option.id] ?? listedOptionPrice(option, currency)
-  const computed = base.amount + chosen.reduce((sum, option) => sum + Number(parseDecimal(optionPrice(option)) ?? 0), 0)
+  const extrasTotal = chosen.reduce((sum, option) => sum + Number(parseDecimal(optionPrice(option)) ?? 0), 0)
   const anyConverted = base.converted || chosen.some((option) => option.price?.converted)
   // A ticked option must not go into the order for free just because nobody priced it.
   const withoutPrice = chosen.filter((option) => parseDecimal(optionPrice(option)) === null)
@@ -105,8 +105,8 @@ export function AddItemDialog({
   }, [pending])
 
   useEffect(() => {
-    if (!priceTouched) setPrice(String(Math.round(computed * 100) / 100))
-  }, [computed, priceTouched])
+    if (!priceTouched) setPrice(String(Math.round(base.amount * 100) / 100))
+  }, [base.amount, priceTouched])
 
   if (!pending) return null
 
@@ -122,9 +122,9 @@ export function AddItemDialog({
     })
     .filter(Boolean)
     .join(", ")
-  // What "remember" would store: the plain item's price (not one that includes options) and
-  // the price of every ticked option that has none entered for this currency.
-  const rememberItem = pending.kind === "catalog" && base.converted && chosen.length === 0
+  // What "remember" would store: the base price of the item and the price of every ticked
+  // sub-item that has none entered for this currency.
+  const rememberItem = pending.kind === "catalog" && base.converted
   const rememberOptions = chosen.filter((option) => option.prices[currency] === undefined)
   const canRemember = rememberItem || rememberOptions.length > 0
 
@@ -160,7 +160,7 @@ export function AddItemDialog({
         ? {
             catalog_item_id: pending.item.id,
             option_ids: chosen.map((option) => option.id),
-            // What each option adds, as confirmed here: the line's description lists it.
+            // Each ticked option becomes a sub-item of the line with the price confirmed here.
             option_prices: Object.fromEntries(chosen.map((option) => [option.id, parseDecimal(optionPrice(option)) ?? "0"])),
           }
         : { component_id: pending.component.id }
@@ -174,7 +174,7 @@ export function AddItemDialog({
           <DialogTitle className="text-lg font-semibold">Add {name}</DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
             {options.length > 0
-              ? "Tick what this order includes and check the price."
+              ? "Tick the sub-items this order includes and check the prices."
               : `Check the price in ${currency} before it goes into the order.`}
           </DialogDescription>
         </DialogHeader>
@@ -188,7 +188,7 @@ export function AddItemDialog({
         >
           {options.length > 0 && (
             <fieldset className="space-y-1.5">
-              <legend className="mb-1 text-sm font-medium text-foreground">Options</legend>
+              <legend className="mb-1 text-sm font-medium text-foreground">Sub-items</legend>
               {options.map((option) => {
                 const unpriced = isUnpriced(option, currency)
                 const untouched = typedOptionPrices[option.id] === undefined
@@ -250,7 +250,7 @@ export function AddItemDialog({
           )}
 
           <div className="grid grid-cols-2 gap-3">
-            <Field label={`Unit price in ${currency}`}>
+            <Field label={options.length > 0 ? `Base price in ${currency}` : `Unit price in ${currency}`}>
               <Input
                 value={price}
                 inputMode="decimal"
@@ -273,11 +273,20 @@ export function AddItemDialog({
             </Field>
           </div>
 
+          {chosen.length > 0 && parsedPrice !== null && (
+            <div className="flex justify-between rounded-md bg-muted/50 px-3 py-2 text-sm">
+              <span className="text-muted-foreground">Unit price with sub-items</span>
+              <span className="font-medium tabular-nums">
+                {formatMoney(Number(parsedPrice) + extrasTotal, currency)}
+              </span>
+            </div>
+          )}
+
           {canRemember && (
             <label className="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
               <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} />
               {rememberItem
-                ? `Remember this as the ${currency} price in the price list`
+                ? `Remember the ${currency} price${rememberOptions.length ? "s" : ""} in the price list`
                 : `Remember the ${currency} price of ${rememberOptions.map((option) => option.name).join(", ")} in the price list`}
             </label>
           )}

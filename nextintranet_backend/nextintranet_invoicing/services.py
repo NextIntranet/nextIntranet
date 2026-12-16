@@ -21,12 +21,12 @@ from .models import (
     Order,
     OrderDocument,
     OrderItem,
+    OrderItemExtra,
     OrderStatus,
     PaymentMethod,
     Seller,
     SellerBankAccount,
 )
-from .pdf import fmt_money
 
 NUMBER_TOKEN = re.compile(r"\{(year|yy|mm|order|seq(?::0?\d+d)?)\}")
 QUOTE_VALIDITY_DAYS = 30
@@ -369,12 +369,14 @@ def option_prices_by_id(raw) -> dict:
 
 
 def catalog_item_defaults(
-    item: CatalogItem, seller: Seller, currency: str, option_ids=(), option_prices=None, language: str = "cs"
-) -> dict:
+    item: CatalogItem, seller: Seller, currency: str, option_ids=(), option_prices=None
+) -> tuple[dict, list[dict]]:
     """Prefill for an item picked from the price list, priced in the order's currency.
 
-    The ticked options raise the unit price and are listed in the description, each with
-    what it adds (its price list price, or the one given in `option_prices`).
+    The price list is a template: the line copies the item and keeps its price list price
+    (`list_price`) only to show a deviation in the UI. Every ticked option becomes a
+    sub-item of the line, priced by the price list or by `option_prices`. Returns the line
+    fields and the sub-item fields.
     """
     if not seller.is_vat_payer:
         vat_rate = Decimal(0)
@@ -388,34 +390,40 @@ def catalog_item_defaults(
     rates = currency_rates()
     typed = option_prices_by_id(option_prices)
     unit_price, _converted = price_in_currency(item.prices, currency, rates)
-    option_lines = []
-    for option in options:
+    extras = []
+    for position, option in enumerate(options, start=1):
+        listed = price_in_currency(option.prices, currency, rates)[0]
         price = typed.get(str(option.id))
-        if price is None:
-            price = price_in_currency(option.prices, currency, rates)[0]
-        unit_price += price
-        # A free option is named without a price.
-        priced = f": {fmt_money(price, currency, language)}" if price else ""
-        option_lines.append(f"+ {option.name}{priced}")
+        extras.append({
+            "option": option,
+            "name": option.name,
+            "unit_price": listed if price is None else price,
+            "list_price": listed,
+            "position": position,
+        })
     unit_cost = convert_amount(item.unit_cost, base_currency(), currency, rates)
-    return {
+    fields = {
+        "catalog_item": item,
         "name": item.name,
-        "description": "\n".join(filter(None, [item.description, *option_lines])),
+        "description": item.description,
         "unit": item.unit,
         "unit_price": unit_price,
+        "list_price": unit_price,
         "unit_cost": unit_cost if unit_cost is not None else item.unit_cost,
         "vat_rate": vat_rate,
     }
+    return fields, extras
 
 
 def new_item_fields(
     order: Order, fields: dict, catalog_item: CatalogItem | None = None, option_ids=(), option_prices=None
-) -> dict:
-    """Fields of a new order line: what the caller gave, over the defaults of its source."""
+) -> tuple[dict, list[dict]]:
+    """Fields of a new order line and of its sub-items: what the caller gave, over the defaults of its source."""
     component = fields.get("component")
+    extras: list[dict] = []
     if catalog_item is not None:
-        defaults = catalog_item_defaults(
-            catalog_item, order.seller, order.currency, option_ids, option_prices, order.language
+        defaults, extras = catalog_item_defaults(
+            catalog_item, order.seller, order.currency, option_ids, option_prices
         )
         fields = {**defaults, **fields}
     elif component is not None:
@@ -423,7 +431,36 @@ def new_item_fields(
     elif "vat_rate" not in fields and order.seller.is_vat_payer:
         fields = {**fields, "vat_rate": order.seller.default_vat_rate}
     fields.setdefault("position", next_item_position(order))
-    return fields
+    return fields, extras
+
+
+@transaction.atomic
+def create_order_item(
+    order: Order, fields: dict, catalog_item: CatalogItem | None = None, option_ids=(), option_prices=None
+) -> OrderItem:
+    """Add a line to the order, with the sub-items of the price list options ticked for it."""
+    if option_ids and catalog_item is None:
+        raise ValidationError("Options can only be given together with a price list item.")
+    line_fields, extras = new_item_fields(order, fields, catalog_item, option_ids, option_prices)
+    item = OrderItem.objects.create(order=order, **line_fields)
+    OrderItemExtra.objects.bulk_create(OrderItemExtra(item=item, **extra) for extra in extras)
+    return item
+
+
+def next_extra_position(item: OrderItem) -> int:
+    last = item.extras.order_by("-position").first()
+    return (last.position + 1) if last else 1
+
+
+def extra_from_option(item: OrderItem, option_id, currency: str) -> dict:
+    """Fields of a sub-item made from one of the options of the line's price list item."""
+    if item.catalog_item_id is None:
+        raise ValidationError("Only a line made from the price list has price list options.")
+    option = item.catalog_item.options.filter(pk=option_id).first()
+    if option is None:
+        raise ValidationError("The option does not belong to the line's price list item.")
+    listed = price_in_currency(option.prices, currency, currency_rates())[0]
+    return {"option": option, "name": option.name, "unit_price": listed, "list_price": listed}
 
 
 def next_item_position(order: Order) -> int:
@@ -446,7 +483,7 @@ def order_totals(order: Order) -> dict:
 def _item_line(item: OrderItem) -> dict:
     return {
         "quantity": item.quantity,
-        "unit_price": item.unit_price,
+        "unit_price": item.full_unit_price,
         "discount_percent": item.discount_percent,
         "vat_rate": item.vat_rate,
         "unit_cost": item.unit_cost,
@@ -466,33 +503,48 @@ def remaining_amount(document: OrderDocument) -> Decimal:
 
 
 def payment_summary(order: Order, today: datetime.date | None = None) -> dict:
-    """What was paid and what is still to be paid on the order, from its proformas and invoices."""
+    """What was received for the order and what is still to be paid, or was paid over.
+
+    Once the order is invoiced the invoices ask for everything (less the proforma advances they
+    deducted); before that, its proforma invoices do. Every payment of the order counts against
+    that: also one without a document or on a cancelled document, and a refund (negative).
+    """
     today = today or timezone.localdate()
+    documents = list(order.documents.all())
     payable = [
-        document for document in order.documents.all()
+        document for document in documents
         if document.doc_type in PAYABLE_TYPES and document.status != DocumentStatus.CANCELLED
     ]
-    # Once the order is invoiced, the invoice asks for whatever is left; the unpaid rest of
-    # a proforma is in it and must not be counted twice.
     invoices = [document for document in payable if document.doc_type == DocumentType.INVOICE]
-    unpaid = [document for document in (invoices or payable) if document.status == DocumentStatus.ISSUED]
-    paid = sum((paid_amount(document) for document in payable), Decimal(0))
+    counted = invoices or payable
+    requested = sum((document.amount_due for document in counted), Decimal(0))
+    # Advances an invoice deducted are inside its amount due already.
+    deducted = {advance["id"] for invoice in invoices for advance in invoice.snapshot.get("advances", [])}
+    payments = list(order.payments.all())
+    received = sum((payment.amount for payment in payments), Decimal(0))
+    toward = sum(
+        (payment.amount for payment in payments if str(payment.document_id) not in deducted), Decimal(0)
+    )
+    balance = money(requested - toward)
+    unpaid = [document for document in counted if document.status == DocumentStatus.ISSUED]
     due_dates = [document.due_date for document in unpaid if document.due_date]
-    next_due = min(due_dates) if due_dates else None
-    if not payable:
+    next_due = min(due_dates) if due_dates and balance > 0 else None
+    if not counted:
+        # Nothing asked for yet; money received in advance still shows in paid_amount.
         state = "none"
-    elif not unpaid:
+    elif counted and balance <= 0:
         state = "paid"
     elif next_due and next_due < today:
         state = "overdue"
-    elif paid > 0:
+    elif received > 0:
         state = "partial"
     else:
         state = "awaiting"
     return {
         "state": state,
-        "paid_amount": money(paid),
-        "unpaid_amount": money(sum((remaining_amount(document) for document in unpaid), Decimal(0))),
+        "paid_amount": money(received),
+        "unpaid_amount": max(balance, Decimal(0)),
+        "overpaid_amount": max(-balance, Decimal(0)),
         "next_due_date": next_due,
     }
 
@@ -566,6 +618,8 @@ def build_snapshot(order: Order, doc_type: str, *, user=None, bank_account_id=No
         raise ValidationError("Add at least one item before issuing a document.")
     if any(not item.name.strip() for item in items):
         raise ValidationError("Every item needs a name.")
+    if any(not extra.name.strip() for item in items for extra in item.extras.all()):
+        raise ValidationError("Every sub-item needs a name.")
 
     totals = compute_totals([_item_line(item) for item in items], order.seller.is_vat_payer)
     advances = _open_advances(order) if doc_type == DocumentType.INVOICE else []
@@ -594,10 +648,16 @@ def build_snapshot(order: Order, doc_type: str, *, user=None, bank_account_id=No
                 "description": item.description,
                 "quantity": str(item.quantity),
                 "unit": item.unit,
-                "unit_price": str(item.unit_price),
+                # One price for the whole line: the base item and its sub-items together.
+                "unit_price": str(item.full_unit_price),
                 "discount_percent": str(item.discount_percent),
                 "vat_rate": str(item.vat_rate if order.seller.is_vat_payer else Decimal(0)),
-                "total_net": str(line_net(item.quantity, item.unit_price, item.discount_percent)),
+                "total_net": str(line_net(item.quantity, item.full_unit_price, item.discount_percent)),
+                # Printed in brackets after the name and after each sub-item's bullet.
+                "base_price": str(item.unit_price),
+                "extras": [
+                    {"name": extra.name, "unit_price": str(extra.unit_price)} for extra in item.extras.all()
+                ],
             }
             for item in items
         ],
@@ -691,13 +751,28 @@ def issue_document(order: Order, doc_type: str, *, user=None, number: str = "", 
         order.documents.filter(doc_type=doc_type, status=DocumentStatus.ISSUED).exclude(pk=document.pk).update(
             status=DocumentStatus.REPLACED
         )
+    elif doc_type == DocumentType.PROFORMA:
+        # A new proforma asks for the money instead of the earlier ones that nobody paid yet;
+        # those are cancelled so the customer is not asked twice. One paid in part stays.
+        replaced_proformas(order).exclude(pk=document.pk).update(status=DocumentStatus.CANCELLED)
     _advance_order_status(order, document)
     return document
 
 
+def replaced_proformas(order: Order):
+    """The proformas of the order a new one cancels: issued and with no payment received."""
+    return order.documents.filter(
+        doc_type=DocumentType.PROFORMA, status=DocumentStatus.ISSUED, payments__isnull=True
+    )
+
+
 @transaction.atomic
 def refresh_document(document: OrderDocument, *, user=None) -> OrderDocument:
-    """Re-read the order into a quote or an unpaid proforma, keeping its number and dates."""
+    """Re-read the order into a quote or an issued proforma, keeping its number and dates.
+
+    A proforma paid in part keeps its payments and becomes paid when they now cover it; what
+    was paid over shows on the order as an overpayment.
+    """
     if document.doc_type == DocumentType.INVOICE:
         raise ValidationError("An issued invoice cannot be changed; cancel it and issue a new one.")
     if document.status != DocumentStatus.ISSUED:
@@ -718,47 +793,215 @@ def refresh_document(document: OrderDocument, *, user=None) -> OrderDocument:
     _apply_snapshot(document, snapshot)
     document.currency = document.order.currency
     document.save()
+    # A proforma paid in part may now be covered; paid over shows on the order.
+    _sync_document_status(document)
+    return document
+
+
+def _sync_document_status(document: OrderDocument, paid_at: datetime.date | None = None):
+    """Mark a proforma or invoice paid once its payments cover it, and issued again when they no longer do."""
+    if document.doc_type not in PAYABLE_TYPES or document.status not in (DocumentStatus.ISSUED, DocumentStatus.PAID):
+        return
+    received = paid_amount(document)
+    covered = received >= document.amount_due
+    if document.status == DocumentStatus.ISSUED and covered and (received > 0 or document.amount_due == 0):
+        last = document.payments.order_by("-date").first()
+        document.status = DocumentStatus.PAID
+        document.paid_at = paid_at or (last.date if last else timezone.localdate())
+        document.save(update_fields=["status", "paid_at"])
+        _advance_order_status(document.order, document)
+    elif document.status == DocumentStatus.PAID and not covered:
+        document.status = DocumentStatus.ISSUED
+        document.paid_at = None
+        document.save(update_fields=["status", "paid_at"])
+        order = document.order
+        if document.doc_type == DocumentType.INVOICE and order.status == OrderStatus.PAID:
+            _set_order_status(order, OrderStatus.AWAITING_PAYMENT)
+
+
+def _payment_document(order: Order, document) -> OrderDocument | None:
+    """The document a payment of the order goes to: a live proforma or invoice of that order, or none."""
+    if document in (None, ""):
+        return None
+    if not isinstance(document, OrderDocument):
+        document = order.documents.filter(pk=document).first()
+    if document is None or document.order_id != order.pk:
+        raise ValidationError("The document does not belong to this order.")
+    if document.doc_type not in PAYABLE_TYPES:
+        raise ValidationError("Payments go to proforma invoices and invoices, not to quotes.")
+    if document.status == DocumentStatus.CANCELLED:
+        raise ValidationError("The document is cancelled; record the payment without a document or on another one.")
+    if document.doc_type == DocumentType.PROFORMA and _settling_invoice(document):
+        raise ValidationError("This proforma is settled by an invoice; record the payment on the invoice.")
     return document
 
 
 @transaction.atomic
+def record_payment(
+    order: Order,
+    amount=None,
+    paid_at: datetime.date | None = None,
+    *,
+    document=None,
+    note: str = "",
+    metadata: dict | None = None,
+    user=None,
+) -> DocumentPayment:
+    """Record money received for the order, or given back (a negative amount).
+
+    With a document the payment goes to it: without an amount it pays all that is left, and
+    the document becomes paid once covered. More than is left is allowed (an overpayment).
+    Without a document the payment belongs to the order only, until it is paired with one.
+    """
+    order = Order.objects.select_for_update().get(pk=order.pk)
+    document = _payment_document(order, document)
+    if document is not None:
+        document = OrderDocument.objects.select_for_update().get(pk=document.pk)
+    paid_at = paid_at or timezone.localdate()
+    if amount in (None, ""):
+        if document is None:
+            raise ValidationError("Enter the amount of the payment.")
+        amount = remaining_amount(document)
+        if amount <= 0:
+            raise ValidationError("Nothing is left to pay on this document; enter the amount of the payment.")
+    amount = money(amount)
+    if amount == 0:
+        raise ValidationError("Enter an amount other than zero; a refund is negative.")
+    payment = DocumentPayment.objects.create(
+        order=order,
+        document=document,
+        date=paid_at,
+        amount=amount,
+        note=(note or "").strip()[:255],
+        metadata=merged_metadata({}, metadata),
+        created_by=user,
+    )
+    if document is not None:
+        _sync_document_status(document, paid_at)
+    return payment
+
+
 def pay_document(
     document: OrderDocument,
     paid_at: datetime.date | None = None,
     amount=None,
     *,
     note: str = "",
+    metadata: dict | None = None,
     user=None,
 ) -> OrderDocument:
-    """Record money received for a document: all that is left, or `amount` as a part of it.
-
-    The document becomes paid once nothing is left; until then it stays issued, partly paid.
-    """
-    document = OrderDocument.objects.select_for_update().select_related("order").get(pk=document.pk)
+    """Record a payment for a document: all that is left, or `amount` (more is an overpayment, negative a refund)."""
     if document.doc_type not in PAYABLE_TYPES:
         raise ValidationError("Only proforma invoices and invoices can be marked as paid.")
-    if document.status != DocumentStatus.ISSUED:
-        raise ValidationError(f"Document is already {document.get_status_display().lower()}.")
-    if document.doc_type == DocumentType.PROFORMA and _settling_invoice(document):
-        raise ValidationError("This proforma is settled by an invoice; record the payment on the invoice.")
-
-    paid_at = paid_at or timezone.localdate()
-    remaining = remaining_amount(document)
-    amount = remaining if amount in (None, "") else money(amount)
-    if remaining > 0:
-        if amount <= 0:
-            raise ValidationError("Enter the amount that was paid.")
-        if amount > remaining:
-            raise ValidationError(f"Only {remaining} {document.currency} is left to pay on this document.")
-        DocumentPayment.objects.create(
-            document=document, date=paid_at, amount=amount, note=(note or "").strip(), created_by=user
-        )
-    if amount >= remaining:
-        document.status = DocumentStatus.PAID
-        document.paid_at = paid_at
-        document.save(update_fields=["status", "paid_at"])
-        _advance_order_status(document.order, document)
+    record_payment(document.order, amount, paid_at, document=document, note=note, metadata=metadata, user=user)
+    document.refresh_from_db()
     return document
+
+
+def merged_metadata(stored: dict, changes) -> dict:
+    """Payment metadata with `changes` merged in: a key set to None is removed."""
+    if changes in (None, ""):
+        return dict(stored or {})
+    if not isinstance(changes, dict):
+        raise ValidationError("Metadata is an object of keys and values.")
+    merged = dict(stored or {})
+    for key, value in changes.items():
+        if value is None:
+            merged.pop(str(key), None)
+        else:
+            merged[str(key)] = value
+    return merged
+
+
+_UNCHANGED = object()
+
+
+def payment_lock(payment: DocumentPayment) -> OrderDocument | None:
+    """The invoice that deducted the payment's proforma as an advance, if any.
+
+    Such a payment is part of an issued invoice: its amount, date and document cannot change
+    and it cannot be removed, or the invoice would no longer be right. Its note and metadata can.
+    """
+    document = payment.document
+    if document is None or document.doc_type != DocumentType.PROFORMA or document.status == DocumentStatus.CANCELLED:
+        return None
+    return _settling_invoice(document)
+
+
+def _ensure_unlocked(payment: DocumentPayment):
+    invoice = payment_lock(payment)
+    if invoice is not None:
+        raise ValidationError(
+            f"Invoice {invoice.number} deducted this payment as an advance; cancel the invoice first to change it."
+        )
+
+
+@transaction.atomic
+def update_payment(
+    order: Order,
+    payment_id,
+    *,
+    note=None,
+    metadata=None,
+    amount=None,
+    paid_at: datetime.date | None = None,
+    document=_UNCHANGED,
+) -> DocumentPayment:
+    """Change a payment of the order: its note, metadata, amount, date or document.
+
+    A payment can be moved to another live proforma or invoice of the order, or off any
+    document (`document=None`); the paid state of the documents follows. The note and
+    metadata can be changed always, also on a cancelled document or one an invoice deducted,
+    so a payment can be paired with its bank transaction whenever that happens.
+    """
+    payment = DocumentPayment.objects.select_for_update().filter(order=order, pk=payment_id).first()
+    if payment is None:
+        raise ValidationError("This payment does not belong to the order.")
+    fields = []
+    if amount not in (None, "") and money(amount) != payment.amount:
+        _ensure_unlocked(payment)
+        if money(amount) == 0:
+            raise ValidationError("Enter an amount other than zero; a refund is negative.")
+        payment.amount = money(amount)
+        fields.append("amount")
+    if paid_at is not None and paid_at != payment.date:
+        _ensure_unlocked(payment)
+        payment.date = paid_at
+        fields.append("date")
+    if note is not None:
+        payment.note = str(note).strip()[:255]
+        fields.append("note")
+    if metadata is not None:
+        payment.metadata = merged_metadata(payment.metadata, metadata)
+        fields.append("metadata")
+    previous = payment.document
+    if document is not _UNCHANGED:
+        target = _payment_document(order, document)
+        if (target.pk if target else None) != (previous.pk if previous else None):
+            _ensure_unlocked(payment)
+            payment.document = target
+            fields.append("document")
+    if fields:
+        payment.save(update_fields=fields)
+    if {"document", "amount", "date"} & set(fields):
+        for changed in {previous, payment.document} - {None}:
+            if changed is not None:
+                changed.refresh_from_db()
+                _sync_document_status(changed)
+    return payment
+
+
+@transaction.atomic
+def remove_payment(order: Order, payment_id) -> None:
+    """Take back one payment of the order; its document is no longer paid if it is not covered."""
+    payment = DocumentPayment.objects.select_for_update().filter(order=order, pk=payment_id).first()
+    if payment is None:
+        raise ValidationError("This payment does not belong to the order.")
+    document = payment.document
+    _ensure_unlocked(payment)
+    payment.delete()
+    if document is not None:
+        _sync_document_status(document)
 
 
 @transaction.atomic
@@ -778,13 +1021,16 @@ def unpay_document(document: OrderDocument, payment_id=None) -> OrderDocument:
         raise ValidationError("This proforma is already settled by an invoice.")
 
     payments.delete()
-    if document.status == DocumentStatus.PAID:
+    if document.status == DocumentStatus.PAID and payment_id is None:
+        # "Mark as unpaid" asks for the document again, also one paid by deducted advances alone.
         document.status = DocumentStatus.ISSUED
         document.paid_at = None
         document.save(update_fields=["status", "paid_at"])
         order = document.order
         if document.doc_type == DocumentType.INVOICE and order.status == OrderStatus.PAID:
             _set_order_status(order, OrderStatus.AWAITING_PAYMENT)
+        return document
+    _sync_document_status(document)
     return document
 
 

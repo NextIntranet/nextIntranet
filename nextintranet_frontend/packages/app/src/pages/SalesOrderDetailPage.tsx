@@ -47,6 +47,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { hasAreaLevel, useMe } from "@/hooks/useMe"
 import { NotFoundPage } from "@/pages/NotFoundPage"
 import { cn } from "@/lib/utils"
+import { confirmAction } from "@/components/ConfirmDialog"
 
 /** Key of orders in the backend notes registry (notes and files hang off it). */
 const ORDER_NOTES_TARGET = "invoicing.order"
@@ -316,8 +317,8 @@ function OrderHeader({ order, canEdit }: { order: OrderDetail; canEdit: boolean 
                 </DropdownMenuItem>
               ) : (
                 <DropdownMenuItem
-                  onClick={() => {
-                    if (window.confirm(`Cancel order ${order.number}?`)) setStatus("cancelled")
+                  onClick={async () => {
+                    if (await confirmAction(`Cancel order ${order.number}?`)) setStatus("cancelled")
                   }}
                 >
                   <Ban className="mr-2 h-4 w-4" />
@@ -327,8 +328,8 @@ function OrderHeader({ order, canEdit }: { order: OrderDetail; canEdit: boolean 
               {order.documents.length === 0 && (
                 <DropdownMenuItem
                   className="text-rose-600 focus:text-rose-600"
-                  onClick={() => {
-                    if (window.confirm(`Delete order ${order.number}? This cannot be undone.`)) remove.mutate()
+                  onClick={async () => {
+                    if (await confirmAction(`Delete order ${order.number}? This cannot be undone.`)) remove.mutate()
                   }}
                 >
                   <Trash2 className="mr-2 h-4 w-4" />
@@ -635,9 +636,9 @@ function DetailsCard({ order, canEdit }: { order: OrderDetail; canEdit: boolean 
               aria-label="Currency"
               value={order.currency}
               disabled={!canEdit}
-              onChange={(currency) => {
+              onChange={async (currency) => {
                 const priced = order.items.length > 0
-                if (priced && !window.confirm(`Switch the order to ${currency}? Prices already entered are kept as numbers, not converted.`)) {
+                if (priced && !await confirmAction(`Switch the order to ${currency}? Prices already entered are kept as numbers, not converted.`)) {
                   return
                 }
                 void patch({ currency }).catch(() => undefined)

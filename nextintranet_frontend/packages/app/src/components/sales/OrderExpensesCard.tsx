@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 
 import { CommitInput, useOrderAction } from "./CommitField"
-import { SectionCard, formatMoney, parseDecimal, todayIso, trimDecimal, type OrderDetail, type OrderExpense } from "./shared"
+import { SectionCard, currencySymbol, formatMoney, parseDecimal, todayIso, trimDecimal, type OrderDetail, type OrderExpense } from "./shared"
 
 const headClass = "px-2 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
 
@@ -97,6 +97,7 @@ export function OrderExpensesCard({ order, canEdit }: { order: OrderDetail; canE
                 <td className="px-1 py-1">
                   <CommitInput
                     aria-label="Expense amount"
+                    suffix={currencySymbol(order.currency)}
                     numeric
                     value={trimDecimal(expense.amount)}
                     disabled={!canEdit}
