@@ -303,6 +303,15 @@ export function PrintQueuePage() {
       return
     }
 
+    // Only labels not printed yet; printed ones stay in the list as history.
+    const pendingIds = items
+      .filter((item) => item.kind === "label" && item.status !== "printed")
+      .map((item) => item.id)
+    if (!pendingIds.length) {
+      toast.error("No labels waiting to print in this queue.")
+      return
+    }
+
     setPrinting(true)
     setPrintStatus("Rendering labels...")
     try {
@@ -310,6 +319,7 @@ export function PrintQueuePage() {
         method: "POST",
         body: JSON.stringify({
           print_list: activeQueueId,
+          print_item_ids: pendingIds,
           payload: {
             format: "single",
           },
@@ -338,6 +348,17 @@ export function PrintQueuePage() {
         format: printFormat,
         options: printOptions,
       })
+
+      const printedAt = new Date().toISOString()
+      await Promise.allSettled(
+        pendingIds.map((id) =>
+          apiFetch(`/api/v1/print/item/${id}/`, {
+            method: "PATCH",
+            body: JSON.stringify({ status: "printed", printed_at: printedAt }),
+          }),
+        ),
+      )
+      queryClient.invalidateQueries({ queryKey: ["print-queue-items", activeQueueId] })
 
       toast.success(`Print job sent to ${selectedPrinter}.`)
     } catch (error) {

@@ -178,6 +178,19 @@ class TemplateLabelGenerator(LabelContentGenerator):
         self.logo_path = logo_path
         self.show_logo = show_logo
 
+    @property
+    def canvas_size(self):
+        """(width_mm, height_mm) of the design canvas, or None when not set."""
+        canvas = self.definition.get("canvas") or {}
+        try:
+            width = float(canvas.get("width_mm") or 0)
+            height = float(canvas.get("height_mm") or 0)
+        except (TypeError, ValueError):
+            return None
+        if width <= 0 or height <= 0:
+            return None
+        return width, height
+
     def generate_label_content(self, pdf, data, label_width=None, label_height=None,
                                x_position=None, y_position=None):
         x0 = x_position if x_position is not None else 0

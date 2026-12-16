@@ -59,6 +59,7 @@ The whole flow — adding items and rendering — is available over MCP:
 ## Related topics
 
 - [Label templates](label-templates.md) — what a label actually looks like
+- [Label printer](label-printer.md) — printing to a roll label printer
 - [Service tokens](../settings/service-tokens.md) — scoping render access for
   unattended printers
 - [Hardware](../settings/hardware.md) — sending a rendered PDF (or a raw payload) to

@@ -69,6 +69,9 @@ class PrintApi(APIView):
                 'page_margin_top': float(request.query_params.get('page_margin_top', 0)),
                 'page_margin_right': float(request.query_params.get('page_margin_right', 0)),
                 'page_margin_bottom': float(request.query_params.get('page_margin_bottom', 0)),
+                'size_from_template': format_type == 'single'
+                and 'width_mm' not in request.query_params
+                and 'height_mm' not in request.query_params,
             }
             print(f"Label parameters: {params}")
             

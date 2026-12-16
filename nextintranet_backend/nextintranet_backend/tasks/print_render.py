@@ -134,6 +134,11 @@ def _build_format_params(payload):
         "skip_labels": int(payload.get("skip_labels", 0)),
         "show_borders": bool(payload.get("show_borders", False)),
         "color_mode": payload.get("color_mode", "color"),
+        # A single label takes its template's size unless the caller asked
+        # for a size explicitly.
+        "size_from_template": format_type == "single"
+        and "width_mm" not in payload
+        and "height_mm" not in payload,
     }
     for key, default in defaults.items():
         value = payload.get(key, default)

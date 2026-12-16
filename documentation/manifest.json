@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-13T20:55:23.202Z",
+  "generatedAt": "2026-12-16T17:26:47.644Z",
   "pages": [
     {
       "path": "",
@@ -274,6 +274,60 @@
           "level": 2,
           "text": "Where to go next",
           "id": "where-to-go-next"
+        }
+      ]
+    },
+    {
+      "path": "guide/printing/label-printer",
+      "file": "guide/printing/label-printer.md",
+      "title": "Label printer",
+      "description": "Set up a roll label printer (one label at a time) and print labels to it directly.",
+      "draft": false,
+      "headings": [
+        {
+          "level": 1,
+          "text": "Label printer",
+          "id": "label-printer"
+        },
+        {
+          "level": 2,
+          "text": "How it works",
+          "id": "how-it-works"
+        },
+        {
+          "level": 2,
+          "text": "Setup",
+          "id": "setup"
+        },
+        {
+          "level": 3,
+          "text": "1. The printer in CUPS",
+          "id": "1-the-printer-in-cups"
+        },
+        {
+          "level": 3,
+          "text": "2. The HW agent",
+          "id": "2-the-hw-agent"
+        },
+        {
+          "level": 3,
+          "text": "3. The agent in the browser",
+          "id": "3-the-agent-in-the-browser"
+        },
+        {
+          "level": 3,
+          "text": "4. The label template",
+          "id": "4-the-label-template"
+        },
+        {
+          "level": 2,
+          "text": "Printing",
+          "id": "printing"
+        },
+        {
+          "level": 2,
+          "text": "Troubleshooting",
+          "id": "troubleshooting"
         }
       ]
     },
