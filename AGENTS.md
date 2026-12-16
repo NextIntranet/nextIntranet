@@ -6,7 +6,7 @@ Source-of-truth companion: `CLAUDE.md` covers the same stack in more detail.
 
 - `nextintranet_backend/` — Django 6 API. Entry: `manage.py`. Apps: `nextintranet_backend` (users, auth, service tokens), `nextintranet_warehouse` (components, stock, labels, KiCad, MCP), `nextintranet_invoicing`, `nextintranet_production`.
 - `nextintranet_frontend/` — React + Vite + pnpm workspace. Real packages: `packages/app` (SPA) and `packages/core` (API client, auth, realtime, HW bridge).
-- `nextintranet_agent/` — local hardware agent (printer/scanner), runs **outside** Docker. Entry: `app.py`.
+- `nextintranet_station/` — NextIntranet Station, the local hardware bridge (printer/scanner), runs **outside** Docker. Pip package `nextintranet-station`, command `nextintranet-station` (`src/nextintranet_station/cli.py`, server in `server.py`).
 - `NextIntranet_browser/` — Electron/Vue desktop shell; less active.
 - `nia/`, `nextIntranet_tools/`, root `package.json`/`node_modules` are legacy or side experiments. Confirm a module is active before editing.
 
@@ -71,9 +71,9 @@ Source-of-truth companion: `CLAUDE.md` covers the same stack in more detail.
 - Auth: `X-Service-Token` header (alias: `X-Application-Key`), scopes `mcp:read` / `mcp:write`.
 - After MCP changes, restart **all** `web` replicas together. Mixed versions behind a load balancer cause intermittent `Unknown tool` errors.
 
-## Hardware agent & KiCad
+## NextIntranet Station & KiCad
 
-- Hardware agent runs locally, not in Docker. See `nextintranet_agent/README.md` and root `README.md` for env vars (`NEXT_AGENT_TOKEN`, `NEXT_AGENT_ALLOWED_ORIGINS`, etc.).
+- NextIntranet Station runs locally, not in Docker. See `nextintranet_station/README.md` for options and env vars (`NEXT_STATION_TOKEN`, `NEXT_STATION_ALLOWED_ORIGINS`, etc.; old `NEXT_AGENT_*` names still work). Its HTTP API keeps the old wire names (`X-Agent-Token`, `agentId`), and the browser profile still stores stations under `agents`.
 - KiCad HTTP library config is served at `/api/kicad/nextIntranet.kicad_httplib`; `root_url` comes from `SITE_URL` (`.env` / settings).
 
 ## Testing & CI

@@ -11,6 +11,8 @@ from typing import Any, Dict, Optional
 
 from aiohttp import ClientSession, web, WSMsgType
 
+from . import __version__
+
 try:
     import serial
     from serial.tools import list_ports
@@ -34,17 +36,27 @@ class AgentConfig:
     port: int
 
 
+def _env(name: str, default: Optional[str] = None) -> Optional[str]:
+    """NEXT_STATION_<name>, falling back to the old NEXT_AGENT_<name>."""
+    value = os.getenv(f"NEXT_STATION_{name}")
+    if value is None:
+        value = os.getenv(f"NEXT_AGENT_{name}")
+    return default if value is None else value
+
+
+def parse_origins(value: str) -> set:
+    # Browsers send Origin without a trailing slash; accept one in the config.
+    return {origin.strip().rstrip("/") for origin in (value or "").split(",") if origin.strip()}
+
+
 def _load_config() -> AgentConfig:
-    allowed_origins = os.getenv("NEXT_AGENT_ALLOWED_ORIGINS", "")
-    origins = {origin.strip() for origin in allowed_origins.split(",") if origin.strip()}
-    station_id = os.getenv("NEXT_AGENT_STATION_ID")
     return AgentConfig(
-        agent_id=os.getenv("NEXT_AGENT_ID", "agent-local"),
-        token=os.getenv("NEXT_AGENT_TOKEN") or None,
-        allowed_origins=origins,
-        station_id=station_id or None,
-        host=os.getenv("NEXT_AGENT_HOST", "0.0.0.0"),
-        port=int(os.getenv("NEXT_AGENT_PORT", "9101")),
+        agent_id=_env("ID", "station-local"),
+        token=_env("TOKEN") or None,
+        allowed_origins=parse_origins(_env("ALLOWED_ORIGINS", "")),
+        station_id=_env("STATION_ID") or None,
+        host=_env("HOST", "0.0.0.0"),
+        port=int(_env("PORT", "9101")),
     )
 
 
@@ -396,7 +408,7 @@ async def _handle_status(request: web.Request) -> web.Response:
     start_ts: float = request.app["start_ts"]
     payload = {
         "agentId": config.agent_id,
-        "version": "1.0.0",
+        "version": __version__,
         "capabilities": ["serial", "scanner", "print"],
         "stationId": config.station_id,
         "uptimeSec": int(time.time() - start_ts),
@@ -442,7 +454,11 @@ async def _handle_serial_close(request: web.Request) -> web.Response:
 
 async def _handle_printers(request: web.Request) -> web.Response:
     manager: PrintManager = request.app["print_manager"]
-    return web.json_response(manager.list_printers())
+    try:
+        return web.json_response(manager.list_printers())
+    except RuntimeError as exc:
+        # pycups raises RuntimeError when the CUPS service is not reachable.
+        return web.json_response({"error": f"CUPS is not available: {exc}"}, status=503)
 
 
 async def _handle_print_job(request: web.Request) -> web.Response:
@@ -548,8 +564,8 @@ def _make_auth_middleware(config: AgentConfig):
     return auth_middleware
 
 
-def create_app() -> web.Application:
-    config = _load_config()
+def create_app(config: Optional[AgentConfig] = None) -> web.Application:
+    config = config or _load_config()
     hub = EventHub(station_id=config.station_id)
 
     app = web.Application(middlewares=[_make_cors_middleware(config), _make_auth_middleware(config)])
@@ -578,11 +594,11 @@ def create_app() -> web.Application:
     return app
 
 
-def main() -> None:
-    config = _load_config()
-    app = create_app()
-    web.run_app(app, host=config.host, port=config.port)
-
-
-if __name__ == "__main__":
-    main()
+def run(config: AgentConfig) -> None:
+    if not config.allowed_origins:
+        print("Warning: no allowed origins set; browsers will not be able to connect.")
+    if not config.token:
+        print("Warning: no token set; anyone on the network can use this station.")
+    if not cups:
+        print("Note: pycups is not available, printing is disabled.")
+    web.run_app(create_app(config), host=config.host, port=config.port)

@@ -17,26 +17,24 @@ page, the page exactly the size of the label.
    [label template](label-templates.md). Each page takes the size of its template's
    canvas (`canvas.width_mm` × `canvas.height_mm`), so a 62 × 29 mm template gives a
    62 × 29 mm page. Portrait labels stay portrait.
-3. The browser hands the PDF to the **HW agent**, which sends it to the printer
+3. The browser hands the PDF to **NextIntranet Station** (a small program on the
+   computer with the printer, e.g. a Raspberry Pi), which sends it to the printer
    through CUPS.
 
 ## Setup
 
-### 1. The printer in CUPS
+### 1. The printer and NextIntranet Station
 
-On the computer the printer is connected to, add the printer to CUPS and set the
-media size (paper) to the label size you use. Print a CUPS test page to check.
+Add the printer to CUPS and install NextIntranet Station on the computer that serves
+it, and run it as a service — step by step in
+[Installing NextIntranet Station](../settings/station-install.md), including a
+worked example for the **TSC TE310** (installed as a Zebra-compatible printer).
 
-### 2. The HW agent
+### 2. The station in the browser
 
-Install the HW agent on the same computer and run it as a service — step by step in
-[Installing the HW agent](../settings/hw-agent-install.md).
-
-### 3. The agent in the browser
-
-At **Settings → Hardware**, add an agent: base URL (e.g. `http://localhost:9101`),
-the token, and capability `print` (or leave capabilities empty). The agent config
-JSON can hold print defaults:
+At **Settings → Hardware → Stations**, add the station: base URL (e.g.
+`http://192.168.1.50:9101`), the token, and capability `print` (or leave capabilities
+empty). The station config JSON can hold print defaults:
 
 ```json
 {
@@ -51,9 +49,9 @@ JSON can hold print defaults:
 - `options` — CUPS job options passed with every job (media, fit to page, …).
 - `format: "raw"` — only for printers fed raw data (e.g. ZPL); leave it out for PDF.
 
-Agent settings are stored in the browser, so set them on every computer that prints.
+Station settings are stored in the browser, so set them on every computer that prints.
 
-### 4. The label template
+### 3. The label template
 
 At **Settings → Label templates**, make (or edit) a template for each label type:
 
@@ -67,7 +65,7 @@ At **Settings → Label templates**, make (or edit) a template for each label ty
   straight away. The arrow next to it chooses the printer and the template. Direct
   printing does not use a print queue and keeps no record of what was printed.
 - **Several labels:** add them to a print queue (**+** button), open
-  **Print → Queue** and print the queue to the agent's printer. Only labels not printed
+  **Print → Queue** and print the queue to the station's printer. Only labels not printed
   yet are sent; afterwards they are marked **Printed**, so the queue doubles as a
   record of printed labels.
 
@@ -78,6 +76,6 @@ template.
 
 - **Label shrunk, stretched or cut off** — the template canvas does not match the
   label, or the CUPS media size does not match. Check both.
-- **No printers in the list** — the agent is offline, `pycups` is missing, or the
+- **No printers in the list** — the station is offline, `pycups` is missing, or the
   printer is not in CUPS.
 - **"Print render timed out"** — the background worker is not running.

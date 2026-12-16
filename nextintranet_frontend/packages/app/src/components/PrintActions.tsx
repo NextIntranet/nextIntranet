@@ -109,7 +109,7 @@ export function PrintActions({
   const printAgents = useMemo(
     () =>
       agents.filter(
-        // No capabilities listed means the agent may do everything ("All").
+        // No capabilities listed means the station may do everything ("All").
         (agent) => !agent.capabilities?.length || agent.capabilities.includes("print"),
       ),
     [agents],
@@ -155,7 +155,7 @@ export function PrintActions({
     enabled: !isDocument,
   })
 
-  // Templates usable for direct agent printing (single label format).
+  // Templates usable for direct station printing (single label format).
   const singleTemplates = useMemo(
     () => (isDocument ? [] : templatesForFormat(templates, "single", targetType)),
     [isDocument, templates, targetType],
@@ -294,7 +294,7 @@ export function PrintActions({
 
   const handlePrintDirect = async () => {
     if (!selectedAgentId) {
-      toast.error("No printing agent is configured.")
+      toast.error("No printing station is configured.")
       return
     }
     if (!selectedPrinter) {
