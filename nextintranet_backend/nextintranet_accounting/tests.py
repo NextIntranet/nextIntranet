@@ -48,6 +48,32 @@ class BookTests(AccountingTestCase):
         with self.assertRaises(ValidationError):
             services.create_book(self.seller, mode="double_entry")
 
+    def test_book_currency_is_the_base_one_from_the_list(self):
+        Currency.objects.update_or_create(code="CZK", defaults={"rate_to_base": 1, "is_base": True})
+        Currency.objects.update_or_create(code="EUR", defaults={"rate_to_base": 25})
+        euro_seller = Seller.objects.create(name="EU s.r.o.", default_currency="EUR")
+        book = services.create_book(euro_seller)
+        self.assertEqual(book.currency, "CZK")
+        with self.assertRaises(ValidationError):
+            services.create_book(euro_seller, currency="XYZ")
+
+        draft = services.create_entry(book, date=datetime.date(2026, 3, 1), direction="income", amount="100",
+                                      currency="EUR", category=book.categories.get(code="sales").id, post=False)
+        self.assertEqual(draft.amount_base, Decimal("2500.00"))
+        services.set_book_currency(book, "EUR")
+        draft.refresh_from_db()
+        self.assertEqual((draft.rate, draft.amount_base), (Decimal("1"), Decimal("100.00")))
+
+        services.post_entries([draft])
+        with self.assertRaises(ValidationError):
+            services.set_book_currency(book, "CZK")
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+        response = client.patch(f"/api/v1/accounting/books/{book.id}/", {"currency": "CZK"}, format="json")
+        self.assertEqual(response.status_code, 400)
+        with self.assertRaises(ValidationError):
+            services.create_entry(book, date=datetime.date(2026, 3, 1), direction="income", amount="1", currency="XYZ")
+
 
 class EntryTests(AccountingTestCase):
     def test_entries_are_numbered_per_direction_and_year(self):

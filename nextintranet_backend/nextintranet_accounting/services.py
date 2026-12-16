@@ -8,7 +8,9 @@ from django.db.models import Count, Q, Sum
 from django.db.models.functions import TruncMonth
 
 from nextintranet_invoicing.calc import money, to_decimal
-from nextintranet_invoicing.services import currency_rates, next_number, number_prefix, validate_number_format
+from nextintranet_invoicing.services import (
+    base_currency, currency_rates, next_number, number_prefix, validate_currency, validate_number_format,
+)
 
 from . import links as link_registry
 from .models import Book, BookMode, Category, Direction, Entry, EntryLink, EntrySource, EntryStatus
@@ -51,7 +53,8 @@ def create_book(seller, *, name: str = "", mode: str = BookMode.TAX_RECORDS, **f
         seller=seller,
         name=name or seller.name,
         mode=mode,
-        currency=fields.pop("currency", None) or seller.default_currency,
+        # The base currency of Settings → Currencies, the one the reports are kept in.
+        currency=validate_currency(fields.pop("currency", None) or base_currency()),
         is_vat_payer=fields.pop("is_vat_payer", seller.is_vat_payer),
         **fields,
     )
@@ -60,6 +63,25 @@ def create_book(seller, *, name: str = "", mode: str = BookMode.TAX_RECORDS, **f
         for position, (code, label, relevant) in enumerate(categories, start=1):
             rows.append(Category(book=book, direction=direction, code=code, name=label, tax_relevant=relevant, position=position))
     Category.objects.bulk_create(rows)
+    return book
+
+
+@transaction.atomic
+def set_book_currency(book: Book, code: str) -> Book:
+    """Change the currency a book is kept in. Only while nothing is posted: posted amounts were
+    converted at the rates of their day. Drafts are converted again at today's rates."""
+    code = validate_currency(code)
+    if code == book.currency:
+        return book
+    if book.entries.filter(status=EntryStatus.POSTED).exists():
+        raise ValidationError("The book has posted entries; its currency can no longer change.")
+    book.currency = code
+    book.save(update_fields=["currency"])
+    for entry in book.entries.select_for_update():
+        entry.book = book
+        entry.rate = _rate(book, entry.currency)
+        entry.amount_base = money(entry.amount * entry.rate)
+        entry.save(update_fields=["rate", "amount_base", "updated_at"])
     return book
 
 
@@ -121,7 +143,7 @@ def _apply(entry: Entry, fields: dict) -> None:
         if key in ("amount", "vat_base", "vat_amount"):
             value = None if value in (None, "") else money(value)
         if key == "currency":
-            value = (value or book.currency).strip().upper()
+            value = validate_currency(value or book.currency)
         setattr(entry, key, value)
     if entry.direction not in Direction.values:
         raise ValidationError("The direction is income or expense.")

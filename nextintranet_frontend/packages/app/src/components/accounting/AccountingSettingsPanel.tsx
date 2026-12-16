@@ -5,6 +5,7 @@ import { Plus } from "lucide-react"
 import { toast } from "sonner"
 
 import { CommitInput } from "@/components/sales/CommitField"
+import { CurrencySelect } from "@/components/sales/useCurrencies"
 import { SALES_API, apiErrorMessage, fieldClass, type Seller } from "@/components/sales/shared"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -165,7 +166,13 @@ function BookEditor({ book, canEdit }: { book: Book; canEdit: boolean }) {
         </label>
         <label className="space-y-1 text-xs text-muted-foreground">
           Currency
-          <CommitInput aria-label="Book currency" value={book.currency} disabled={!canEdit} onCommit={(currency) => patch({ currency: currency.toUpperCase() })} />
+          <CurrencySelect
+            aria-label="Book currency"
+            value={book.currency}
+            disabled={!canEdit}
+            className="h-8"
+            onChange={(currency) => void patch({ currency }).catch(() => undefined)}
+          />
         </label>
         <label className="space-y-1 text-xs text-muted-foreground">
           Fiscal year starts

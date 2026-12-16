@@ -1,7 +1,8 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from nextintranet_invoicing.models import Seller
-from nextintranet_invoicing.services import validate_number_format
+from nextintranet_invoicing.services import validate_currency, validate_number_format
 
 from . import links as link_registry
 from .models import Book, Category, Entry, EntryLink
@@ -21,6 +22,12 @@ class BookSerializer(serializers.ModelSerializer):
         read_only_fields = ["created_at"]
         # Empty: the book is named after its seller.
         extra_kwargs = {"name": {"required": False, "allow_blank": True}}
+
+    def validate_currency(self, value):
+        try:
+            return validate_currency(value)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages)
 
     def validate_fiscal_year_start(self, value):
         if not 1 <= value <= 12:
