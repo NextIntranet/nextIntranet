@@ -31,8 +31,9 @@ if rendering fails.
 
 ## Rendering
 
-`POST /api/v1/print/render/` creates a `PrintRenderJob` for a queue (or a specific
-set of items) and dispatches it asynchronously via the background worker
+`POST /api/v1/print/render/` creates a `PrintRenderJob` for a queue, a specific
+set of items, or `targets` (`[{"type": "packet", "id": "…"}]`, signed-in users only;
+direct printing uses this and touches no queue) and dispatches it asynchronously via the background worker
 (django-q) — the request returns immediately with a `queued` job, so it's safe to
 call for large batches. The worker renders every item to a single PDF (via
 `fpdf2`) and attaches the result as a downloadable file once the job reaches

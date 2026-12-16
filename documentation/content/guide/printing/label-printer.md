@@ -70,10 +70,12 @@ At **Settings → Label templates**, make (or edit) a template for each label ty
 ## Printing
 
 - **One label:** on a packet, location or component, the printer button prints
-  straight away. The arrow next to it chooses the printer and the template.
+  straight away. The arrow next to it chooses the printer and the template. Direct
+  printing does not use a print queue and keeps no record of what was printed.
 - **Several labels:** add them to a print queue (**+** button), open
   **Print → Queue** and print the queue to the agent's printer. Only labels not printed
-  yet are sent; afterwards they are marked **Printed**.
+  yet are sent; afterwards they are marked **Printed**, so the queue doubles as a
+  record of printed labels.
 
 A queue can hold labels of different types; each gets the size of its own default
 template.
@@ -84,6 +86,4 @@ template.
   label, or the CUPS media size does not match. Check both.
 - **No printers in the list** — the agent is offline, `pycups` is missing, or the
   printer is not in CUPS.
-- **"A default print queue is required"** — direct printing needs at least one
-  print queue; create one at **Print → Queue**.
 - **"Print render timed out"** — the background worker is not running.

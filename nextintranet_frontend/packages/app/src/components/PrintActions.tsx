@@ -302,7 +302,6 @@ export function PrintActions({
     }
 
     setPrinting(true)
-    let itemId = ""
     try {
       const printOptions =
         agentConfig?.print?.options
@@ -333,22 +332,6 @@ export function PrintActions({
           toast.error("Select an item before printing.")
           return
         }
-        if (!defaultQueueId) {
-          toast.error("A default print queue is required for direct printing.")
-          return
-        }
-
-        const item = await apiFetch<{ id: string }>("/api/v1/print/item/add/", {
-          method: "POST",
-          body: JSON.stringify({
-            target_type: targetType,
-            target_id: targetId,
-            kind: "label",
-            print_list: defaultQueueId,
-          }),
-        })
-        itemId = item.id
-
         const renderPayload: Record<string, unknown> = { format: "single" }
         if (selectedTemplateId) {
           renderPayload.template_id = selectedTemplateId
@@ -356,7 +339,7 @@ export function PrintActions({
         const renderJob = await apiFetch<PrintRenderJob>("/api/v1/print/render/", {
           method: "POST",
           body: JSON.stringify({
-            print_item_ids: [itemId],
+            targets: [{ type: targetType, id: targetId }],
             payload: renderPayload,
           }),
         })
@@ -388,13 +371,6 @@ export function PrintActions({
       const message = error instanceof Error ? error.message : "Unknown error"
       toast.error(`Failed to print: ${message}`)
     } finally {
-      if (itemId) {
-        try {
-          await apiFetch(`/api/v1/print/item/${itemId}/`, { method: "DELETE" })
-        } catch {
-          // Keep silent; direct print cleanup is best-effort.
-        }
-      }
       setPrinting(false)
     }
   }
@@ -403,7 +379,7 @@ export function PrintActions({
   const triggerClassName = compact ? "h-7 w-7 px-0" : "h-8 w-8 px-0"
   const canPrint = isDocument
     ? Boolean(documentUrl && selectedPrinter && selectedAgentId)
-    : Boolean(targetId && selectedPrinter && selectedAgentId && defaultQueueId)
+    : Boolean(targetId && selectedPrinter && selectedAgentId)
   const canAddToDefault = isDocument
     ? Boolean(documentUrl && defaultQueueId)
     : Boolean(targetId && defaultQueueId)
