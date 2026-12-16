@@ -37,11 +37,11 @@ export const resolveFileUrl = (fileUrl: string) => {
   if (fileUrl.startsWith("http")) {
     return fileUrl
   }
-  const apiBaseUrl = getApiConfig().baseUrl
-  if (!apiBaseUrl) {
-    return fileUrl
-  }
-  const base = apiBaseUrl.endsWith("/") ? apiBaseUrl.slice(0, -1) : apiBaseUrl
+  // Always return an absolute URL: the HW agent fetches the file itself and
+  // cannot resolve paths like "/s3/..." (an empty or relative API base URL
+  // means the API runs on this page's origin).
+  const apiBaseUrl = getApiConfig().baseUrl || ""
+  const base = new URL(apiBaseUrl || "/", window.location.origin).href.replace(/\/$/, "")
   const suffix = fileUrl.startsWith("/") ? fileUrl : `/${fileUrl}`
   return `${base}${suffix}`
 }
