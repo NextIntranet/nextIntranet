@@ -272,3 +272,55 @@ class ItemListTests(TestCase):
         self.assertEqual(data['results'][0]['home_stock_quantity'], 42.0)
         patched = client.patch(f'/api/v1/store/purchase-request/{item.id}/', {'quantity': 2}, format='json').json()
         self.assertEqual(patched['home_stock_quantity'], 42.0)
+
+    def test_mcp_sees_shared_lists_and_the_token_owners_private_lists(self):
+        from types import SimpleNamespace
+
+        from nextintranet_backend.models.serviceToken import ServiceToken
+        from nextintranet_warehouse.mcp_tools import WarehouseReadToolset, WarehouseWriteToolset
+
+        def toolsets(user):
+            request = SimpleNamespace(auth=ServiceToken(scopes=['mcp:read', 'mcp:write'], created_by=user))
+            return WarehouseReadToolset(request=request), WarehouseWriteToolset(request=request)
+
+        alice_private = ItemList.objects.create(name='Alice/Secret', owner=self.alice)
+        shared = ItemList.objects.create(name='Team', owner=self.bob, visibility='shared')
+        secret_item = PurchaseRequest.objects.create(item_list=alice_private, component=self.component, quantity=1)
+
+        read, write = toolsets(self.alice)
+        names = {row['name'] for row in read.list_item_lists()}
+        self.assertTrue({'Alice/Secret', 'Team', 'Requests'} <= names)
+        self.assertEqual(read.get_purchase_request(str(secret_item.id))['list_name'], 'Alice/Secret')
+        rows = read.list_purchase_requests(list_id=str(alice_private.id))
+        self.assertEqual([row['id'] for row in rows], [str(secret_item.id)])
+
+        # Adding to a private list merges like the UI and logs the history.
+        added = write.create_purchase_request(quantity=2, component_id=str(self.component.id), list_id=str(alice_private.id))
+        self.assertEqual(added['id'], str(secret_item.id))
+        self.assertEqual(added['quantity'], 3)
+        default = write.create_purchase_request(item_name='Kapton tape', list_id='default')
+        self.assertEqual(default['list_name'], 'My list')
+        updated = write.update_purchase_request(str(secret_item.id), quantity=5, description='for Rev B')
+        self.assertEqual(updated['quantity'], 5)
+        events = [h['event'] for h in PurchaseRequest.objects.get(id=secret_item.id).metadata['history']]
+        self.assertEqual(events[-2:], ['quantity', 'edited'])
+        # Without list_id the request still goes into the shared inbox.
+        inbox = write.create_purchase_request(item_name='Solder')
+        self.assertEqual(inbox['list_name'], 'Requests')
+
+        # Bob's token sees the shared lists only, not Alice's private one.
+        bob_read, bob_write = toolsets(self.bob)
+        bob_names = {row['name'] for row in bob_read.list_item_lists()}
+        self.assertIn('Team', bob_names)
+        self.assertNotIn('Alice/Secret', bob_names)
+        with self.assertRaises(PurchaseRequest.DoesNotExist):
+            bob_read.get_purchase_request(str(secret_item.id))
+        with self.assertRaises(PurchaseRequest.DoesNotExist):
+            bob_write.delete_purchase_request(str(secret_item.id))
+        with self.assertRaises(ValueError):
+            bob_write.create_purchase_request(item_name='x', list_id=str(alice_private.id))
+        self.assertEqual(bob_write.create_purchase_request(item_name='Flux', list_id=str(shared.id))['list_name'], 'Team')
+
+        # A token without an owner sees the shared lists only.
+        anon_read, _ = toolsets(None)
+        self.assertNotIn('Alice/Secret', {row['name'] for row in anon_read.list_item_lists()})

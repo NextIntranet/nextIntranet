@@ -69,6 +69,13 @@ scanned component (or the component of a scanned packet) with quantity 1, **Scan
 first unticked item of that component. It works with the scanners and the camera set up for the
 whole intranet.
 
+## Over MCP
+
+An MCP token belongs to the user who generated it. Through it an AI assistant sees the shared lists
+and that user's private lists, never other people's private lists: `list_item_lists` lists them,
+`list_purchase_requests` with `list_id` reads one, and `create_purchase_request` with `list_id`
+adds to one (`default` is your default list). A token without a user sees shared lists only.
+
 ## Related topics
 
 - [Purchases](purchases.md)

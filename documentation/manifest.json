@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-20T16:38:02.573Z",
+  "generatedAt": "2026-12-20T16:45:58.229Z",
   "pages": [
     {
       "path": "",
@@ -1260,6 +1260,11 @@
           "level": 2,
           "text": "Scanning",
           "id": "scanning"
+        },
+        {
+          "level": 2,
+          "text": "Over MCP",
+          "id": "over-mcp"
         },
         {
           "level": 2,

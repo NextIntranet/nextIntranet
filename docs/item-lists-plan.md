@@ -91,4 +91,6 @@ unticked item of the scanned component).
    page is gone: `/store/purchase-requests` redirects to the Requests list (`/store/list/requests`, alias also in the
    API), `/store/purchase-requests/<id>` to its item (`?item=` opens the detail); folders are dropped. Still to do:
    add-to-list in component rows (catalog, BOM), drag-and-drop between lists.
-3. Rename `PurchaseRequest` → `ListItem`, MCP tools for lists, per-user sharing, generic links (BOM lines, productions).
+   MCP: a token sees shared lists plus the private lists of its owner (`ServiceToken.created_by`);
+   `list_item_lists`, `list_id` on `list_purchase_requests` / `create_purchase_request`. *(done)*
+3. Rename `PurchaseRequest` → `ListItem`, more MCP tools for lists (create, move, states), per-user sharing, generic links (BOM lines, productions).

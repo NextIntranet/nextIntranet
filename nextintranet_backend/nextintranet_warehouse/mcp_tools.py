@@ -25,6 +25,8 @@ from nextintranet_warehouse.models.purchase import (
 )
 from nextintranet_warehouse.models.transfer import TransferRequest, TransferStatus
 from nextintranet_warehouse.models.warehouse import Warehouse
+from nextintranet_warehouse.models.lists import ItemList, ListVisibility, default_list_for, requests_list
+from nextintranet_warehouse.services import lists as list_service
 from nextintranet_warehouse.services import purchase as purchase_service
 from nextintranet_warehouse.services.activity import log_reservation, reservation_snapshot
 from nextintranet_warehouse.services.availability import component_totals
@@ -251,6 +253,43 @@ def _mcp_actor_user(request):
     if token and token.created_by and token.created_by.is_active:
         return token.created_by
     return None
+
+
+def _mcp_visible_lists(request):
+    """Item lists the token may see: shared ones plus the private lists of the token's owner."""
+    user = _mcp_actor_user(request)
+    if user is not None:
+        return ItemList.objects.visible_to(user)
+    return ItemList.objects.filter(visibility=ListVisibility.SHARED)
+
+
+def _mcp_list_items(request):
+    return PurchaseRequest.objects.select_related("component", "requested_by", "item_list").filter(
+        item_list__in=_mcp_visible_lists(request)
+    )
+
+
+def _mcp_resolve_list(request, list_id: str) -> ItemList:
+    """A visible list by UUID, or the aliases "requests" (shared inbox) and "default" (the owner's default list)."""
+    key = (list_id or "").strip()
+    if key == "requests":
+        return requests_list()
+    if key == "default":
+        user = _mcp_actor_user(request)
+        if user is None:
+            raise ValueError("The default list needs a service token linked to a user.")
+        return default_list_for(user)
+    try:
+        return _mcp_visible_lists(request).get(id=key)
+    except (ItemList.DoesNotExist, DjangoValidationError):
+        raise ValueError("Item list not found.")
+
+
+def _mcp_editable_item(request, request_id: str) -> PurchaseRequest:
+    obj = _mcp_list_items(request).get(id=request_id)
+    if obj.item_list.archived_at is not None:
+        raise PermissionDenied("The item's list is archived.")
+    return obj
 
 
 def _resolve_purchase(purchase_id: str) -> Purchase:
@@ -916,28 +955,67 @@ class WarehouseReadToolset(MCPToolset):
 
     # --- Purchases ---------------------------------------------------------- #
 
+    def list_item_lists(self, query: str = "", include_archived: bool = False) -> list[dict]:
+        """List item lists: shared lists and the private lists of the token's owner.
+
+        A list holds components or free-text items; the shared list "Requests" collects purchase
+        requests. Names are "/" paths shown as folders.
+
+        Args:
+            query: Optional case-insensitive filter on the list name.
+            include_archived: Also return archived lists.
+        """
+        _require_read(self.request)
+        user = _mcp_actor_user(self.request)
+        default_id = None
+        if user is not None:
+            default_id = getattr(getattr(user, "default_item_list", None), "item_list_id", None)
+        qs = _mcp_visible_lists(self.request).select_related("owner").order_by("name")
+        if not include_archived:
+            qs = qs.active()
+        if query.strip():
+            qs = qs.filter(name__icontains=query.strip())
+        return [
+            {
+                "id": str(item_list.id),
+                "name": item_list.name,
+                "description": item_list.description,
+                "visibility": item_list.visibility,
+                "owner": item_list.owner.username if item_list.owner else None,
+                "system_key": item_list.system_key or None,
+                "counts_as_demand": item_list.counts_as_demand,
+                "states": item_list.states,
+                "is_default": item_list.id == default_id,
+                "archived": item_list.archived_at is not None,
+                "item_count": item_list.items.count(),
+            }
+            for item_list in qs
+        ]
+
     def list_purchase_requests(
         self,
         assigned: bool | None = None,
         component_id: str = "",
         purchase_id: str = "",
+        list_id: str = "",
         limit: int = 100,
     ) -> list[dict]:
-        """List purchase requests (wishes to buy something, later grouped into a purchase).
+        """List items of item lists; by default the purchase requests (items of lists that count as demand).
 
         Args:
             assigned: True for requests already attached to a purchase, False for open ones.
             component_id: Filter by component UUID.
             purchase_id: Filter by purchase UUID.
+            list_id: Items of one list (UUID from list_item_lists, or "requests" / "default").
             limit: Maximum number of results (default 100, max 500).
         """
         _require_read(self.request)
 
-        # Shared lists only: private item lists are not exposed over MCP.
-        qs = PurchaseRequest.objects.select_related("component", "requested_by", "item_list").filter(
-            item_list__visibility="shared"
-        )
-        if not purchase_id:
+        # Shared lists and the token owner's private lists.
+        qs = _mcp_list_items(self.request)
+        if list_id:
+            qs = qs.filter(item_list=_mcp_resolve_list(self.request, list_id))
+        elif not purchase_id:
             qs = qs.filter(item_list__counts_as_demand=True)
         if assigned is True:
             qs = qs.filter(purchase__isnull=False)
@@ -958,9 +1036,7 @@ class WarehouseReadToolset(MCPToolset):
             request_id: UUID of the purchase request.
         """
         _require_read(self.request)
-        obj = PurchaseRequest.objects.select_related("component", "requested_by", "item_list").get(
-            id=request_id, item_list__visibility="shared"
-        )
+        obj = _mcp_list_items(self.request).get(id=request_id)
         return MCPPurchaseRequestSerializer(obj).data
 
     def list_purchases(
@@ -2223,8 +2299,9 @@ class WarehouseWriteToolset(MCPToolset):
         item_name: str = "",
         description: str = "",
         target_location_id: str = "",
+        list_id: str = "",
     ) -> dict:
-        """File a purchase request (a wish to buy something), optionally for a known component.
+        """File a purchase request (a wish to buy something), or add an item to an item list.
 
         Args:
             quantity: Requested quantity (default 1).
@@ -2233,6 +2310,9 @@ class WarehouseWriteToolset(MCPToolset):
             description: Optional note.
             target_location_id: Optional warehouse or storage position (location UUID) the parts
                 should end up in.
+            list_id: Item list to add to (UUID from list_item_lists, or "default" for the token
+                owner's default list). Empty files the request into the shared list "Requests".
+                An open item of the same component in that list gets the quantity added.
         """
         _require_write(self.request)
 
@@ -2244,6 +2324,26 @@ class WarehouseWriteToolset(MCPToolset):
         if not component and not name:
             raise ValueError("Provide component_id or item_name.")
 
+        if list_id:
+            actor = _mcp_actor_user(self.request)
+            item_list = _mcp_resolve_list(self.request, list_id)
+            if item_list.archived_at is not None:
+                raise ValueError("The list is archived.")
+            if item_list.visibility != ListVisibility.SHARED and (actor is None or item_list.owner_id != actor.id):
+                raise PermissionDenied("You cannot add items to this list.")
+            obj = list_service.add_item(
+                item_list,
+                actor,
+                component=component,
+                item_name=name or None,
+                quantity=quantity,
+                description=description,
+            )
+            if target_location_id:
+                obj.target_location = _purchase_target_location(target_location_id)
+                obj.save(update_fields=["target_location"])
+            return MCPPurchaseRequestSerializer(obj).data
+
         obj = PurchaseRequest.objects.create(
             quantity=quantity,
             component=component,
@@ -2252,6 +2352,8 @@ class WarehouseWriteToolset(MCPToolset):
             requested_by=_mcp_actor_user(self.request),
             target_location=_purchase_target_location(target_location_id),
         )
+        list_service.log(obj, "created", obj.requested_by, list=list_service._list_ref(obj.item_list), via="mcp")
+        obj.save(update_fields=["metadata"])
         return MCPPurchaseRequestSerializer(obj).data
 
     def update_purchase_request(
@@ -2273,12 +2375,15 @@ class WarehouseWriteToolset(MCPToolset):
         """
         _require_write(self.request)
 
-        obj = PurchaseRequest.objects.get(id=request_id, item_list__visibility="shared")
+        obj = _mcp_editable_item(self.request, request_id)
         update_fields = []
 
+        actor = _mcp_actor_user(self.request)
         if quantity:
             if quantity <= 0:
                 raise ValueError("quantity must be greater than zero.")
+            if quantity != obj.quantity:
+                list_service.log(obj, "quantity", actor, **{"from": obj.quantity, "to": quantity})
             obj.quantity = quantity
             update_fields.append("quantity")
         if item_name:
@@ -2292,7 +2397,10 @@ class WarehouseWriteToolset(MCPToolset):
             update_fields.append("component")
 
         if update_fields:
-            obj.save(update_fields=update_fields)
+            edited = [field for field in update_fields if field != "quantity"]
+            if edited:
+                list_service.log(obj, "edited", actor, fields=edited, via="mcp")
+            obj.save(update_fields=update_fields + ["metadata", "updated_at"])
 
         return MCPPurchaseRequestSerializer(obj).data
 
@@ -2304,7 +2412,7 @@ class WarehouseWriteToolset(MCPToolset):
         """
         _require_write(self.request)
 
-        obj = PurchaseRequest.objects.get(id=request_id, item_list__visibility="shared")
+        obj = _mcp_editable_item(self.request, request_id)
         payload = MCPPurchaseRequestSerializer(obj).data
         obj.delete()
         return {"deleted": True, "purchase_request": payload}
@@ -2319,7 +2427,10 @@ class WarehouseWriteToolset(MCPToolset):
         _require_write(self.request)
 
         purchase = _resolve_purchase(purchase_id)
-        assigned = purchase_service.assign_requests_to_purchase(purchase, request_ids, getattr(self.request, 'user', None))
+        visible_ids = [
+            str(pk) for pk in _mcp_list_items(self.request).filter(id__in=request_ids).values_list("id", flat=True)
+        ]
+        assigned = purchase_service.assign_requests_to_purchase(purchase, visible_ids, _mcp_actor_user(self.request))
         return {"success": True, "purchase_id": str(purchase.id), "assigned": assigned}
 
     # --- Purchases ---------------------------------------------------------- #

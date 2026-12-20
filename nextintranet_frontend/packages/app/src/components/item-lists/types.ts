@@ -156,6 +156,8 @@ export const historyLabel = (entry: HistoryEntry): string => {
       return entry.folder ? `Moved from the request folder ${entry.folder}` : "Moved from the former request page"
     case "duplicated":
       return `Copied from ${ref(entry.from_list)}`
+    case "edited":
+      return `Edited ${Array.isArray(entry.fields) ? (entry.fields as string[]).join(", ").replace("item_name", "name").replace("description", "note") : ""}`.trim()
     default:
       return entry.event
   }
