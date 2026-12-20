@@ -476,6 +476,26 @@ class PurchaseRequest(models.Model):
         help_text=_('Where the request came from, e.g. {"type": "production", "bom_id": "...", "line_id": "..."}.'),
     )
 
+    # A request is an item of an item list (docs/item-lists-plan.md).
+    item_list = models.ForeignKey(
+        'ItemList',
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='items',
+        verbose_name=_('List'),
+    )
+    state = models.CharField(max_length=50, blank=True, verbose_name=_('State'))
+    checked = models.BooleanField(default=False, verbose_name=_('Checked'))
+    position = models.PositiveIntegerField(default=0, verbose_name=_('Position'))
+    updated_at = models.DateTimeField(auto_now=True, null=True)
+    metadata = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name=_('Metadata'),
+        help_text=_('Machine data and "history": [{"at", "by", "event", ...}].'),
+    )
+
     class Meta:
         verbose_name = ("Purchase request")
         verbose_name_plural = ("Purchase requests")
@@ -484,3 +504,12 @@ class PurchaseRequest(models.Model):
     def __str__(self):
         item = self.component.name if self.component else (self.item_name or "Unknown item")
         return f"Purchase request for {item} (qty {self.quantity})"
+
+    def save(self, *args, **kwargs):
+        # Every creator that does not name a list (production, MCP, old API) lands in the inbox.
+        if self.item_list_id is None:
+            from .lists import requests_list
+            self.item_list = requests_list()
+            if not self.state:
+                self.state = self.item_list.initial_state()
+        super().save(*args, **kwargs)

@@ -933,7 +933,12 @@ class WarehouseReadToolset(MCPToolset):
         """
         _require_read(self.request)
 
-        qs = PurchaseRequest.objects.select_related("component", "requested_by").all()
+        # Shared lists only: private item lists are not exposed over MCP.
+        qs = PurchaseRequest.objects.select_related("component", "requested_by", "item_list").filter(
+            item_list__visibility="shared"
+        )
+        if not purchase_id:
+            qs = qs.filter(item_list__counts_as_demand=True)
         if assigned is True:
             qs = qs.filter(purchase__isnull=False)
         elif assigned is False:
@@ -953,7 +958,9 @@ class WarehouseReadToolset(MCPToolset):
             request_id: UUID of the purchase request.
         """
         _require_read(self.request)
-        obj = PurchaseRequest.objects.select_related("component", "requested_by").get(id=request_id)
+        obj = PurchaseRequest.objects.select_related("component", "requested_by", "item_list").get(
+            id=request_id, item_list__visibility="shared"
+        )
         return MCPPurchaseRequestSerializer(obj).data
 
     def list_purchases(
@@ -2266,7 +2273,7 @@ class WarehouseWriteToolset(MCPToolset):
         """
         _require_write(self.request)
 
-        obj = PurchaseRequest.objects.get(id=request_id)
+        obj = PurchaseRequest.objects.get(id=request_id, item_list__visibility="shared")
         update_fields = []
 
         if quantity:
@@ -2297,7 +2304,7 @@ class WarehouseWriteToolset(MCPToolset):
         """
         _require_write(self.request)
 
-        obj = PurchaseRequest.objects.get(id=request_id)
+        obj = PurchaseRequest.objects.get(id=request_id, item_list__visibility="shared")
         payload = MCPPurchaseRequestSerializer(obj).data
         obj.delete()
         return {"deleted": True, "purchase_request": payload}
@@ -2312,7 +2319,7 @@ class WarehouseWriteToolset(MCPToolset):
         _require_write(self.request)
 
         purchase = _resolve_purchase(purchase_id)
-        assigned = purchase_service.assign_requests_to_purchase(purchase, request_ids)
+        assigned = purchase_service.assign_requests_to_purchase(purchase, request_ids, getattr(self.request, 'user', None))
         return {"success": True, "purchase_id": str(purchase.id), "assigned": assigned}
 
     # --- Purchases ---------------------------------------------------------- #

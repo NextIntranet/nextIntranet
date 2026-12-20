@@ -42,6 +42,7 @@ from .views.stocktaking_report import StocktakingReportView
 from .views.stockOperation import StockOperationRouter
 from .views.transfers import TransferRequestDetailAPIView, TransferRequestListAPIView
 from .views.purchase_requests import PurchaseRequestListAPIView, PurchaseRequestDetailAPIView, PurchaseRequestFolderRouter
+from .views.item_lists import ItemListRouter
 from .views.purchases import (
     PurchaseDetailAPIView,
     PurchaseExportCSVAPIView,
@@ -118,6 +119,7 @@ urlpatterns = [
     path('purchase-requests/', PurchaseRequestListAPIView.as_view(), name='api_warehouse_purchase_requests'),
     path('purchase-request/<uuid:pk>/', PurchaseRequestDetailAPIView.as_view(), name='api_warehouse_purchase_request_detail'),
     path('purchase-request-folder/', include(PurchaseRequestFolderRouter.urls), name='api_warehouse_purchase_request_folders'),
+    path('list/', include(ItemListRouter.urls), name='api_warehouse_item_lists'),
     path('purchases/', PurchaseListAPIView.as_view(), name='api_warehouse_purchases'),
     path('purchase/<uuid:pk>/', PurchaseDetailAPIView.as_view(), name='api_warehouse_purchase_detail'),
     path('purchase/<uuid:pk>/receive/', PurchaseReceiveAPIView.as_view(), name='api_warehouse_purchase_receive'),

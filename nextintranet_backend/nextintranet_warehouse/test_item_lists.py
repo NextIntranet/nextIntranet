@@ -1,0 +1,179 @@
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from rest_framework.test import APIClient
+from rest_framework_simplejwt.tokens import RefreshToken
+
+from nextintranet_backend.models.userAccessPermission import UserAccessPermission
+from nextintranet_warehouse.models.component import Component, Supplier
+from nextintranet_warehouse.models.lists import ItemList, UserDefaultList, requests_list
+from nextintranet_warehouse.models.purchase import Purchase, PurchaseRequest
+from nextintranet_warehouse.services import purchase as purchase_service
+
+STATES = [
+    {'key': 'todo', 'label': 'To do'},
+    {'key': 'done', 'label': 'Done', 'done': True},
+]
+
+
+class ItemListTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        users = get_user_model().objects
+        cls.alice = users.create_user(username='alice', email='a@example.com', password='x')
+        cls.bob = users.create_user(username='bob', email='b@example.com', password='x')
+        for user in (cls.alice, cls.bob):
+            UserAccessPermission.objects.create(user=user, area='warehouse', level='write')
+        cls.component = Component.objects.create(name='R 10k')
+
+    def client_for(self, user):
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f'Bearer {RefreshToken.for_user(user).access_token}')
+        return client
+
+    def test_request_without_list_goes_to_requests_inbox(self):
+        item = PurchaseRequest.objects.create(component=self.component, quantity=2)
+        self.assertEqual(item.item_list, requests_list())
+        self.assertEqual(item.state, 'requested')
+        self.assertTrue(item.item_list.counts_as_demand)
+
+    def test_default_list_is_created_and_add_merges(self):
+        client = self.client_for(self.alice)
+        default = client.get('/api/v1/store/list/default/').json()
+        self.assertEqual(default['name'], 'My list')
+        self.assertEqual(default['visibility'], 'private')
+        self.assertTrue(default['is_default'])
+
+        first = client.post('/api/v1/store/list/default/add/', {'component_id': str(self.component.id), 'quantity': 3}, format='json')
+        self.assertEqual(first.status_code, 201, first.content)
+        second = client.post('/api/v1/store/list/default/add/', {'component_id': str(self.component.id), 'quantity': 2}, format='json')
+        self.assertEqual(first.json()['item']['id'], second.json()['item']['id'])
+        self.assertEqual(second.json()['item']['quantity'], 5)
+        events = [h['event'] for h in second.json()['item']['metadata']['history']]
+        self.assertEqual(events, ['created', 'quantity'])
+
+        # Free-text item without a component.
+        free = client.post('/api/v1/store/list/default/add/', {'item_name': 'Kapton tape'}, format='json')
+        self.assertEqual(free.status_code, 201, free.content)
+
+    def test_private_list_is_hidden_from_others(self):
+        private = ItemList.objects.create(name='Alice/Secret', owner=self.alice)
+        PurchaseRequest.objects.create(item_list=private, component=self.component)
+        bob = self.client_for(self.bob)
+        names = [row['name'] for row in bob.get('/api/v1/store/list/').json()]
+        self.assertNotIn('Alice/Secret', names)
+        self.assertEqual(bob.get(f'/api/v1/store/list/{private.id}/').status_code, 404)
+        items = bob.get(f'/api/v1/store/purchase-requests/?list={private.id}').json()['results']
+        self.assertEqual(items, [])
+        add = bob.post(f'/api/v1/store/list/{private.id}/add/', {'item_name': 'x'}, format='json')
+        self.assertEqual(add.status_code, 404)
+
+    def test_shared_list_items_editable_but_list_managed_by_owner(self):
+        shared = ItemList.objects.create(name='SpaceDOS/Purchase', owner=self.alice, visibility='shared', states=STATES)
+        bob = self.client_for(self.bob)
+        add = bob.post(f'/api/v1/store/list/{shared.id}/add/', {'component_id': str(self.component.id)}, format='json')
+        self.assertEqual(add.status_code, 201)
+        self.assertEqual(add.json()['item']['state'], 'todo')
+        rename = bob.patch(f'/api/v1/store/list/{shared.id}/', {'name': 'Hijacked'}, format='json')
+        self.assertEqual(rename.status_code, 403)
+        alice = self.client_for(self.alice)
+        rename = alice.patch(f'/api/v1/store/list/{shared.id}/', {'name': ' SpaceDOS / Purchase B '}, format='json')
+        self.assertEqual(rename.json()['name'], 'SpaceDOS/Purchase B')
+
+    def test_state_validation_and_move_resets_state(self):
+        source = ItemList.objects.create(name='A', owner=self.alice, states=STATES)
+        target = ItemList.objects.create(name='B', owner=self.alice)  # no states
+        client = self.client_for(self.alice)
+        item = client.post(f'/api/v1/store/list/{source.id}/add/', {'component_id': str(self.component.id)}, format='json').json()['item']
+
+        bad = client.patch(f"/api/v1/store/purchase-request/{item['id']}/", {'state': 'nope'}, format='json')
+        self.assertEqual(bad.status_code, 400)
+        ok = client.patch(f"/api/v1/store/purchase-request/{item['id']}/", {'state': 'done', 'checked': True}, format='json')
+        self.assertEqual(ok.json()['state'], 'done')
+
+        moved = client.post('/api/v1/store/list/move-items/', {'item_ids': [item['id']], 'target_list': str(target.id)}, format='json')
+        self.assertEqual(moved.json()['moved'], 1)
+        row = PurchaseRequest.objects.get(id=item['id'])
+        self.assertEqual(row.item_list, target)
+        self.assertEqual(row.state, '')
+        events = [h['event'] for h in row.metadata['history']]
+        self.assertEqual(events, ['created', 'checked', 'state', 'moved'])
+
+    def test_history_cannot_be_overwritten(self):
+        item_list = ItemList.objects.create(name='A', owner=self.alice)
+        client = self.client_for(self.alice)
+        item = client.post(f'/api/v1/store/list/{item_list.id}/add/', {'item_name': 'x'}, format='json').json()['item']
+        resp = client.patch(
+            f"/api/v1/store/purchase-request/{item['id']}/",
+            {'metadata': {'history': [], 'vendor_ref': 'abc'}},
+            format='json',
+        )
+        self.assertEqual(resp.json()['metadata']['vendor_ref'], 'abc')
+        self.assertEqual(len(resp.json()['metadata']['history']), 1)
+
+    def test_only_demand_lists_count_as_requested(self):
+        PurchaseRequest.objects.create(component=self.component, quantity=4)  # Requests inbox
+        scratch = ItemList.objects.create(name='Working BOM', owner=self.alice, visibility='shared')
+        PurchaseRequest.objects.create(item_list=scratch, component=self.component, quantity=100)
+        client = self.client_for(self.alice)
+        rows = client.get('/api/v1/store/purchase-requests/').json()['results']
+        self.assertEqual([r['quantity'] for r in rows], [4])
+        detail = client.get(f'/api/v1/store/component/{self.component.id}/')
+        self.assertEqual(detail.status_code, 200, detail.content)
+        self.assertEqual(detail.json()['inventory_summary']['purchase_requested_quantity'], 4.0)
+
+    def test_duplicate_copies_items_without_purchase(self):
+        supplier = Supplier.objects.create(name='Mouser')
+        purchase = Purchase.objects.create(supplier=supplier)
+        source = ItemList.objects.create(name='Batch 1', owner=self.alice, visibility='shared', states=STATES)
+        item = PurchaseRequest.objects.create(item_list=source, component=self.component, quantity=7, state='done')
+        purchase_service.assign_requests_to_purchase(purchase, [item.id], self.alice)
+        item.refresh_from_db()
+        self.assertEqual(item.metadata['history'][-1]['event'], 'purchase')
+
+        client = self.client_for(self.bob)
+        copy = client.post(f'/api/v1/store/list/{source.id}/duplicate/', {'name': 'Batch 2'}, format='json')
+        self.assertEqual(copy.status_code, 201, copy.content)
+        data = copy.json()
+        self.assertEqual(data['visibility'], 'private')
+        self.assertEqual(data['item_count'], 1)
+        new_item = PurchaseRequest.objects.get(item_list_id=data['id'])
+        self.assertIsNone(new_item.purchase)
+        self.assertEqual(new_item.state, 'todo')
+        self.assertEqual(new_item.quantity, 7)
+
+        # List view shows purchased items with the purchase status.
+        rows = client.get(f'/api/v1/store/purchase-requests/?list={source.id}').json()['results']
+        self.assertEqual(rows[0]['purchase_status'], 'draft')
+
+    def test_set_default_and_rename_prefix(self):
+        a = ItemList.objects.create(name='SpaceDOS/Purchase', owner=self.alice)
+        b = ItemList.objects.create(name='SpaceDOS/BOM/Rev A', owner=self.alice)
+        other = ItemList.objects.create(name='SpaceDOSX', owner=self.alice)
+        foreign = ItemList.objects.create(name='SpaceDOS/Bob', owner=self.bob, visibility='shared')
+        client = self.client_for(self.alice)
+        client.post(f'/api/v1/store/list/{a.id}/set-default/')
+        self.assertEqual(UserDefaultList.objects.get(user=self.alice).item_list, a)
+        resp = client.post('/api/v1/store/list/rename-prefix/', {'old': 'SpaceDOS', 'new': 'Space DOS'}, format='json')
+        self.assertEqual(resp.json()['renamed'], 2)
+        names = set(ItemList.objects.values_list('name', flat=True))
+        self.assertTrue({'Space DOS/Purchase', 'Space DOS/BOM/Rev A', 'SpaceDOSX', 'SpaceDOS/Bob'} <= names)
+
+    def test_system_list_cannot_be_deleted_or_archived(self):
+        inbox = requests_list()
+        admin = get_user_model().objects.create_user(username='boss', email='c@example.com', password='x')
+        UserAccessPermission.objects.create(user=admin, area='warehouse', level='admin')
+        client = self.client_for(admin)
+        self.assertEqual(client.delete(f'/api/v1/store/list/{inbox.id}/').status_code, 403)
+        self.assertEqual(client.patch(f'/api/v1/store/list/{inbox.id}/', {'archived': True}, format='json').status_code, 400)
+        self.assertEqual(self.client_for(self.bob).patch(f'/api/v1/store/list/{inbox.id}/', {'name': 'x'}, format='json').status_code, 403)
+
+    def test_removing_a_state_resets_items(self):
+        item_list = ItemList.objects.create(name='A', owner=self.alice, states=STATES, default_state='todo')
+        item = PurchaseRequest.objects.create(item_list=item_list, component=self.component, state='done')
+        client = self.client_for(self.alice)
+        resp = client.patch(f'/api/v1/store/list/{item_list.id}/', {'states': [{'key': 'todo', 'label': 'To do'}]}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.content)
+        item.refresh_from_db()
+        self.assertEqual(item.state, 'todo')
+        bad = client.patch(f'/api/v1/store/list/{item_list.id}/', {'default_state': 'gone'}, format='json')
+        self.assertEqual(bad.status_code, 400)

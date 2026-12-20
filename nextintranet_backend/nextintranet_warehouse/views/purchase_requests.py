@@ -1,4 +1,5 @@
 from django.db.models import Q
+from rest_framework.exceptions import PermissionDenied
 from rest_framework import generics, serializers, viewsets
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
@@ -6,7 +7,9 @@ from rest_framework.permissions import IsAuthenticated
 from nextintranet_backend.permissions import AreaAccessPermission
 from nextintranet_backend.routers import NoFormatSuffixRouter as DefaultRouter
 from nextintranet_warehouse.models.component import Component, SupplierRelation
+from nextintranet_warehouse.models.lists import ItemList
 from nextintranet_warehouse.models.purchase import Purchase, PurchaseRequest, PurchaseRequestFolder
+from nextintranet_warehouse.services import lists as list_service
 from nextintranet_warehouse.models.warehouse import Warehouse
 
 
@@ -67,6 +70,15 @@ class PurchaseRequestSerializer(serializers.ModelSerializer):
     )
     target_location_name = serializers.SerializerMethodField()
     source = serializers.JSONField(read_only=True)
+    list_id = serializers.PrimaryKeyRelatedField(
+        source='item_list',
+        queryset=ItemList.objects.all(),
+        required=False,
+    )
+    list_name = serializers.CharField(source='item_list.name', read_only=True)
+    metadata = serializers.JSONField(required=False)
+    purchase_status = serializers.CharField(source='purchase.status', read_only=True, default=None)
+    requested_by_id = serializers.IntegerField(read_only=True)
     suppliers = serializers.SerializerMethodField()
     mfpn = serializers.SerializerMethodField()
     matching_supplier_relation_id = serializers.SerializerMethodField()
@@ -86,10 +98,20 @@ class PurchaseRequestSerializer(serializers.ModelSerializer):
             'target_location',
             'target_location_name',
             'source',
+            'list_id',
+            'list_name',
+            'state',
+            'checked',
+            'position',
+            'metadata',
+            'purchase_status',
+            'requested_by_id',
+            'updated_at',
             'suppliers',
             'mfpn',
             'matching_supplier_relation_id',
             'created_at',
+            'updated_at',
         ]
         read_only_fields = [
             'id',
@@ -146,11 +168,74 @@ class PurchaseRequestSerializer(serializers.ModelSerializer):
         full_name = obj.requested_by.get_full_name()
         return full_name or obj.requested_by.username
 
-    def create(self, validated_data):
+    def _user(self):
         request = self.context.get('request')
-        if request and request.user and request.user.is_authenticated:
-            validated_data['requested_by'] = request.user
-        return super().create(validated_data)
+        user = getattr(request, 'user', None)
+        return user if user is not None and user.is_authenticated else None
+
+    def validate_list_id(self, value):
+        user = self._user()
+        if value is not None and user is not None and not value.can_edit_items(user):
+            raise serializers.ValidationError('You cannot add items to this list.')
+        return value
+
+    def validate_metadata(self, value):
+        if not isinstance(value, dict):
+            raise serializers.ValidationError('Metadata must be an object.')
+        return value
+
+    def validate(self, attrs):
+        item_list = attrs.get('item_list') or (self.instance.item_list if self.instance else None)
+        state = attrs.get('state')
+        if state and item_list is not None and state not in item_list.state_keys:
+            raise serializers.ValidationError({'state': f'"{state}" is not a state of list "{item_list.name}".'})
+        return attrs
+
+    def create(self, validated_data):
+        user = self._user()
+        if user:
+            validated_data['requested_by'] = user
+        item_list = validated_data.get('item_list')
+        metadata = dict(validated_data.pop('metadata', None) or {})
+        metadata.pop('history', None)
+        instance = PurchaseRequest(**validated_data)
+        instance.metadata = metadata
+        if item_list is not None:
+            if not instance.state:
+                instance.state = item_list.initial_state()
+            instance.position = list_service.next_position(item_list)
+        instance.save()  # assigns the Requests list when none was given
+        list_service.log(instance, 'created', user, list={'id': str(instance.item_list_id), 'name': instance.item_list.name})
+        instance.save(update_fields=['metadata', 'updated_at'])
+        return instance
+
+    def update(self, instance, validated_data):
+        user = self._user()
+        if instance.item_list is not None and user is not None and not instance.item_list.can_edit_items(user):
+            raise PermissionDenied('You cannot change items of this list.')
+        target = validated_data.pop('item_list', None)
+        state = validated_data.pop('state', None)
+        if 'metadata' in validated_data:
+            # Machine data can be set, the history is kept by the server.
+            metadata = dict(validated_data.pop('metadata') or {})
+            metadata['history'] = (instance.metadata or {}).get('history', [])
+            instance.metadata = metadata
+        if 'checked' in validated_data and validated_data['checked'] != instance.checked:
+            list_service.log(instance, 'checked', user, checked=validated_data['checked'])
+        if 'quantity' in validated_data and validated_data['quantity'] != instance.quantity:
+            list_service.log(instance, 'quantity', user, **{'from': instance.quantity, 'to': validated_data['quantity']})
+        for field, value in validated_data.items():
+            setattr(instance, field, value)
+        if target is not None and target.id != instance.item_list_id:
+            list_service.move_items([instance], target, user)  # saves, state = target's initial
+            if state is not None:
+                list_service.set_state(instance, state, user)
+                instance.save()
+            return instance
+        if state is not None:
+            list_service.set_state(instance, state, user)
+        instance.save()
+        return instance
 
 
 class PurchaseRequestPagination(PageNumberPagination):
@@ -167,7 +252,7 @@ class PurchaseRequestListAPIView(generics.ListCreateAPIView):
     required_level = 'read'
 
     def get_queryset(self):
-        queryset = PurchaseRequest.objects.select_related('component', 'requested_by', 'purchase', 'folder', 'target_location')\
+        queryset = PurchaseRequest.objects.select_related('component', 'requested_by', 'purchase', 'folder', 'target_location', 'item_list')\
             .prefetch_related('component__suppliers__supplier', 'component__parameters__parameter_type')
         search = self.request.query_params.get('search')
         supplier = self.request.query_params.get('supplier')
@@ -175,6 +260,23 @@ class PurchaseRequestListAPIView(generics.ListCreateAPIView):
         assigned = self.request.query_params.get('assigned')
         target_location = self.request.query_params.get('target_location')
         bom_id = self.request.query_params.get('bom_id')
+        item_list = self.request.query_params.get('list')
+        state = self.request.query_params.get('state')
+        checked = self.request.query_params.get('checked')
+
+        queryset = queryset.filter(item_list__in=ItemList.objects.visible_to(self.request.user))
+        if item_list:
+            # A list view shows all its items, the purchased ones too, unless `assigned` says otherwise.
+            queryset = queryset.filter(item_list_id=item_list)
+            if assigned is None:
+                assigned = 'all'
+        else:
+            queryset = queryset.filter(item_list__counts_as_demand=True)
+
+        if state:
+            queryset = queryset.filter(state=state)
+        if checked is not None and checked != '':
+            queryset = queryset.filter(checked=checked.lower() in ('1', 'true'))
 
         if assigned is None or assigned.lower() in ('0', 'false', ''):
             queryset = queryset.filter(purchase__isnull=True)
@@ -184,6 +286,7 @@ class PurchaseRequestListAPIView(generics.ListCreateAPIView):
         if search:
             queryset = queryset.filter(
                 Q(component__name__icontains=search) |
+                Q(item_name__icontains=search) |
                 Q(description__icontains=search) |
                 Q(requested_by__username__icontains=search)
             )
@@ -201,6 +304,8 @@ class PurchaseRequestListAPIView(generics.ListCreateAPIView):
         if bom_id:
             queryset = queryset.filter(source__bom_id=str(bom_id))
 
+        if item_list:
+            return queryset.distinct().order_by('position', 'created_at')
         return queryset.distinct().order_by('-created_at')
 
     def get_serializer_context(self):
@@ -213,8 +318,18 @@ class PurchaseRequestListAPIView(generics.ListCreateAPIView):
 
 class PurchaseRequestDetailAPIView(generics.RetrieveUpdateDestroyAPIView):
     serializer_class = PurchaseRequestSerializer
-    queryset = PurchaseRequest.objects.select_related('component', 'requested_by', 'purchase', 'folder', 'target_location')\
-        .prefetch_related('component__suppliers__supplier', 'component__parameters__parameter_type')
     permission_classes = [IsAuthenticated, AreaAccessPermission]
     required_permission_area = 'warehouse'
     required_level = 'read'
+
+    def get_queryset(self):
+        return PurchaseRequest.objects.select_related(
+            'component', 'requested_by', 'purchase', 'folder', 'target_location', 'item_list'
+        ).prefetch_related(
+            'component__suppliers__supplier', 'component__parameters__parameter_type'
+        ).filter(item_list__in=ItemList.objects.visible_to(self.request.user))
+
+    def perform_destroy(self, instance):
+        if instance.item_list is not None and not instance.item_list.can_edit_items(self.request.user):
+            raise PermissionDenied('You cannot change items of this list.')
+        instance.delete()
