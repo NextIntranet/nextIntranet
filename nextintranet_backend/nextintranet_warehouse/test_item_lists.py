@@ -245,3 +245,30 @@ class ItemListTests(TestCase):
         self.assertTrue(alias['is_system'])
         rows = client.get(f'/api/v1/store/purchase-requests/?component={self.component.id}&any_list=1').json()['results']
         self.assertEqual(sorted(r['quantity'] for r in rows), [1, 2])
+
+    def test_items_carry_stock_in_total_and_home_location(self):
+        from nextintranet_backend.models.userSettings import UserSetting
+        from nextintranet_warehouse.models.component import Packet
+        from nextintranet_warehouse.models.warehouse import Warehouse
+
+        prague = Warehouse.objects.create(name='Prague', is_warehouse=True)
+        shelf = Warehouse.objects.create(name='Shelf', parent=prague, can_store_items=True)
+        brno = Warehouse.objects.create(name='Brno', is_warehouse=True, can_store_items=True)
+        Packet.objects.create(component=self.component, location=shelf, count=30)
+        Packet.objects.create(component=self.component, location=shelf, count=12)
+        Packet.objects.create(component=self.component, location=brno, count=5)
+        item_list = ItemList.objects.create(name='A', owner=self.alice)
+        item = PurchaseRequest.objects.create(item_list=item_list, component=self.component, quantity=1)
+        client = self.client_for(self.alice)
+
+        data = client.get(f'/api/v1/store/purchase-requests/?list={item_list.id}').json()
+        self.assertIsNone(data['home_location'])
+        self.assertEqual(data['results'][0]['stock_quantity'], 47.0)
+        self.assertIsNone(data['results'][0]['home_stock_quantity'])
+
+        UserSetting.objects.update_or_create(user=self.alice, defaults={'home_location': prague})
+        data = client.get(f'/api/v1/store/purchase-requests/?list={item_list.id}').json()
+        self.assertEqual(data['home_location']['name'], 'Prague')
+        self.assertEqual(data['results'][0]['home_stock_quantity'], 42.0)
+        patched = client.patch(f'/api/v1/store/purchase-request/{item.id}/', {'quantity': 2}, format='json').json()
+        self.assertEqual(patched['home_stock_quantity'], 42.0)

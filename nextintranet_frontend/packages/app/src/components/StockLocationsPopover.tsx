@@ -1,10 +1,10 @@
 import { useMemo, useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { apiFetch } from "@nextintranet/core"
-import { ChevronRight, MapPin, Warehouse } from "lucide-react"
+import { Warehouse } from "lucide-react"
 import { Link } from "react-router-dom"
 
-import { Button } from "@/components/ui/button"
+import { SerialBadge, serialCodeFromPacket } from "@/components/packetSerial"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Skeleton } from "@/components/ui/skeleton"
 import { packetStateOf } from "@/lib/packetState"
@@ -12,9 +12,12 @@ import { cn } from "@/lib/utils"
 
 interface StockPacket {
   id: string
+  serial_number?: number | null
+  serial_code?: string | null
   count: number | string | null
   state?: string | null
   is_active?: boolean
+  description?: string | null
   location?: { id: string; full_path: string } | null
 }
 
@@ -24,122 +27,37 @@ interface ComponentStock {
   packets?: StockPacket[]
   inventory_summary?: {
     total_quantity?: number
-    reserved_quantity?: number
-    warehouses?: Array<{
-      warehouse_id: string | null
-      warehouse_name: string | null
-      on_hand: number
-      reserved: number
-      free: number
-      incoming?: number
-    }>
+    home_quantity?: number | null
   } | null
-}
-
-interface StockNode {
-  path: string
-  label: string
-  quantity: number
-  packets: number
-  locationId: string | null
-  children: StockNode[]
 }
 
 const formatQuantity = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 3 })
 
-/** Stocked packets grouped into the location tree (by `full_path`), with sums on every level. */
-export function buildStockTree(packets: StockPacket[]): StockNode[] {
-  const root: StockNode = { path: "", label: "", quantity: 0, packets: 0, locationId: null, children: [] }
-  const byPath = new Map<string, StockNode>([["", root]])
-  for (const packet of packets) {
-    if (packetStateOf(packet) !== "stocked") continue
-    const quantity = Number(packet.count) || 0
-    const parts = (packet.location?.full_path || "Without location").split("/").map((part) => part.trim())
-    root.quantity += quantity
-    root.packets += 1
-    let parent = root
-    parts.forEach((part, index) => {
-      const path = parts.slice(0, index + 1).join("/")
-      let node = byPath.get(path)
-      if (!node) {
-        node = { path, label: part, quantity: 0, packets: 0, locationId: null, children: [] }
-        byPath.set(path, node)
-        parent.children.push(node)
-      }
-      node.quantity += quantity
-      node.packets += 1
-      if (index === parts.length - 1 && packet.location) node.locationId = packet.location.id
-      parent = node
+/** Stocked packets, one row each, ordered by location and then by S-number. */
+export function stockedPackets(packets: StockPacket[]): StockPacket[] {
+  return packets
+    .filter((packet) => packetStateOf(packet) === "stocked")
+    .sort((a, b) => {
+      const byLocation = (a.location?.full_path || "~").localeCompare(b.location?.full_path || "~")
+      return byLocation || (a.serial_number ?? 0) - (b.serial_number ?? 0)
     })
-  }
-  const sort = (nodes: StockNode[]) => {
-    nodes.sort((a, b) => a.label.localeCompare(b.label))
-    nodes.forEach((node) => sort(node.children))
-  }
-  sort(root.children)
-  return root.children
-}
-
-function StockTreeRows({ nodes, depth }: { nodes: StockNode[]; depth: number }) {
-  return (
-    <>
-      {nodes.map((node) => (
-        <StockTreeRow key={node.path} node={node} depth={depth} />
-      ))}
-    </>
-  )
-}
-
-function StockTreeRow({ node, depth }: { node: StockNode; depth: number }) {
-  // Collapse single-child chains ("Prague / Room 1 / Cabinet") into one row.
-  let shown = node
-  const labels = [node.label]
-  while (shown.children.length === 1 && !shown.locationId) {
-    shown = shown.children[0]
-    labels.push(shown.label)
-  }
-  const [open, setOpen] = useState(depth < 1)
-  const hasChildren = shown.children.length > 0
-  const label = labels.join(" / ")
-  return (
-    <>
-      <div
-        className="flex items-center gap-1 rounded px-1 py-0.5 text-xs hover:bg-muted/60"
-        style={{ paddingLeft: depth * 12 + 4 }}
-      >
-        {hasChildren ? (
-          <button type="button" onClick={() => setOpen((value) => !value)} className="text-muted-foreground">
-            <ChevronRight className={cn("h-3 w-3 transition-transform", open && "rotate-90")} />
-          </button>
-        ) : (
-          <MapPin className="h-3 w-3 text-muted-foreground" />
-        )}
-        {shown.locationId && !hasChildren ? (
-          <Link to={`/store/location/${shown.locationId}`} className="min-w-0 flex-1 truncate hover:underline" title={label}>
-            {label}
-          </Link>
-        ) : (
-          <span className="min-w-0 flex-1 truncate" title={label}>{label}</span>
-        )}
-        <span className="shrink-0 tabular-nums font-medium">{formatQuantity(shown.quantity)}</span>
-        <span className="w-10 shrink-0 text-right text-[10px] text-muted-foreground">
-          {shown.packets} pk
-        </span>
-      </div>
-      {hasChildren && open && <StockTreeRows nodes={shown.children} depth={depth + 1} />}
-    </>
-  )
 }
 
 interface StockLocationsPopoverProps {
   componentId: string
+  /** Quantity shown on the badge, e.g. stock in the user's home warehouse. */
+  quantity?: number | null
+  /** What the badge quantity means, shown as its tooltip ("in Prague"). */
+  quantityLabel?: string
+  /** Custom trigger instead of the badge. */
   children?: ReactNode
-  /** Shown next to the icon in the default trigger, e.g. the total on hand. */
-  label?: ReactNode
 }
 
-/** Click-to-open popover with the component's stock as a warehouse tree with counts per position. */
-export function StockLocationsPopover({ componentId, children, label }: StockLocationsPopoverProps) {
+/**
+ * Badge with a stock quantity; a click opens the stocked packets (bags) of the component, one row
+ * per packet with its S-number, position and count. Several bags in one position are separate rows.
+ */
+export function StockLocationsPopover({ componentId, quantity, quantityLabel, children }: StockLocationsPopoverProps) {
   const [open, setOpen] = useState(false)
   // Same query key as ComponentInfoPopover / ComponentRef, so the detail is fetched once.
   const { data, isLoading } = useQuery<ComponentStock>({
@@ -148,59 +66,67 @@ export function StockLocationsPopover({ componentId, children, label }: StockLoc
     staleTime: 60_000,
     enabled: open && !!componentId,
   })
-  const tree = useMemo(() => buildStockTree(data?.packets || []), [data?.packets])
-  const warehouses = data?.inventory_summary?.warehouses || []
+  const packets = useMemo(() => stockedPackets(data?.packets || []), [data?.packets])
+  const total = packets.reduce((sum, packet) => sum + (Number(packet.count) || 0), 0)
+  const empty = quantity != null && quantity <= 0
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         {children ?? (
-          <Button variant="ghost" size="sm" type="button" className="h-7 gap-1 px-1.5 text-xs">
-            <Warehouse className="h-3.5 w-3.5" />
-            {label}
+          <button
+            type="button"
+            title={quantityLabel ? `${formatQuantity(quantity ?? 0)} ${quantityLabel} — show bags` : "Show bags in stock"}
+            className={cn(
+              "inline-flex h-5 shrink-0 items-center gap-1 rounded-full px-1.5 text-[11px] font-medium tabular-nums",
+              "ring-1 ring-inset transition-colors hover:bg-muted",
+              empty
+                ? "text-muted-foreground ring-border"
+                : "bg-emerald-50 text-emerald-800 ring-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-200 dark:ring-emerald-900",
+            )}
+          >
+            <Warehouse className="h-3 w-3" />
+            {quantity != null ? formatQuantity(quantity) : null}
             <span className="sr-only">Stock locations</span>
-          </Button>
+          </button>
         )}
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-80 p-2">
+      <PopoverContent align="start" className="w-96 p-2">
         <div className="mb-1 flex items-center justify-between px-1">
-          <span className="text-xs font-semibold">Stock locations</span>
+          <span className="text-xs font-semibold">Bags in stock</span>
           {data && (
             <span className="text-xs text-muted-foreground">
-              {formatQuantity(data.inventory_summary?.total_quantity ?? 0)} on hand
+              {packets.length} bag{packets.length === 1 ? "" : "s"} · {formatQuantity(total)} pcs
             </span>
           )}
         </div>
         {isLoading ? (
           <div className="space-y-1">
-            <Skeleton className="h-4 w-full" />
-            <Skeleton className="h-4 w-3/4" />
-            <Skeleton className="h-4 w-2/3" />
+            <Skeleton className="h-5 w-full" />
+            <Skeleton className="h-5 w-3/4" />
           </div>
-        ) : tree.length ? (
+        ) : packets.length ? (
           <div className="max-h-72 overflow-y-auto">
-            <StockTreeRows nodes={tree} depth={0} />
+            {packets.map((packet) => {
+              const code = serialCodeFromPacket(packet)
+              return (
+                <Link
+                  key={packet.id}
+                  to={`/store/packet/${packet.id}`}
+                  className="flex items-center gap-2 rounded px-1 py-1 text-xs hover:bg-muted/60"
+                  title={packet.description || undefined}
+                >
+                  <SerialBadge code={code || "—"} className="w-12 justify-center" />
+                  <span className="min-w-0 flex-1 truncate" title={packet.location?.full_path}>
+                    {packet.location?.full_path || "Without location"}
+                  </span>
+                  <span className="shrink-0 font-medium tabular-nums">{formatQuantity(Number(packet.count) || 0)}</span>
+                </Link>
+              )
+            })}
           </div>
         ) : (
           <p className="px-1 py-2 text-xs text-muted-foreground">Not in stock.</p>
-        )}
-        {warehouses.length > 0 && (
-          <div className="mt-2 border-t pt-1.5">
-            {warehouses.map((warehouse) => (
-              <div key={warehouse.warehouse_id ?? "none"} className="flex items-center gap-2 px-1 text-[11px]">
-                <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                  {warehouse.warehouse_name || "Outside any warehouse"}
-                </span>
-                <span title="Free">{formatQuantity(warehouse.free)} free</span>
-                {warehouse.reserved > 0 && (
-                  <span className="text-muted-foreground" title="Reserved">{formatQuantity(warehouse.reserved)} res.</span>
-                )}
-                {!!warehouse.incoming && (
-                  <span className="text-muted-foreground" title="Incoming">+{formatQuantity(warehouse.incoming)}</span>
-                )}
-              </div>
-            ))}
-          </div>
         )}
       </PopoverContent>
     </Popover>

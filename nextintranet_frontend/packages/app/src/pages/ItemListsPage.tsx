@@ -114,7 +114,9 @@ export function ItemListsPage() {
   const listId = list?.id ?? null
   const editable = Boolean(list && !list.archived_at)
 
-  const { data: itemsData, isLoading: itemsLoading } = useQuery<{ results: ListItem[] } | ListItem[]>({
+  const { data: itemsData, isLoading: itemsLoading } = useQuery<
+    { results: ListItem[]; home_location?: { id: string; name: string } | null } | ListItem[]
+  >({
     queryKey: listItemsKey(listId),
     queryFn: () => apiFetch(`/api/v1/store/purchase-requests/?list=${listId}&page_size=1000`),
     enabled: Boolean(listId),
@@ -123,6 +125,7 @@ export function ItemListsPage() {
     () => (Array.isArray(itemsData) ? itemsData : itemsData?.results ?? []),
     [itemsData],
   )
+  const homeLocation = Array.isArray(itemsData) ? null : itemsData?.home_location ?? null
 
   useEffect(() => {
     setSelection(new Set())
@@ -660,6 +663,7 @@ export function ItemListsPage() {
                         onSelect={() => toggleOne(item.id)}
                         onPatch={(payload) => patchItem.mutate({ id: item.id, ...payload })}
                         onHistory={() => setDetailItemId(item.id)}
+                        homeLocationName={homeLocation?.name ?? null}
                       />
                     ))
                   )}
@@ -712,6 +716,7 @@ export function ItemListsPage() {
 }
 
 interface ItemRowProps {
+  homeLocationName: string | null
   item: ListItem
   list: ItemList
   editable: boolean
@@ -721,7 +726,7 @@ interface ItemRowProps {
   onHistory: () => void
 }
 
-function ItemRow({ item, list, editable, selected, onSelect, onPatch, onHistory }: ItemRowProps) {
+function ItemRow({ item, list, editable, selected, onSelect, onPatch, onHistory, homeLocationName }: ItemRowProps) {
   const [quantity, setQuantity] = useState(String(item.quantity))
   const [note, setNote] = useState(item.description)
   useEffect(() => setQuantity(String(item.quantity)), [item.quantity])
@@ -759,7 +764,11 @@ function ItemRow({ item, list, editable, selected, onSelect, onPatch, onHistory 
                   {item.component_name}
                 </button>
               </ComponentInfoPopover>
-              <StockLocationsPopover componentId={item.component_id} />
+              <StockLocationsPopover
+                componentId={item.component_id}
+                quantity={homeLocationName ? item.home_stock_quantity : item.stock_quantity}
+                quantityLabel={homeLocationName ? `in ${homeLocationName}` : "in stock"}
+              />
             </>
           ) : (
             <span className={cn("truncate py-1 font-medium", done && "line-through")} title={item.item_name || undefined}>

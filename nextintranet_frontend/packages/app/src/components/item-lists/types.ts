@@ -59,6 +59,9 @@ export interface ListItem {
   source: Record<string, unknown>
   created_at: string
   updated_at: string | null
+  /** Stocked quantity of the component in total, and in the user's home location (null without one). */
+  stock_quantity: number | null
+  home_stock_quantity: number | null
 }
 
 export const ITEM_LISTS_KEY = ["item-lists"] as const

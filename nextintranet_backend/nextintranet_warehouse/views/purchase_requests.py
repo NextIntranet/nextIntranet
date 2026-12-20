@@ -1,11 +1,13 @@
-from django.db.models import Q
+from django.db.models import DecimalField, OuterRef, Q, Subquery, Sum, Value
+from django.db.models.functions import Coalesce
 from rest_framework.exceptions import PermissionDenied
 from rest_framework import generics, serializers
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 
 from nextintranet_backend.permissions import AreaAccessPermission
-from nextintranet_warehouse.models.component import Component, SupplierRelation
+from nextintranet_backend.models.userSettings import UserSetting
+from nextintranet_warehouse.models.component import Component, Packet, PacketState, SupplierRelation
 from nextintranet_warehouse.models.lists import ItemList
 from nextintranet_warehouse.models.purchase import Purchase, PurchaseRequest
 from nextintranet_warehouse.services import lists as list_service
@@ -19,6 +21,34 @@ class SupplierRelationSummarySerializer(serializers.ModelSerializer):
     class Meta:
         model = SupplierRelation
         fields = ['id', 'supplier_id', 'supplier_name', 'symbol']
+
+
+def home_location_for(user):
+    """The user's default warehouse/location (Settings → home location), or None."""
+    if user is None or not getattr(user, 'is_authenticated', False):
+        return None
+    settings = UserSetting.objects.filter(user=user).select_related('home_location').first()
+    return settings.home_location if settings else None
+
+
+def _stock_subquery(location_ids=None):
+    packets = Packet.objects.filter(component=OuterRef('component_id'), state=PacketState.STOCKED)
+    if location_ids is not None:
+        packets = packets.filter(location_id__in=location_ids)
+    return Coalesce(
+        Subquery(packets.values('component').annotate(s=Sum('count')).values('s')[:1]),
+        Value(0),
+        output_field=DecimalField(),
+    )
+
+
+def with_stock(queryset, home_location):
+    """Annotate items with stocked quantity: in total, and in the user's home location subtree."""
+    queryset = queryset.annotate(_stock_total=_stock_subquery())
+    if home_location is not None:
+        ids = list(home_location.get_descendants(include_self=True).values_list('id', flat=True))
+        queryset = queryset.annotate(_stock_home=_stock_subquery(ids))
+    return queryset
 
 
 class PurchaseRequestSerializer(serializers.ModelSerializer):
@@ -52,6 +82,8 @@ class PurchaseRequestSerializer(serializers.ModelSerializer):
     metadata = serializers.JSONField(required=False)
     purchase_status = serializers.CharField(source='purchase.status', read_only=True, default=None)
     requested_by_id = serializers.IntegerField(read_only=True)
+    stock_quantity = serializers.SerializerMethodField()
+    home_stock_quantity = serializers.SerializerMethodField()
     suppliers = serializers.SerializerMethodField()
     mfpn = serializers.SerializerMethodField()
     matching_supplier_relation_id = serializers.SerializerMethodField()
@@ -79,6 +111,8 @@ class PurchaseRequestSerializer(serializers.ModelSerializer):
             'purchase_status',
             'requested_by_id',
             'updated_at',
+            'stock_quantity',
+            'home_stock_quantity',
             'suppliers',
             'mfpn',
             'matching_supplier_relation_id',
@@ -94,6 +128,30 @@ class PurchaseRequestSerializer(serializers.ModelSerializer):
             'matching_supplier_relation_id',
             'created_at',
         ]
+
+    def _stock(self, obj):
+        """(total, home) stocked quantity; from the list annotations, or computed for a single item."""
+        if not obj.component_id:
+            return None, None
+        if hasattr(obj, '_stock_total'):
+            return obj._stock_total, getattr(obj, '_stock_home', None)
+        home = self.context.get('home_location', 'unset')
+        if home == 'unset':
+            request = self.context.get('request')
+            home = home_location_for(getattr(request, 'user', None))
+            self.context['home_location'] = home
+        annotated = with_stock(PurchaseRequest.objects.filter(pk=obj.pk), home).first()
+        if annotated is None:
+            return None, None
+        return annotated._stock_total, getattr(annotated, '_stock_home', None)
+
+    def get_stock_quantity(self, obj):
+        total, _home = self._stock(obj)
+        return float(total) if total is not None else None
+
+    def get_home_stock_quantity(self, obj):
+        _total, home = self._stock(obj)
+        return float(home) if home is not None else None
 
     def get_target_location_name(self, obj):
         return obj.target_location.full_path if obj.target_location_id else None
@@ -281,9 +339,25 @@ class PurchaseRequestListAPIView(generics.ListCreateAPIView):
         if bom_id:
             queryset = queryset.filter(source__bom_id=str(bom_id))
 
+        queryset = with_stock(queryset.distinct(), self._home_location())
         if item_list:
-            return queryset.distinct().order_by('position', 'created_at')
-        return queryset.distinct().order_by('-created_at')
+            return queryset.order_by('position', 'created_at')
+        return queryset.order_by('-created_at')
+
+    def _home_location(self):
+        if not hasattr(self, '_home_location_cache'):
+            self._home_location_cache = home_location_for(self.request.user)
+        return self._home_location_cache
+
+    def list(self, request, *args, **kwargs):
+        response = super().list(request, *args, **kwargs)
+        home = self._home_location()
+        # Name of the warehouse the home_stock_quantity of each item counts in.
+        if isinstance(response.data, dict):
+            response.data['home_location'] = (
+                {'id': str(home.id), 'name': home.full_path} if home is not None else None
+            )
+        return response
 
     def get_serializer_context(self):
         context = super().get_serializer_context()
