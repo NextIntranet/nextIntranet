@@ -33,9 +33,10 @@ click into them and type; a long note wraps (Enter saves, Shift+Enter starts a n
 item moves to another list it gets that list's first (default) state.
 
 The green badge next to a component shows how many pieces are in stock in your default warehouse
-(set in your user settings; the total stock when none is set). Click it to see the **bags in
-stock**: one row per bag with its S-number (S001, S002…), its location and its quantity. Three bags
-in one position are three rows; a row opens the bag.
+(set in your user settings; the total stock when none is set). Click it to see the **stock
+locations**: the location tree with the quantity and number of bags on every level, and under each
+position its bags, one row per bag with its S-number (S001, S002…) and quantity. Three bags in one
+position are three rows; a bag row opens the bag.
 
 The clock icon opens the item detail: the target location (where the parts should end up), where the
 item came from (e.g. a BOM), and its history: added, moved, state changes, checked, put into a
