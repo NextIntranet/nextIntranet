@@ -8,9 +8,9 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from nextintranet_backend.permissions import AreaAccessPermission
+from nextintranet_backend.permissions import LEVEL_ORDER, AreaAccessPermission
 from nextintranet_backend.routers import NoFormatSuffixRouter as DefaultRouter
-from nextintranet_warehouse.models.component import Component
+from nextintranet_warehouse.models.component import Component, Supplier
 from nextintranet_warehouse.models.lists import (
     ItemList,
     UserDefaultList,
@@ -18,7 +18,8 @@ from nextintranet_warehouse.models.lists import (
     normalize_list_name,
     normalize_states,
 )
-from nextintranet_warehouse.models.purchase import PurchaseRequest
+from nextintranet_warehouse.models.purchase import Purchase, PurchaseRequest
+from nextintranet_warehouse.models.warehouse import Warehouse
 from nextintranet_warehouse.services import lists as list_service
 
 
@@ -207,6 +208,48 @@ class ItemListViewSet(viewsets.ModelViewSet):
         )
         moved = list_service.move_items(items, target, request.user)
         return Response({'moved': moved, 'target_list': str(target.id)})
+
+    def _require_operations(self, request):
+        """Purchases and transfers live in the warehouse-operations area."""
+        user = request.user
+        if user.is_superuser:
+            return
+        level = AreaAccessPermission().get_user_level(user, 'warehouse-operations')
+        if LEVEL_ORDER.get(level or '', 0) < LEVEL_ORDER['write']:
+            raise PermissionDenied('Creating purchases and transfers needs write access to warehouse operations.')
+
+    def _selected_items(self, request):
+        ids = request.data.get('item_ids') or []
+        return list(
+            PurchaseRequest.objects.select_related('item_list', 'component', 'target_location').filter(
+                id__in=ids, item_list__in=ItemList.objects.visible_to(request.user)
+            ).order_by('position', 'created_at')
+        )
+
+    @action(detail=False, methods=['post'], url_path='to-purchase')
+    def to_purchase(self, request):
+        """Selected items → a new draft purchase for `supplier_id`, or into the open `purchase_id`."""
+        self._require_operations(request)
+        supplier = purchase = None
+        if request.data.get('purchase_id'):
+            purchase = get_object_or_404(Purchase, pk=request.data['purchase_id'])
+        elif request.data.get('supplier_id'):
+            supplier = get_object_or_404(Supplier, pk=request.data['supplier_id'])
+        purchase, linked = list_service.items_to_purchase(
+            self._selected_items(request), request.user, supplier=supplier, purchase=purchase,
+        )
+        return Response({'purchase_id': str(purchase.id), 'linked': linked}, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=['post'], url_path='to-transfer')
+    def to_transfer(self, request):
+        """Selected items → open transfer requests from `source_warehouse` to `target_location`."""
+        self._require_operations(request)
+        source = Warehouse.objects.filter(pk=request.data.get('source_warehouse')).first()
+        target = Warehouse.objects.filter(pk=request.data.get('target_location')).first()
+        transfers = list_service.items_to_transfers(
+            self._selected_items(request), request.user, source_warehouse=source, target_location=target,
+        )
+        return Response({'transfer_ids': [str(t.id) for t in transfers]}, status=status.HTTP_201_CREATED)
 
     @action(detail=False, methods=['post'], url_path='rename-prefix')
     def rename_prefix(self, request):

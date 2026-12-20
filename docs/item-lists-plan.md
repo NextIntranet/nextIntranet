@@ -56,8 +56,20 @@ personal scratch list, and the shared request inbox the production module alread
 - `purchase-requests/` and `purchase-request/<id>/` — the items; gain `list_id`, `list_name`, `state`,
   `checked`, `position`, `metadata` (history read-only), `purchase_status`. `?list=<id>` filters by list;
   without it the old behaviour holds (demand lists only). Only items in visible lists are returned.
-- Transfer to purchase: unchanged, `purchase_request_ids` on purchase create/update; assignment is logged
-  in each item's history.
+- `list/to-purchase/` POST `{item_ids, supplier_id | purchase_id}` — selected items into a new draft purchase
+  or an open draft: one purchase line per component (quantities added, supplier symbol and target position
+  taken over), free-text items as non-stock lines; items already in a purchase are skipped
+- `list/to-transfer/` POST `{item_ids, source_warehouse, target_location}` — one open `TransferRequest` per
+  component (`source = {"type": "item_list", "list_id", "item_ids"}`)
+- Both need write access to `warehouse-operations`, like purchases and transfers themselves.
+- `purchase_request_ids` on purchase create/update still works; every assignment is logged in the item's history.
+
+## Use case: moving parts between warehouses
+A list (e.g. "Move Prague → Brno", preset states prepared / picked / stocked) is the pick list and then the
+put-away list. **Transfer** on the selected items creates the transfer requests. Scanning uses the app's scanner
+framework (`setScannerCapture`, `/api/v1/core/identifier/`), no own input field: on the list page the scan mode is
+*off*, *adds* (a scanned component or packet adds 1 pc, merged into an open item) or *checks* (ticks the first
+unticked item of the scanned component).
 
 ## UI (phase 2)
 - `/store/list` replaces `/store/purchase-request`: left the virtual tree of lists (paths), right the list
@@ -70,6 +82,9 @@ personal scratch list, and the shared request inbox the production module alread
 - Item drawer: metadata and history timeline.
 
 ## Phases
-1. Backend: models, migration, list API, item fields, history, demand flag, tests. *(this branch)*
-2. Frontend: lists page, add-to-list button, stock-locations popover; drop folders.
+1. Backend: models, migration, list API, item fields, history, demand flag, tests. *(done)*
+2. Frontend: lists page `/store/list` (`pages/ItemListsPage.tsx`, `components/item-lists/`), `AddToListButton` on the
+   component page, `StockLocationsPopover`, list → purchase / transfer, scanner modes. *(done)* Still to do: replace
+   the old Requests page (`/store/purchase-requests`) and drop `PurchaseRequestFolder`, add-to-list in component rows
+   (catalog, BOM), drag-and-drop between lists.
 3. Rename `PurchaseRequest` → `ListItem`, MCP tools for lists, per-user sharing, generic links (BOM lines, productions).

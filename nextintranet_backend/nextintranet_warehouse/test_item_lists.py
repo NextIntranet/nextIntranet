@@ -23,6 +23,7 @@ class ItemListTests(TestCase):
         cls.bob = users.create_user(username='bob', email='b@example.com', password='x')
         for user in (cls.alice, cls.bob):
             UserAccessPermission.objects.create(user=user, area='warehouse', level='write')
+        UserAccessPermission.objects.create(user=cls.alice, area='warehouse-operations', level='write')
         cls.component = Component.objects.create(name='R 10k')
 
     def client_for(self, user):
@@ -177,3 +178,57 @@ class ItemListTests(TestCase):
         self.assertEqual(item.state, 'todo')
         bad = client.patch(f'/api/v1/store/list/{item_list.id}/', {'default_state': 'gone'}, format='json')
         self.assertEqual(bad.status_code, 400)
+
+    def test_items_to_purchase_groups_components(self):
+        from nextintranet_warehouse.models.component import SupplierRelation
+
+        supplier = Supplier.objects.create(name='TME')
+        SupplierRelation.objects.create(component=self.component, supplier=supplier, symbol='RC0603-10K')
+        item_list = ItemList.objects.create(name='SpaceDOS/Purchase', owner=self.alice, visibility='shared')
+        a = PurchaseRequest.objects.create(item_list=item_list, component=self.component, quantity=3)
+        b = PurchaseRequest.objects.create(item_list=item_list, component=self.component, quantity=2)
+        c = PurchaseRequest.objects.create(item_list=item_list, item_name='Kapton tape', quantity=1)
+        denied = self.client_for(self.bob).post('/api/v1/store/list/to-purchase/', {
+            'item_ids': [str(a.id)], 'supplier_id': str(supplier.id),
+        }, format='json')
+        self.assertEqual(denied.status_code, 403)
+        client = self.client_for(self.alice)
+        resp = client.post('/api/v1/store/list/to-purchase/', {
+            'item_ids': [str(a.id), str(b.id), str(c.id)], 'supplier_id': str(supplier.id),
+        }, format='json')
+        self.assertEqual(resp.status_code, 201, resp.content)
+        purchase = Purchase.objects.get(id=resp.json()['purchase_id'])
+        lines = {line.symbol: line for line in purchase.items.all()}
+        self.assertEqual(lines['RC0603-10K'].quantity, 5)
+        self.assertEqual(lines['Kapton tape'].item_type, 'non_stock')
+        self.assertEqual(PurchaseRequest.objects.filter(purchase=purchase).count(), 3)
+
+        # Already purchased items are not taken twice.
+        again = client.post('/api/v1/store/list/to-purchase/', {'item_ids': [str(a.id)], 'purchase_id': str(purchase.id)}, format='json')
+        self.assertEqual(again.status_code, 400)
+
+    def test_items_to_transfers(self):
+        from nextintranet_warehouse.models.transfer import TransferRequest
+        from nextintranet_warehouse.models.warehouse import Warehouse
+
+        prague = Warehouse.objects.create(name='Prague', is_warehouse=True)
+        brno = Warehouse.objects.create(name='Brno', is_warehouse=True)
+        shelf = Warehouse.objects.create(name='Shelf A', parent=brno, can_store_items=True)
+        item_list = ItemList.objects.create(name='Move to Brno', owner=self.alice)
+        item = PurchaseRequest.objects.create(item_list=item_list, component=self.component, quantity=4)
+        PurchaseRequest.objects.create(item_list=item_list, item_name='free text', quantity=1)
+        client = self.client_for(self.alice)
+        same = client.post('/api/v1/store/list/to-transfer/', {
+            'item_ids': [str(item.id)], 'source_warehouse': str(brno.id), 'target_location': str(shelf.id),
+        }, format='json')
+        self.assertEqual(same.status_code, 400)
+        resp = client.post('/api/v1/store/list/to-transfer/', {
+            'item_ids': [str(i.id) for i in item_list.items.all()],
+            'source_warehouse': str(prague.id), 'target_location': str(shelf.id),
+        }, format='json')
+        self.assertEqual(resp.status_code, 201, resp.content)
+        transfer = TransferRequest.objects.get(id=resp.json()['transfer_ids'][0])
+        self.assertEqual(transfer.quantity, 4)
+        self.assertEqual(transfer.source['list_id'], str(item_list.id))
+        item.refresh_from_db()
+        self.assertEqual(item.metadata['history'][-1]['event'], 'transfer')

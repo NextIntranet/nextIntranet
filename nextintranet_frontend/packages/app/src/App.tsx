@@ -17,6 +17,7 @@ import { InventoryPage } from './pages/InventoryPage';
 import { ReservationsPage } from './pages/ReservationsPage';
 import { TransfersPage } from './pages/TransfersPage';
 import { PurchaseRequestsPage } from './pages/PurchaseRequestsPage';
+import { ItemListsPage } from './pages/ItemListsPage';
 import { PurchasesPage } from './pages/PurchasesPage';
 import { PurchaseDetailPage } from './pages/PurchaseDetailPage';
 import { UsersPage } from './pages/UsersPage';
@@ -262,6 +263,22 @@ export function App() {
             element={
               <RequirePermission area="warehouse-operations" minLevel="read">
                 <PurchaseDetailPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="store/list"
+            element={
+              <RequirePermission area="warehouse" minLevel="read">
+                <ItemListsPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="store/list/:id"
+            element={
+              <RequirePermission area="warehouse" minLevel="read">
+                <ItemListsPage />
               </RequirePermission>
             }
           />

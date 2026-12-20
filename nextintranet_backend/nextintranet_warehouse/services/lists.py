@@ -172,3 +172,133 @@ def log_purchase_assignment(purchase, request_ids, user=None) -> None:
     for item in PurchaseRequest.objects.filter(id__in=list(request_ids)):
         log(item, 'purchase', user, purchase={'id': str(purchase.id), 'supplier': str(purchase.supplier)})
         item.save(update_fields=['metadata', 'updated_at'])
+
+
+# --------------------------------------------------------------------------- #
+# Bulk actions: list → purchase, list → transfer requests
+# --------------------------------------------------------------------------- #
+
+EDITABLE_PURCHASE_STATUSES = ('draft', 'items_defined', 'priced')
+
+
+def items_to_purchase(items, user=None, *, supplier=None, purchase=None):
+    """Put list items into a purchase: a new draft for `supplier`, or an existing editable `purchase`.
+
+    Items of the same component become one purchase line (quantities added up); free-text items
+    become non-stock lines. Each item is linked to the purchase and the link logged in its history.
+    Items already in a purchase are skipped. Returns (purchase, linked_count).
+    """
+    from nextintranet_warehouse.models.purchase import Purchase, PurchaseItem, PurchaseItemType
+    from nextintranet_warehouse.services.purchase import assign_requests_to_purchase
+
+    items = [item for item in items if item.purchase_id is None]
+    if not items:
+        raise ValidationError({'item_ids': 'No selected item is free to purchase.'})
+    for item in items:
+        if item.item_list is not None and not item.item_list.can_edit_items(user):
+            raise PermissionDenied(f'You cannot change items of list "{item.item_list.name}".')
+
+    with transaction.atomic():
+        if purchase is None:
+            if supplier is None:
+                raise ValidationError({'supplier_id': 'Choose a supplier or an existing purchase.'})
+            purchase = Purchase.objects.create(
+                supplier=supplier,
+                created_by=user if getattr(user, 'is_authenticated', False) else None,
+            )
+        elif purchase.status not in EDITABLE_PURCHASE_STATUSES:
+            raise ValidationError({'purchase_id': 'Items can only be added to a purchase that is not closed yet.'})
+
+        lines = {}
+        for item in items:
+            if item.component_id:
+                key = ('component', item.component_id)
+            else:
+                key = ('text', (item.item_name or '').strip().lower())
+            lines.setdefault(key, []).append(item)
+
+        existing = {line.component_id: line for line in purchase.items.filter(item_type=PurchaseItemType.COMPONENT)}
+        for (kind, _key), group in lines.items():
+            quantity = sum(item.quantity for item in group)
+            first = group[0]
+            if kind == 'component':
+                line = existing.get(first.component_id)
+                if line is not None:
+                    line.quantity += quantity
+                    line.requested_quantity += quantity
+                    line.save(update_fields=['quantity', 'requested_quantity'])
+                    continue
+                relation = first.component.suppliers.filter(supplier=purchase.supplier).first()
+                target = next((i.target_location for i in group if i.target_location_id), None)
+                line = PurchaseItem(
+                    purchase=purchase,
+                    item_type=PurchaseItemType.COMPONENT,
+                    component=first.component,
+                    supplier_relation=relation,
+                    symbol=(relation.symbol if relation and relation.symbol else first.component.name)[:100],
+                    quantity=quantity,
+                    requested_quantity=quantity,
+                    stock_location=target if target is not None and target.can_store_items else None,
+                )
+            else:
+                name = (first.item_name or 'Item').strip()
+                line = PurchaseItem(
+                    purchase=purchase,
+                    item_type=PurchaseItemType.NON_STOCK,
+                    name=name[:255],
+                    symbol=name[:100],
+                    description=first.description or '',
+                    quantity=quantity,
+                    requested_quantity=quantity,
+                )
+            line.full_clean()
+            line.save()
+
+        linked = assign_requests_to_purchase(purchase, [item.id for item in items], user)
+    return purchase, linked
+
+
+def items_to_transfers(items, user=None, *, source_warehouse, target_location):
+    """Create one open transfer request per component of the items (free-text items are skipped)."""
+    from nextintranet_warehouse.models.transfer import TransferRequest
+
+    if source_warehouse is None or not source_warehouse.is_warehouse:
+        raise ValidationError({'source_warehouse': 'Choose the warehouse the parts come from.'})
+    if target_location is None or not (target_location.is_warehouse or target_location.can_store_items):
+        raise ValidationError({'target_location': 'Choose a warehouse or a storage position to move the parts to.'})
+    if target_location.warehouse and target_location.warehouse.id == source_warehouse.id:
+        raise ValidationError({'target_location': 'Source and target warehouse are the same.'})
+
+    per_component = {}
+    for item in items:
+        if item.component_id:
+            per_component.setdefault(item.component_id, []).append(item)
+    if not per_component:
+        raise ValidationError({'item_ids': 'No selected item has a component.'})
+
+    transfers = []
+    with transaction.atomic():
+        for component_id, group in per_component.items():
+            item_list = group[0].item_list
+            transfer = TransferRequest.objects.create(
+                component_id=component_id,
+                quantity=float(sum(item.quantity for item in group)),
+                source_warehouse=source_warehouse,
+                target_location=target_location,
+                note=f'List {item_list.name}' if item_list else '',
+                requested_by=user if getattr(user, 'is_authenticated', False) else None,
+                source={
+                    'type': 'item_list',
+                    'list_id': str(item_list.id) if item_list else None,
+                    'item_ids': [str(item.id) for item in group],
+                },
+            )
+            transfers.append(transfer)
+            for item in group:
+                log(item, 'transfer', user, transfer={
+                    'id': str(transfer.id),
+                    'from': source_warehouse.full_path,
+                    'to': target_location.full_path,
+                })
+                item.save(update_fields=['metadata', 'updated_at'])
+    return transfers

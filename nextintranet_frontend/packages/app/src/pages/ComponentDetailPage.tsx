@@ -77,6 +77,7 @@ import { ExtensionPoint } from "@/plugins/ExtensionPoint"
 import { ActionButtonGroup, ActionIconButton } from "@/components/ActionButtonGroup"
 import { DocumentActionsMenu } from "@/components/DocumentActionsMenu"
 import { PrintActions } from "@/components/PrintActions"
+import { AddToListButton } from "@/components/item-lists/AddToListButton"
 import { SerialBadge, serialCodeFromPacket } from "@/components/packetSerial"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
@@ -2534,7 +2535,8 @@ export function ComponentDetailPage() {
               </div>
             </CardContent>
           </Card>
-          <div className="flex justify-end">
+          <div className="flex justify-end gap-2">
+            <AddToListButton componentId={component.id} compact />
             <PrintActions
               targetType="component"
               targetId={component.id}
