@@ -149,6 +149,8 @@ export const historyLabel = (entry: HistoryEntry): string => {
       const transfer = entry.transfer as { from?: string; to?: string } | undefined
       return `Transfer requested ${transfer?.from ?? ""} → ${transfer?.to ?? ""}`
     }
+    case "migrated":
+      return entry.folder ? `Moved from the request folder ${entry.folder}` : "Moved from the former request page"
     case "duplicated":
       return `Copied from ${ref(entry.from_list)}`
     default:

@@ -232,3 +232,16 @@ class ItemListTests(TestCase):
         self.assertEqual(transfer.source['list_id'], str(item_list.id))
         item.refresh_from_db()
         self.assertEqual(item.metadata['history'][-1]['event'], 'transfer')
+
+    def test_requests_alias_and_any_list(self):
+        inbox_item = PurchaseRequest.objects.create(component=self.component, quantity=1)
+        scratch = ItemList.objects.create(name='Scratch', owner=self.alice)
+        PurchaseRequest.objects.create(item_list=scratch, component=self.component, quantity=2)
+        hidden = ItemList.objects.create(name='Bob only', owner=self.bob)
+        PurchaseRequest.objects.create(item_list=hidden, component=self.component, quantity=3)
+        client = self.client_for(self.alice)
+        alias = client.get('/api/v1/store/list/requests/').json()
+        self.assertEqual(alias['id'], str(inbox_item.item_list_id))
+        self.assertTrue(alias['is_system'])
+        rows = client.get(f'/api/v1/store/purchase-requests/?component={self.component.id}&any_list=1').json()['results']
+        self.assertEqual(sorted(r['quantity'] for r in rows), [1, 2])

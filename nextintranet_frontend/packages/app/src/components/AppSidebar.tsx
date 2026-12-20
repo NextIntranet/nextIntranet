@@ -158,7 +158,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         ...(canAccessOperations ? [{ title: "Transfers", url: "/store/transfer" }] : []),
         ...(canAccessOperations ? [{ title: "Purchases", url: "/store/purchase" }] : []),
         ...(canReadWarehouse ? [{ title: "Lists", url: "/store/list" }] : []),
-        ...(canAccessOperations ? [{ title: "Requests", url: "/store/purchase-requests" }] : []),
+        ...(canReadWarehouse ? [{ title: "Requests", url: "/store/list/requests" }] : []),
         ...(canAccessOperations ? [{ title: "Print queue", url: "/print/queue" }] : []),
         { title: "Categories", url: "/store/category" },
       ],

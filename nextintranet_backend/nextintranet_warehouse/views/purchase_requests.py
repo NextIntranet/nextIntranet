@@ -1,14 +1,13 @@
 from django.db.models import Q
 from rest_framework.exceptions import PermissionDenied
-from rest_framework import generics, serializers, viewsets
+from rest_framework import generics, serializers
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 
 from nextintranet_backend.permissions import AreaAccessPermission
-from nextintranet_backend.routers import NoFormatSuffixRouter as DefaultRouter
 from nextintranet_warehouse.models.component import Component, SupplierRelation
 from nextintranet_warehouse.models.lists import ItemList
-from nextintranet_warehouse.models.purchase import Purchase, PurchaseRequest, PurchaseRequestFolder
+from nextintranet_warehouse.models.purchase import Purchase, PurchaseRequest
 from nextintranet_warehouse.services import lists as list_service
 from nextintranet_warehouse.models.warehouse import Warehouse
 
@@ -20,26 +19,6 @@ class SupplierRelationSummarySerializer(serializers.ModelSerializer):
     class Meta:
         model = SupplierRelation
         fields = ['id', 'supplier_id', 'supplier_name', 'symbol']
-
-
-class PurchaseRequestFolderSerializer(serializers.ModelSerializer):
-    full_path = serializers.CharField(read_only=True)
-
-    class Meta:
-        model = PurchaseRequestFolder
-        fields = ['id', 'name', 'parent', 'full_path']
-
-
-class PurchaseRequestFolderViewSet(viewsets.ModelViewSet):
-    serializer_class = PurchaseRequestFolderSerializer
-    permission_classes = [IsAuthenticated, AreaAccessPermission]
-    required_permission_area = 'warehouse'
-    required_level = 'read'
-    queryset = PurchaseRequestFolder.objects.all()
-
-
-PurchaseRequestFolderRouter = DefaultRouter(trailing_slash=True)
-PurchaseRequestFolderRouter.register(r'', PurchaseRequestFolderViewSet, basename='purchase-request-folder')
 
 
 class PurchaseRequestSerializer(serializers.ModelSerializer):
@@ -54,12 +33,6 @@ class PurchaseRequestSerializer(serializers.ModelSerializer):
     purchase_id = serializers.PrimaryKeyRelatedField(
         source='purchase',
         queryset=Purchase.objects.all(),
-        required=False,
-        allow_null=True
-    )
-    folder_id = serializers.PrimaryKeyRelatedField(
-        source='folder',
-        queryset=PurchaseRequestFolder.objects.all(),
         required=False,
         allow_null=True
     )
@@ -94,7 +67,6 @@ class PurchaseRequestSerializer(serializers.ModelSerializer):
             'description',
             'requested_by_name',
             'purchase_id',
-            'folder_id',
             'target_location',
             'target_location_name',
             'source',
@@ -252,7 +224,7 @@ class PurchaseRequestListAPIView(generics.ListCreateAPIView):
     required_level = 'read'
 
     def get_queryset(self):
-        queryset = PurchaseRequest.objects.select_related('component', 'requested_by', 'purchase', 'folder', 'target_location', 'item_list')\
+        queryset = PurchaseRequest.objects.select_related('component', 'requested_by', 'purchase', 'target_location', 'item_list')\
             .prefetch_related('component__suppliers__supplier', 'component__parameters__parameter_type')
         search = self.request.query_params.get('search')
         supplier = self.request.query_params.get('supplier')
@@ -265,9 +237,14 @@ class PurchaseRequestListAPIView(generics.ListCreateAPIView):
         checked = self.request.query_params.get('checked')
 
         queryset = queryset.filter(item_list__in=ItemList.objects.visible_to(self.request.user))
+        any_list = self.request.query_params.get('any_list') in ('1', 'true')
         if item_list:
             # A list view shows all its items, the purchased ones too, unless `assigned` says otherwise.
             queryset = queryset.filter(item_list_id=item_list)
+            if assigned is None:
+                assigned = 'all'
+        elif any_list:
+            # Every visible list, purchased items included (e.g. "on lists" on the component page).
             if assigned is None:
                 assigned = 'all'
         else:
@@ -324,7 +301,7 @@ class PurchaseRequestDetailAPIView(generics.RetrieveUpdateDestroyAPIView):
 
     def get_queryset(self):
         return PurchaseRequest.objects.select_related(
-            'component', 'requested_by', 'purchase', 'folder', 'target_location', 'item_list'
+            'component', 'requested_by', 'purchase', 'target_location', 'item_list'
         ).prefetch_related(
             'component__suppliers__supplier', 'component__parameters__parameter_type'
         ).filter(item_list__in=ItemList.objects.visible_to(self.request.user))

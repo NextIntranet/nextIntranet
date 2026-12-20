@@ -15,6 +15,7 @@ from nextintranet_warehouse.models.lists import (
     ItemList,
     UserDefaultList,
     default_list_for,
+    requests_list,
     normalize_list_name,
     normalize_states,
 )
@@ -134,8 +135,10 @@ class ItemListViewSet(viewsets.ModelViewSet):
         return _annotated(queryset).order_by('name')
 
     def get_object(self):
-        if self.kwargs.get('pk') == 'default':
-            item_list = default_list_for(self.request.user)
+        # Aliases: `default` = my default list, `requests` = the shared Requests list.
+        alias = self.kwargs.get('pk')
+        if alias in ('default', 'requests'):
+            item_list = default_list_for(self.request.user) if alias == 'default' else requests_list()
             return _annotated(ItemList.objects.filter(pk=item_list.pk)).get()
         return super().get_object()
 

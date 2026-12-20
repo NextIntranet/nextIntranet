@@ -4,6 +4,7 @@ import django.db.models.deletion
 import uuid
 from django.conf import settings
 from django.db import migrations, models
+from django.utils import timezone
 
 
 REQUEST_STATES = [
@@ -50,11 +51,20 @@ def folders_to_lists(apps, schema_editor):
         if fid in with_requests or fid not in parents
     }
 
+    now = timezone.now().isoformat()
     for position, request in enumerate(PurchaseRequest.objects.order_by('created_at'), start=1):
         request.item_list = lists.get(request.folder_id, inbox)
         request.state = 'requested'
         request.position = position
-        request.save(update_fields=['item_list', 'state', 'position'])
+        folder = folders.get(request.folder_id)
+        request.metadata = {'history': [{
+            'at': now,
+            'event': 'migrated',
+            'by': None,
+            'folder': path(folder) if folder else None,
+            'list': {'id': str(request.item_list.id), 'name': request.item_list.name},
+        }]}
+        request.save(update_fields=['item_list', 'state', 'position', 'metadata'])
 
 
 def lists_to_folders(apps, schema_editor):

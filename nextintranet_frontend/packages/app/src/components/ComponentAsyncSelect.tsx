@@ -70,7 +70,7 @@ export interface ComponentAsyncSelectProps {
  * Server-backed component picker. Lets the user search components by name/description
  * or paste a component ID — the backend `search` param matches `id__icontains`, so a
  * pasted id resolves to its component. Extracted from the inline AsyncSelect that was
- * duplicated across PurchaseDetailPage and PurchaseRequestsPage.
+ * duplicated across PurchaseDetailPage and ItemListsPage.
  */
 export function ComponentAsyncSelect({
   value,

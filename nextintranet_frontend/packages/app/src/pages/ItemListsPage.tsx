@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Link, useNavigate, useParams } from "react-router-dom"
+import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { apiFetch } from "@nextintranet/core"
 import {
@@ -26,14 +26,13 @@ import { ComponentAsyncSelect } from "@/components/ComponentAsyncSelect"
 import { ComponentInfoPopover } from "@/components/ComponentInfoPopover"
 import { StockLocationsPopover } from "@/components/StockLocationsPopover"
 import { MoveItemsDialog, ToPurchaseDialog, ToTransferDialog } from "@/components/item-lists/BulkActionDialogs"
-import { ItemHistorySheet } from "@/components/item-lists/ItemHistorySheet"
+import { ItemDetailSheet } from "@/components/item-lists/ItemDetailSheet"
 import { ListSettingsDialog, type ListSettingsValues } from "@/components/item-lists/ListSettingsDialog"
 import { ListTree } from "@/components/item-lists/ListTree"
 import {
   ITEM_LISTS_KEY,
   buildListTree,
   fetchItemLists,
-  purchaseStatusLabel,
   stateColorClass,
   stateOf,
   type ItemList,
@@ -78,7 +77,8 @@ export function ItemListsPage() {
   const [settingsOpen, setSettingsOpen] = useState<"new" | "edit" | null>(null)
   const [selection, setSelection] = useState<Set<string>>(new Set())
   const [bulk, setBulk] = useState<"move" | "purchase" | "transfer" | null>(null)
-  const [historyItem, setHistoryItem] = useState<ListItem | null>(null)
+  const [detailItemId, setDetailItemId] = useState<string | null>(null)
+  const [searchParams, setSearchParams] = useSearchParams()
   const [scanMode, setScanMode] = useState<ScanMode>("off")
   const [newComponent, setNewComponent] = useState<string | null>(null)
   const [newText, setNewText] = useState("")
@@ -104,6 +104,12 @@ export function ItemListsPage() {
     queryFn: () => apiFetch<ItemList>(`/api/v1/store/list/${routeId}/`),
     enabled: Boolean(routeId),
   })
+  // `/store/list/requests` (and other aliases) settle on the list's own URL.
+  useEffect(() => {
+    if (routeId && fetchedList && fetchedList.id !== routeId) {
+      navigate(`/store/list/${fetchedList.id}${window.location.search}`, { replace: true })
+    }
+  }, [routeId, fetchedList, navigate])
   const list = lists.find((entry) => entry.id === routeId) ?? fetchedList ?? null
   const listId = list?.id ?? null
   const editable = Boolean(list && !list.archived_at)
@@ -121,6 +127,19 @@ export function ItemListsPage() {
   useEffect(() => {
     setSelection(new Set())
   }, [listId])
+
+  // `?item=<id>` (links from the component page and old request URLs) opens that item.
+  const itemParam = searchParams.get("item")
+  useEffect(() => {
+    if (itemParam && items.some((item) => item.id === itemParam)) {
+      setDetailItemId(itemParam)
+      setSearchParams((params) => {
+        params.delete("item")
+        return params
+      }, { replace: true })
+    }
+  }, [itemParam, items, setSearchParams])
+  const detailItem = items.find((item) => item.id === detailItemId) ?? null
 
   const filteredLists = useMemo(() => {
     const needle = search.trim().toLowerCase()
@@ -603,31 +622,30 @@ export function ItemListsPage() {
             )}
 
             <div className="min-h-0 flex-1 overflow-auto rounded-md border">
-              <Table>
+              <Table className="table-fixed">
                 <TableHeader>
-                  <TableRow>
-                    <TableHead className="w-8">
+                  <TableRow className="[&>th]:h-9 [&>th]:px-2">
+                    <TableHead className="w-9">
                       <Checkbox checked={allSelected} onCheckedChange={toggleAll} aria-label="Select all" />
                     </TableHead>
-                    <TableHead className="w-10" title="Done">Done</TableHead>
-                    <TableHead>Item</TableHead>
-                    <TableHead className="w-24 text-right">Qty</TableHead>
+                    <TableHead className="w-12" title="Done">Done</TableHead>
+                    <TableHead className="w-[28%]">Item</TableHead>
+                    <TableHead className="w-20 text-right">Qty</TableHead>
                     <TableHead>Note</TableHead>
-                    {list.states.length > 0 && <TableHead className="w-36">State</TableHead>}
-                    <TableHead className="w-32">Purchase</TableHead>
+                    {list.states.length > 0 && <TableHead className="w-32">State</TableHead>}
                     <TableHead className="w-10" />
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {itemsLoading ? (
                     <TableRow>
-                      <TableCell colSpan={8}>
+                      <TableCell colSpan={7}>
                         <Skeleton className="h-6 w-full" />
                       </TableCell>
                     </TableRow>
                   ) : items.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={8} className="py-8 text-center text-sm text-muted-foreground">
+                      <TableCell colSpan={7} className="py-8 text-center text-sm text-muted-foreground">
                         The list is empty.
                       </TableCell>
                     </TableRow>
@@ -641,7 +659,7 @@ export function ItemListsPage() {
                         selected={selection.has(item.id)}
                         onSelect={() => toggleOne(item.id)}
                         onPatch={(payload) => patchItem.mutate({ id: item.id, ...payload })}
-                        onHistory={() => setHistoryItem(item)}
+                        onHistory={() => setDetailItemId(item.id)}
                       />
                     ))
                   )}
@@ -683,7 +701,12 @@ export function ItemListsPage() {
         pending={toTransfer.isPending}
         onSubmit={(payload) => toTransfer.mutate(payload)}
       />
-      <ItemHistorySheet item={historyItem} onOpenChange={(open) => !open && setHistoryItem(null)} />
+      <ItemDetailSheet
+        item={detailItem}
+        editable={editable}
+        onOpenChange={(open) => !open && setDetailItemId(null)}
+        onPatch={(payload) => detailItem && patchItem.mutate({ id: detailItem.id, ...payload })}
+      />
     </div>
   )
 }
@@ -705,15 +728,17 @@ function ItemRow({ item, list, editable, selected, onSelect, onPatch, onHistory 
   useEffect(() => setNote(item.description), [item.description])
 
   const state = stateOf(list, item.state)
-  const purchaseLabel = purchaseStatusLabel(item.purchase_status)
   const done = item.checked || Boolean(state?.done)
 
   return (
-    <TableRow data-state={selected ? "selected" : undefined} className={cn(done && "text-muted-foreground")}>
-      <TableCell>
+    <TableRow
+      data-state={selected ? "selected" : undefined}
+      className={cn("[&>td]:h-auto [&>td]:px-2 [&>td]:py-1 [&>td]:align-top", done && "text-muted-foreground")}
+    >
+      <TableCell className="pt-2">
         <Checkbox checked={selected} onCheckedChange={onSelect} aria-label="Select item" />
       </TableCell>
-      <TableCell>
+      <TableCell className="pt-2">
         <Checkbox
           checked={item.checked}
           disabled={!editable}
@@ -722,31 +747,38 @@ function ItemRow({ item, list, editable, selected, onSelect, onPatch, onHistory 
         />
       </TableCell>
       <TableCell>
-        <div className="flex items-center gap-1">
+        <div className="flex min-w-0 items-center gap-1">
           {item.component_id ? (
             <>
               <ComponentInfoPopover component={{ id: item.component_id, name: item.component_name || "" }}>
-                <button type="button" className={cn("truncate text-left font-medium hover:underline", done && "line-through")}>
+                <button
+                  type="button"
+                  className={cn("min-w-0 truncate text-left font-medium hover:underline", done && "line-through")}
+                  title={item.component_name || undefined}
+                >
                   {item.component_name}
                 </button>
               </ComponentInfoPopover>
               <StockLocationsPopover componentId={item.component_id} />
             </>
           ) : (
-            <span className={cn("font-medium", done && "line-through")}>{item.item_name}</span>
+            <span className={cn("truncate py-1 font-medium", done && "line-through")} title={item.item_name || undefined}>
+              {item.item_name}
+            </span>
           )}
         </div>
         {item.target_location_name && (
-          <div className="text-[11px] text-muted-foreground">→ {item.target_location_name}</div>
+          <div className="truncate text-[11px] text-muted-foreground">→ {item.target_location_name}</div>
         )}
       </TableCell>
       <TableCell className="text-right">
-        <Input
+        <input
           value={quantity}
           disabled={!editable}
           type="number"
           min={1}
-          className="ml-auto h-7 w-20 text-right"
+          aria-label="Quantity"
+          className={cn(INLINE_FIELD, "text-right tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none")}
           onChange={(event) => setQuantity(event.target.value)}
           onBlur={() => {
             const value = Math.max(1, Number(quantity) || 1)
@@ -757,14 +789,11 @@ function ItemRow({ item, list, editable, selected, onSelect, onPatch, onHistory 
         />
       </TableCell>
       <TableCell>
-        <Input
+        <InlineNote
           value={note}
           disabled={!editable}
-          className="h-7"
-          placeholder="Note"
-          onChange={(event) => setNote(event.target.value)}
-          onBlur={() => note !== item.description && onPatch({ description: note })}
-          onKeyDown={(event) => event.key === "Enter" && (event.target as HTMLInputElement).blur()}
+          onChange={setNote}
+          onCommit={() => note !== item.description && onPatch({ description: note })}
         />
       </TableCell>
       {list.states.length > 0 && (
@@ -774,7 +803,7 @@ function ItemRow({ item, list, editable, selected, onSelect, onPatch, onHistory 
             disabled={!editable}
             onChange={(event) => onPatch({ state: event.target.value })}
             className={cn(
-              "h-7 w-full rounded-md border-0 px-1.5 text-xs",
+              "h-7 w-full cursor-pointer appearance-none rounded px-1.5 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring",
               stateColorClass[state?.color || "gray"] ?? stateColorClass.gray,
             )}
           >
@@ -788,25 +817,68 @@ function ItemRow({ item, list, editable, selected, onSelect, onPatch, onHistory 
         </TableCell>
       )}
       <TableCell>
-        {item.purchase_id ? (
-          <Link
-            to={`/store/purchase/${item.purchase_id}`}
-            className={cn(
-              "rounded px-1.5 py-0.5 text-xs hover:underline",
-              item.purchase_status === "completed" ? stateColorClass.green : stateColorClass.blue,
-            )}
-          >
-            {purchaseLabel}
-          </Link>
-        ) : (
-          <span className="text-xs text-muted-foreground">—</span>
-        )}
-      </TableCell>
-      <TableCell>
-        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={onHistory} aria-label="History">
+        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={onHistory} aria-label="Details and history">
           <History className="h-3.5 w-3.5" />
         </Button>
       </TableCell>
     </TableRow>
   )
+}
+
+/** Borderless cell field: looks like text, edits in place on click. */
+const INLINE_FIELD =
+  "h-7 w-full rounded bg-transparent px-1 outline-none placeholder:text-muted-foreground/50 hover:bg-muted/50 focus:bg-muted/60 disabled:cursor-default disabled:hover:bg-transparent"
+
+/** Note that wraps and grows with its text, saved on blur; Enter saves, Shift+Enter adds a line. */
+function InlineNote({
+  value,
+  disabled,
+  onChange,
+  onCommit,
+}: {
+  value: string
+  disabled: boolean
+  onChange: (value: string) => void
+  onCommit: () => void
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    const element = ref.current
+    if (!element) return
+    element.style.height = "auto"
+    element.style.height = `${element.scrollHeight}px`
+  }, [value])
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      value={value}
+      disabled={disabled}
+      placeholder={disabled ? "" : "Add a note…"}
+      aria-label="Note"
+      className={cn(INLINE_FIELD, "block min-h-7 resize-none overflow-hidden py-1 leading-5")}
+      onChange={(event) => onChange(event.target.value)}
+      onBlur={onCommit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && !event.shiftKey) {
+          event.preventDefault()
+          event.currentTarget.blur()
+        }
+      }}
+    />
+  )
+}
+
+/** Old Requests URLs: `/store/purchase-requests` → the Requests list, `/store/purchase-requests/<id>` → that item. */
+export function LegacyRequestRedirect() {
+  const { id } = useParams<{ id: string }>()
+  const { data, isError } = useQuery<ListItem>({
+    queryKey: ["purchase-request", id],
+    queryFn: () => apiFetch<ListItem>(`/api/v1/store/purchase-request/${id}/`),
+    enabled: Boolean(id),
+    retry: false,
+  })
+  if (!id || isError) return <Navigate to="/store/list/requests" replace />
+  if (!data) return <Skeleton className="m-4 h-10 w-1/2" />
+  return <Navigate to={`/store/list/${data.list_id}?item=${data.id}`} replace />
 }

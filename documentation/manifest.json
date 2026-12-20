@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-16T21:17:47.748Z",
+  "generatedAt": "2026-12-20T16:29:40.325Z",
   "pages": [
     {
       "path": "",
@@ -1216,6 +1216,50 @@
           "level": 2,
           "text": "Valuation report",
           "id": "valuation-report"
+        },
+        {
+          "level": 2,
+          "text": "Related topics",
+          "id": "related-topics"
+        }
+      ]
+    },
+    {
+      "path": "guide/warehouse/lists",
+      "file": "guide/warehouse/lists.md",
+      "title": "Lists",
+      "description": "Shopping lists, working parts lists, pick lists and the shared Requests list.",
+      "draft": false,
+      "headings": [
+        {
+          "level": 1,
+          "text": "Lists",
+          "id": "lists"
+        },
+        {
+          "level": 2,
+          "text": "Folders and sharing",
+          "id": "folders-and-sharing"
+        },
+        {
+          "level": 2,
+          "text": "Items, states and the checkbox",
+          "id": "items-states-and-the-checkbox"
+        },
+        {
+          "level": 2,
+          "text": "Purchase demand",
+          "id": "purchase-demand"
+        },
+        {
+          "level": 2,
+          "text": "Bulk actions",
+          "id": "bulk-actions"
+        },
+        {
+          "level": 2,
+          "text": "Scanning",
+          "id": "scanning"
         },
         {
           "level": 2,

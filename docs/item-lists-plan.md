@@ -41,7 +41,10 @@ personal scratch list, and the shared request inbox the production module alread
 - Create the shared **Requests** list (states: requested / approved / rejected, `counts_as_demand`).
 - Each `PurchaseRequestFolder` becomes a shared list named by its `full_path`, with the same states;
   its requests move there. Requests without a folder go to Requests.
-- `PurchaseRequestFolder` and `PurchaseRequest.folder` are dropped in phase 2, once the UI uses lists.
+- Every migrated request gets a `migrated` history entry (with the folder path).
+- `0075_reconcile_purchase_requests` places requests filed into a folder or without a list after 0074 (an
+  older app version still running), then `0076` drops `PurchaseRequestFolder` and `PurchaseRequest.folder`
+  (two migrations: Postgres refuses data and schema changes on one table in one transaction).
 
 ## API (`/api/v1/store/…`)
 - `list/` — lists the user can see (`?archived=1`, `?search=`, `?demand=1`); create
@@ -84,7 +87,8 @@ unticked item of the scanned component).
 ## Phases
 1. Backend: models, migration, list API, item fields, history, demand flag, tests. *(done)*
 2. Frontend: lists page `/store/list` (`pages/ItemListsPage.tsx`, `components/item-lists/`), `AddToListButton` on the
-   component page, `StockLocationsPopover`, list → purchase / transfer, scanner modes. *(done)* Still to do: replace
-   the old Requests page (`/store/purchase-requests`) and drop `PurchaseRequestFolder`, add-to-list in component rows
-   (catalog, BOM), drag-and-drop between lists.
+   component page, `StockLocationsPopover`, list → purchase / transfer, scanner modes. *(done)* The old Requests
+   page is gone: `/store/purchase-requests` redirects to the Requests list (`/store/list/requests`, alias also in the
+   API), `/store/purchase-requests/<id>` to its item (`?item=` opens the detail); folders are dropped. Still to do:
+   add-to-list in component rows (catalog, BOM), drag-and-drop between lists.
 3. Rename `PurchaseRequest` → `ListItem`, MCP tools for lists, per-user sharing, generic links (BOM lines, productions).

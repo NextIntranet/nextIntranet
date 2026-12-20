@@ -16,8 +16,7 @@ import { InventoryPacketListPage } from './pages/InventoryPacketListPage';
 import { InventoryPage } from './pages/InventoryPage';
 import { ReservationsPage } from './pages/ReservationsPage';
 import { TransfersPage } from './pages/TransfersPage';
-import { PurchaseRequestsPage } from './pages/PurchaseRequestsPage';
-import { ItemListsPage } from './pages/ItemListsPage';
+import { ItemListsPage, LegacyRequestRedirect } from './pages/ItemListsPage';
 import { PurchasesPage } from './pages/PurchasesPage';
 import { PurchaseDetailPage } from './pages/PurchaseDetailPage';
 import { UsersPage } from './pages/UsersPage';
@@ -282,22 +281,9 @@ export function App() {
               </RequirePermission>
             }
           />
-          <Route
-            path="store/purchase-requests"
-            element={
-              <RequirePermission area="warehouse-operations" minLevel="read">
-                <PurchaseRequestsPage />
-              </RequirePermission>
-            }
-          />
-          <Route
-            path="store/purchase-requests/:id"
-            element={
-              <RequirePermission area="warehouse-operations" minLevel="read">
-                <PurchaseRequestsPage />
-              </RequirePermission>
-            }
-          />
+          {/* The old Requests page is now the system list Requests (docs/item-lists-plan.md). */}
+          <Route path="store/purchase-requests" element={<LegacyRequestRedirect />} />
+          <Route path="store/purchase-requests/:id" element={<LegacyRequestRedirect />} />
           <Route path="store/component/:id" element={<ComponentDetailPage />} />
           <Route
             path="store/supplier-relation/:id"
