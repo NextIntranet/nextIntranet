@@ -23,11 +23,13 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 _load_env_file(BASE_DIR.parent / '.env')
 
 
-SECRET_KEY = 'django-insecure-)6x5v2n-x$c@n98tdn$vwe*(1-#85osx2wr#r@hclrf48s%jbm'
+SECRET_KEY = os.getenv('BACKEND_SECRET_KEY') or 'django-insecure-)6x5v2n-x$c@n98tdn$vwe*(1-#85osx2wr#r@hclrf48s%jbm'
 
-DEBUG = True
+DEBUG = os.getenv('BACKEND_DEBUG', 'true').lower() in ('1', 'true', 'yes')
 
 ALLOWED_HOSTS = ['localhost', '127.0.0.1', '*']
+
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
 SITE_URL = os.getenv('SITE_URL', 'http://localhost:8000')
 
@@ -256,9 +258,9 @@ WSGI_APPLICATION = 'nextintranet_backend.wsgi.application'
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.postgresql',
-        'NAME': 'nextintranet',
-        'USER': 'nextintranet_user',
-        'PASSWORD': 'nextintranet_password',
+        'NAME': os.getenv('POSTGRES_DB', 'nextintranet'),
+        'USER': os.getenv('POSTGRES_USER', 'nextintranet_user'),
+        'PASSWORD': os.getenv('POSTGRES_PASSWORD', 'nextintranet_password'),
         'HOST': 'db_nextintranet',
     }
 }
