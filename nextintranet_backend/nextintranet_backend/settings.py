@@ -258,19 +258,12 @@ WSGI_APPLICATION = 'nextintranet_backend.wsgi.application'
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.postgresql',
-<<<<<<< HEAD
+        # The same variables docker-compose.yml gives the database container; set them in .env.
         'NAME': os.getenv('POSTGRES_DB', 'nextintranet'),
         'USER': os.getenv('POSTGRES_USER', 'nextintranet_user'),
         'PASSWORD': os.getenv('POSTGRES_PASSWORD', 'nextintranet_password'),
-        'HOST': 'db_nextintranet',
-=======
-        # The same variables docker-compose.yml gives the database container; set them in .env.
-        'NAME': os.environ.get('POSTGRES_DB', 'nextintranet'),
-        'USER': os.environ.get('POSTGRES_USER', 'nextintranet_user'),
-        'PASSWORD': os.environ.get('POSTGRES_PASSWORD', 'nextintranet_password'),
         'HOST': os.environ.get('POSTGRES_HOST', 'db_nextintranet'),
         'PORT': os.environ.get('POSTGRES_PORT', '5432'),
->>>>>>> 4719e8f9468b230b3ca6bd18b9a7259878ff0d71
     }
 }
 
