@@ -218,7 +218,7 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
 
   const handleSaveAgent = () => {
     if (!draft.baseUrl.trim()) {
-      toast.error("Agent base URL is required.")
+      toast.error("Station base URL is required.")
       return
     }
 
@@ -228,13 +228,13 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
       try {
         const parsed = JSON.parse(configValue) as unknown
         if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-          toast.error("Agent config must be a JSON object.")
+          toast.error("Station config must be a JSON object.")
           return
         }
         parsedConfig = parsed as Record<string, unknown>
       } catch (error) {
         const message = error instanceof Error ? error.message : "Invalid JSON"
-        toast.error(`Agent config must be valid JSON: ${message}`)
+        toast.error(`Station config must be valid JSON: ${message}`)
         return
       }
     }
@@ -263,7 +263,7 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
     setProfile(nextProfile)
     nextIO.setProfile(nextProfile)
     setDialogOpen(false)
-    toast.success("Agent settings saved.")
+    toast.success("Station settings saved.")
   }
 
   const handleRemoveAgent = (agentId: string) => {
@@ -273,7 +273,7 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
     }
     setProfile(nextProfile)
     nextIO.setProfile(nextProfile)
-    toast.success("Agent removed.")
+    toast.success("Station removed.")
   }
 
   const handleProfileChange = (key: "stationId", value: string) => {
@@ -300,17 +300,17 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
 
   const handleRefreshStatus = async () => {
     if (!profile.agents.length) {
-      toast.error("No agents configured to check.")
+      toast.error("No stations configured to check.")
       return
     }
 
     try {
       const statuses = await nextIO.status()
       setStatusByAgentId(statuses)
-      toast.success("Agent status updated.")
+      toast.success("Station status updated.")
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error"
-      toast.error(`Failed to load agent status: ${message}`)
+      toast.error(`Failed to load station status: ${message}`)
     }
   }
 
@@ -470,7 +470,7 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
           <div>
             <h1 className="text-2xl font-semibold text-foreground">Hardware</h1>
             <p className="text-sm text-muted-foreground">
-              Configure local agents and station settings. Profiles are stored in localStorage for now.
+              Configure NextIntranet Station connections and this station's settings. Profiles are stored in this browser.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -507,7 +507,7 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between gap-4">
           <div>
-            <CardTitle>Agents</CardTitle>
+            <CardTitle>Stations</CardTitle>
             <CardDescription>Local or LAN services that expose HW capabilities.</CardDescription>
           </div>
           <div className="flex items-center gap-2">
@@ -519,7 +519,7 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
                 const nextProfile = { ...profile, agentsEnabled: enabled }
                 setProfile(nextProfile)
                 nextIO.setAgentsEnabled(enabled)
-                toast.success(enabled ? "Agents enabled." : "Agents disabled.")
+                toast.success(enabled ? "Stations enabled." : "Stations disabled.")
               }}
             >
               {profile.agentsEnabled !== false ? "Enabled" : "Disabled"}
@@ -528,7 +528,7 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
               Refresh status
             </Button>
             <Button size="sm" onClick={openCreateDialog}>
-              Add agent
+              Add station
             </Button>
           </div>
         </CardHeader>
@@ -538,7 +538,7 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
               <TableHeader className="bg-muted/40">
                 <TableRow className="border-border/50">
                   <TableHead className="h-9 px-4 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
-                    Agent
+                    Station
                   </TableHead>
                   <TableHead className="h-9 px-4 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
                     Base URL
@@ -606,7 +606,7 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
             </Table>
           ) : (
             <div className="px-6 py-6 text-sm text-muted-foreground">
-              No agents configured yet. Add one to connect printers and scanners.
+              No stations configured yet. Install NextIntranet Station on the computer with the printer or scanner and add it here.
             </div>
           )}
         </CardContent>
@@ -768,7 +768,7 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>{editingAgentId ? "Edit agent" : "Add agent"}</DialogTitle>
+            <DialogTitle>{editingAgentId ? "Edit station" : "Add station"}</DialogTitle>
           </DialogHeader>
           <div className="grid gap-4">
             <div className="grid gap-2">
@@ -777,7 +777,7 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
               </label>
               <Input
                 id="agent-label"
-                placeholder="Warehouse agent"
+                placeholder="Warehouse station"
                 value={draft.label}
                 onChange={(event) => setDraft((prev) => ({ ...prev, label: event.target.value }))}
               />
@@ -799,7 +799,7 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
               </label>
               <Input
                 id="agent-token"
-                placeholder="X-Agent-Token"
+                placeholder="Token set on the station"
                 value={draft.token}
                 onChange={(event) => setDraft((prev) => ({ ...prev, token: event.target.value }))}
               />
@@ -820,7 +820,7 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
             </div>
             <div className="grid gap-2">
               <label className="text-sm font-medium text-foreground" htmlFor="agent-config">
-                Agent config (JSON)
+                Station config (JSON)
               </label>
               <textarea
                 id="agent-config"
@@ -965,11 +965,11 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
       <Card>
         <CardHeader>
           <CardTitle>Quick links</CardTitle>
-          <CardDescription>Agent logs and config live outside the web UI.</CardDescription>
+          <CardDescription>NextIntranet Station is a small program installed on the computer with the printer or scanner.</CardDescription>
         </CardHeader>
         <CardContent className="text-sm text-muted-foreground">
-          Review the agent README in <code className="text-foreground">nextintranet_agent/</code> for
-          runtime configuration and environment variables.
+          Installing it with pip, its options and running it as a service are described in the
+          documentation: Settings → Installing NextIntranet Station.
         </CardContent>
       </Card>
 

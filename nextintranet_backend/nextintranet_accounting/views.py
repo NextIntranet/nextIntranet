@@ -96,6 +96,12 @@ class BookViewSet(AccountingViewMixin, viewsets.ModelViewSet):
         book = _domain(services.create_book, seller, **data)
         serializer.instance = book
 
+    def perform_update(self, serializer):
+        data = serializer.validated_data
+        if "currency" in data:
+            _domain(services.set_book_currency, serializer.instance, data.pop("currency"))
+        serializer.save()
+
     def _period(self, book, params):
         if params.get("year"):
             try:

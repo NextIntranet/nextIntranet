@@ -45,7 +45,7 @@ type RequestComponentSheetProps = {
 /**
  * Create a purchase request for a fixed component, with a target warehouse or position.
  *
- * Slim counterpart of the create form on PurchaseRequestsPage — the component is
+ * Slim counterpart of adding an item on the lists page (ItemListsPage) — the component is
  * given by the page it is opened from. Opened from a BOM line it files (or updates)
  * that line's open request.
  */

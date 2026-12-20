@@ -9,6 +9,7 @@ import { AttachmentGallery } from "@/components/attachments/AttachmentGallery"
 import { confirmAction } from "@/components/ConfirmDialog"
 import { NotesPanel } from "@/components/notes/NotesPanel"
 import { Field, apiErrorMessage, fieldClass, parseDecimal, todayIso, trimDecimal } from "@/components/sales/shared"
+import { CurrencySelect } from "@/components/sales/useCurrencies"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -230,7 +231,7 @@ export function EntryDialog({
             <Input value={amount} inputMode="decimal" autoFocus className="text-right tabular-nums" onChange={(event) => setAmount(event.target.value)} />
           </Field>
           <Field label="Currency">
-            <Input value={currency} maxLength={10} onChange={(event) => setCurrency(event.target.value)} />
+            <CurrencySelect aria-label="Currency" value={currency} onChange={setCurrency} />
           </Field>
           <Field label="Date">
             <Input type="date" value={date} onChange={(event) => setDate(event.target.value)} />

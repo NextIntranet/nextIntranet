@@ -1,42 +1,43 @@
 ---
 title: Hardware
-description: Connect barcode scanners and printers via the local HW agent or the browser's Web Serial API.
+description: Connect barcode scanners and printers via NextIntranet Station or the browser's Web Serial API.
 ---
 
 # Hardware
 
 **Settings → Hardware** (`/setting/hardware`) configures how this browser talks to
 physical devices — barcode scanners and printers — either through a small local
-service (the **HW agent**) or directly via the browser.
+program (**NextIntranet Station**) or directly via the browser.
 
 Device profiles are stored in the browser's `localStorage`, so they're per-browser,
 not per-user-account.
 
-## HW agent
+## Stations
 
-The HW agent (`nextintranet_agent/`) is a small aiohttp service you run on the same
-machine or LAN as your scanner/printer hardware (installation:
-[Installing the HW agent](hw-agent-install.md)). It bridges:
+**NextIntranet Station** is a small program you run on the computer next to your
+scanner/printer hardware — often a Raspberry Pi in production or the warehouse
+(installation: [Installing NextIntranet Station](station-install.md)). It bridges:
 
 - **Serial devices** (barcode scanners) — reads lines from a serial port and, in
   scanner mode, emits each decoded line as a `scanner.data` event.
 - **Printers** — via CUPS, either printing a fetched file (e.g. a rendered label
   PDF) or sending a raw payload (such as ZPL) directly to the printer.
 
-Add an agent under **Agents** with:
+Add a station under **Stations** with:
 
 - **Label** — a friendly name.
-- **Base URL** — where the agent is reachable, e.g. `http://localhost:9101`.
-- **Token** — sent as `X-Agent-Token` on every request to the agent.
+- **Base URL** — where the station is reachable, e.g. `http://192.168.1.50:9101`
+  (or `http://localhost:9101` on the same computer).
+- **Token** — the token set on the station (`--token`), sent with every request.
 - **Capabilities** — optional comma-separated filter (`serial`, `scanner`, `print`);
   leave empty to allow all.
-- **Agent config** — optional JSON of defaults (e.g. default printer or serial
-  options) passed through to the agent.
+- **Station config** — optional JSON of defaults (e.g. default printer or serial
+  options) passed through to the station.
 
-The browser talks to the agent directly over HTTP for one-off calls (`/v1/status`,
-`/v1/serial/*`, `/v1/print/*`) and keeps a WebSocket open to the agent for realtime
-events. **Refresh status** checks every configured agent's `/v1/status` and shows
-Online/Unknown per agent. The **Enabled/Disabled** toggle disconnects all agents at
+The browser talks to the station directly over HTTP for one-off calls (`/v1/status`,
+`/v1/serial/*`, `/v1/print/*`) and keeps a WebSocket open to it for realtime
+events. **Refresh status** checks every configured station's `/v1/status` and shows
+Online/Unknown per station. The **Enabled/Disabled** toggle disconnects all stations at
 once without deleting their configuration.
 
 ## Station ID
@@ -48,7 +49,7 @@ it to target WebSocket events at the scanning station currently working on a boa
 ## Browser scanners (Web Serial)
 
 On Chrome/Chromium over HTTPS or `localhost`, a USB serial barcode scanner can be
-connected directly from the browser via the **Web Serial API**, with no agent
+connected directly from the browser via the **Web Serial API**, with no station
 required:
 
 1. Click **Add scanner**, then **Select port** — the browser prompts for permission
@@ -67,7 +68,7 @@ configured **good-read** or **bad-read** reply back to the scanner that produced
 
 - **Browser scanners** — set *Good-read reply* and *Bad-read reply* when adding the
   scanner or with **Edit**. **Test good** / **Test bad** send them right away.
-- **Agent scanners** — add them to the agent config JSON:
+- **Station scanners** — add them to the station config JSON:
   `{"scanner": {"feedback": {"good": "\\x06", "bad": "\\x15"}}}`
   (in JSON the backslash itself must be escaped).
 
@@ -90,7 +91,7 @@ LED, good-read beep), bad `\e8,\e8,` (error tone). On the scanner:
 
 With Host ACK on, the scanner stays silent after a read and is blocked until the reply
 arrives; if none comes before the timeout it sounds an error tone. Use at least 9600 baud.
-For an agent-connected scanner put the same values in the agent config:
+For a station-connected scanner put the same values in the station config:
 `{"scanner": {"feedback": {"good": "\\e1,\\e7,", "bad": "\\e8,\\e8,"}}}`.
 
 ## Related topics
@@ -98,4 +99,4 @@ For an agent-connected scanner put the same values in the agent config:
 - [Print queues](../printing/print-queues.md) — queueing and rendering the labels a
   printer ultimately prints
 - [Put-away check](../warehouse/put-away.md) — a page that consumes scanner input
-  from either an agent or a browser-connected scanner
+  from either a station or a browser-connected scanner

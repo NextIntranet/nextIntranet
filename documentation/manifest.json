@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-16T18:41:54.530Z",
+  "generatedAt": "2026-12-20T16:45:58.229Z",
   "pages": [
     {
       "path": "",
@@ -301,23 +301,18 @@
         },
         {
           "level": 3,
-          "text": "1. The printer in CUPS",
-          "id": "1-the-printer-in-cups"
+          "text": "1. The printer and NextIntranet Station",
+          "id": "1-the-printer-and-nextintranet-station"
         },
         {
           "level": 3,
-          "text": "2. The HW agent",
-          "id": "2-the-hw-agent"
+          "text": "2. The station in the browser",
+          "id": "2-the-station-in-the-browser"
         },
         {
           "level": 3,
-          "text": "3. The agent in the browser",
-          "id": "3-the-agent-in-the-browser"
-        },
-        {
-          "level": 3,
-          "text": "4. The label template",
-          "id": "4-the-label-template"
+          "text": "3. The label template",
+          "id": "3-the-label-template"
         },
         {
           "level": 2,
@@ -802,7 +797,7 @@
       "path": "guide/settings/hardware",
       "file": "guide/settings/hardware.md",
       "title": "Hardware",
-      "description": "Connect barcode scanners and printers via the local HW agent or the browser's Web Serial API.",
+      "description": "Connect barcode scanners and printers via NextIntranet Station or the browser's Web Serial API.",
       "draft": false,
       "headings": [
         {
@@ -812,8 +807,8 @@
         },
         {
           "level": 2,
-          "text": "HW agent",
-          "id": "hw-agent"
+          "text": "Stations",
+          "id": "stations"
         },
         {
           "level": 2,
@@ -839,70 +834,6 @@
           "level": 2,
           "text": "Related topics",
           "id": "related-topics"
-        }
-      ]
-    },
-    {
-      "path": "guide/settings/hw-agent-install",
-      "file": "guide/settings/hw-agent-install.md",
-      "title": "Installing the HW agent",
-      "description": "Install the NextIntranet HW agent on the computer with the label printer or scanner, and run it as a service.",
-      "draft": false,
-      "headings": [
-        {
-          "level": 1,
-          "text": "Installing the HW agent",
-          "id": "installing-the-hw-agent"
-        },
-        {
-          "level": 2,
-          "text": "1. Install system packages",
-          "id": "1-install-system-packages"
-        },
-        {
-          "level": 2,
-          "text": "2. Add the printer to CUPS",
-          "id": "2-add-the-printer-to-cups"
-        },
-        {
-          "level": 2,
-          "text": "3. Get the agent",
-          "id": "3-get-the-agent"
-        },
-        {
-          "level": 2,
-          "text": "4. Install its Python packages",
-          "id": "4-install-its-python-packages"
-        },
-        {
-          "level": 2,
-          "text": "5. Try it",
-          "id": "5-try-it"
-        },
-        {
-          "level": 3,
-          "text": "Settings",
-          "id": "settings"
-        },
-        {
-          "level": 2,
-          "text": "6. Run it as a service",
-          "id": "6-run-it-as-a-service"
-        },
-        {
-          "level": 2,
-          "text": "7. Connect the browser",
-          "id": "7-connect-the-browser"
-        },
-        {
-          "level": 2,
-          "text": "Updating",
-          "id": "updating"
-        },
-        {
-          "level": 2,
-          "text": "Troubleshooting",
-          "id": "troubleshooting"
         }
       ]
     },
@@ -1088,6 +1019,80 @@
       ]
     },
     {
+      "path": "guide/settings/station-install",
+      "file": "guide/settings/station-install.md",
+      "title": "Installing NextIntranet Station",
+      "description": "Install NextIntranet Station on the computer with the label printer or scanner (e.g. a Raspberry Pi in production or the warehouse), set up the printer in CUPS and run it as a service.",
+      "draft": false,
+      "headings": [
+        {
+          "level": 1,
+          "text": "Installing NextIntranet Station",
+          "id": "installing-nextintranet-station"
+        },
+        {
+          "level": 2,
+          "text": "Where to run it: a Raspberry Pi at the workplace",
+          "id": "where-to-run-it-a-raspberry-pi-at-the-workplace"
+        },
+        {
+          "level": 2,
+          "text": "1. Install system packages",
+          "id": "1-install-system-packages"
+        },
+        {
+          "level": 2,
+          "text": "2. Add the label printer to CUPS",
+          "id": "2-add-the-label-printer-to-cups"
+        },
+        {
+          "level": 3,
+          "text": "Example: TSC TE310 (and other TSC TE / TTP printers)",
+          "id": "example-tsc-te310-and-other-tsc-te--ttp-printers"
+        },
+        {
+          "level": 2,
+          "text": "3. Install NextIntranet Station",
+          "id": "3-install-nextintranet-station"
+        },
+        {
+          "level": 2,
+          "text": "4. Try it",
+          "id": "4-try-it"
+        },
+        {
+          "level": 3,
+          "text": "Options",
+          "id": "options"
+        },
+        {
+          "level": 2,
+          "text": "5. Start it automatically (systemd service)",
+          "id": "5-start-it-automatically-systemd-service"
+        },
+        {
+          "level": 2,
+          "text": "6. Connect NextIntranet",
+          "id": "6-connect-nextintranet"
+        },
+        {
+          "level": 2,
+          "text": "Updating",
+          "id": "updating"
+        },
+        {
+          "level": 2,
+          "text": "Moving from the old HW agent",
+          "id": "moving-from-the-old-hw-agent"
+        },
+        {
+          "level": 2,
+          "text": "Troubleshooting",
+          "id": "troubleshooting"
+        }
+      ]
+    },
+    {
       "path": "guide/warehouse/categories",
       "file": "guide/warehouse/categories.md",
       "title": "Categories",
@@ -1211,6 +1216,55 @@
           "level": 2,
           "text": "Valuation report",
           "id": "valuation-report"
+        },
+        {
+          "level": 2,
+          "text": "Related topics",
+          "id": "related-topics"
+        }
+      ]
+    },
+    {
+      "path": "guide/warehouse/lists",
+      "file": "guide/warehouse/lists.md",
+      "title": "Lists",
+      "description": "Shopping lists, working parts lists, pick lists and the shared Requests list.",
+      "draft": false,
+      "headings": [
+        {
+          "level": 1,
+          "text": "Lists",
+          "id": "lists"
+        },
+        {
+          "level": 2,
+          "text": "Folders and sharing",
+          "id": "folders-and-sharing"
+        },
+        {
+          "level": 2,
+          "text": "Items, states and the checkbox",
+          "id": "items-states-and-the-checkbox"
+        },
+        {
+          "level": 2,
+          "text": "Purchase demand",
+          "id": "purchase-demand"
+        },
+        {
+          "level": 2,
+          "text": "Bulk actions",
+          "id": "bulk-actions"
+        },
+        {
+          "level": 2,
+          "text": "Scanning",
+          "id": "scanning"
+        },
+        {
+          "level": 2,
+          "text": "Over MCP",
+          "id": "over-mcp"
         },
         {
           "level": 2,

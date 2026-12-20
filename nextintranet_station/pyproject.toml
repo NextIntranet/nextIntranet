@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nextintranet-station"
+dynamic = ["version"]
+description = "Connects label printers (CUPS) and barcode scanners on this computer to NextIntranet in the browser."
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "aiohttp>=3.9.5",
+    "pyserial>=3.5",
+    "pycups>=2.0.4; platform_system == 'Linux'",
+]
+
+[project.scripts]
+nextintranet-station = "nextintranet_station.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/NextIntranet/nextIntranet"
+
+[tool.setuptools.dynamic]
+version = { attr = "nextintranet_station.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]

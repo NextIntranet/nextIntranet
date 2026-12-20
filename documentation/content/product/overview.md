@@ -22,7 +22,7 @@ integrations behind a single authenticated web application.
 - **KiCad HTTP library** — pull symbols from your warehouse's own component catalog
 - **MCP server** — let AI agents search and update warehouse and production data securely
 - **Service tokens** — authenticate printers and other services without user login
-- **HW agent / Web Serial** — bridge barcode scanners and label printers, either via a
+- **NextIntranet Station / Web Serial** — bridge barcode scanners and label printers, either via a
   small local service or directly from the browser
 
 ## Access model

@@ -77,7 +77,7 @@ naturally, as does PCB series → board in stock → box.
 3. **3D model from the warehouse item.** Use a component's document of type 3D model in
    `{{part:…}}` hover/preview, so a printed part shows its STL wherever it is used.
 4. **Print files.** Attach 3MF/G-code to the guide that prints a part and, later, send it to
-   a printer through the HW agent / plugin system (`printqueue.actions`).
+   a printer through NextIntranet Station / plugin system (`printqueue.actions`).
 5. **Guide versions.** Keep a history of guide edits and show the diff between the version a
    build used and the current one.
 6. **Time tracking.** Start/finish time per step to estimate labour cost next to material.

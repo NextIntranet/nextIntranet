@@ -96,7 +96,7 @@ class DashboardMetricsAPIView(APIView):
 
         # Pending purchase requests
         pending_purchase_requests = PurchaseRequest.objects.filter(
-            purchase__isnull=True
+            purchase__isnull=True, item_list__counts_as_demand=True,
         ).count()
 
         # Total users count
