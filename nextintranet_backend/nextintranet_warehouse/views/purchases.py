@@ -403,7 +403,8 @@ class PurchaseWriteSerializer(PurchaseListSerializer):
         return item_data
 
     def _assign_purchase_requests(self, purchase, request_ids):
-        assign_requests_to_purchase(purchase, request_ids)
+        request = self.context.get('request')
+        assign_requests_to_purchase(purchase, request_ids, getattr(request, 'user', None))
 
     def _resolve_transition_target(self, instance, validated_data):
         requested_status = validated_data.pop('status', None)

@@ -77,6 +77,7 @@ import { ExtensionPoint } from "@/plugins/ExtensionPoint"
 import { ActionButtonGroup, ActionIconButton } from "@/components/ActionButtonGroup"
 import { DocumentActionsMenu } from "@/components/DocumentActionsMenu"
 import { PrintActions } from "@/components/PrintActions"
+import { AddToListButton } from "@/components/item-lists/AddToListButton"
 import { SerialBadge, serialCodeFromPacket } from "@/components/packetSerial"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
@@ -544,6 +545,8 @@ export function ComponentDetailPage() {
     requested_by_name?: string | null
     purchase_id?: string | null
     created_at?: string | null
+    list_id?: string | null
+    list_name?: string | null
   }
   const { data: purchaseRequestsData } = useQuery<
     PurchaseRequestRow[] | { results: PurchaseRequestRow[] }
@@ -551,7 +554,7 @@ export function ComponentDetailPage() {
     queryKey: ["purchase-requests", "component", id],
     queryFn: () =>
       apiFetch<PurchaseRequestRow[] | { results: PurchaseRequestRow[] }>(
-        `/api/v1/store/purchase-requests/?page_size=500&component=${id}`,
+        `/api/v1/store/purchase-requests/?page_size=500&component=${id}&any_list=1`,
       ),
     enabled: !!id,
   })
@@ -2534,7 +2537,8 @@ export function ComponentDetailPage() {
               </div>
             </CardContent>
           </Card>
-          <div className="flex justify-end">
+          <div className="flex justify-end gap-2">
+            <AddToListButton componentId={component.id} compact />
             <PrintActions
               targetType="component"
               targetId={component.id}
@@ -2797,9 +2801,9 @@ export function ComponentDetailPage() {
 
           <section className="space-y-4">
             <div className="space-y-1">
-              <h2 className="text-lg font-semibold text-foreground">On purchase list or requests</h2>
+              <h2 className="text-lg font-semibold text-foreground">On lists</h2>
               <p className="text-sm text-muted-foreground">
-                Purchase requests or purchase orders that include this component.
+                Lists you can see that include this component, and the purchases they went into.
               </p>
             </div>
             {purchaseRequestsList.length > 0 ? (
@@ -2809,6 +2813,9 @@ export function ComponentDetailPage() {
                     <TableRow className="border-border/50">
                       <TableHead className="h-9 px-3 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
                         Quantity
+                      </TableHead>
+                      <TableHead className="h-9 px-3 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
+                        List
                       </TableHead>
                       <TableHead className="h-9 px-3 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
                         Requested by
@@ -2829,6 +2836,15 @@ export function ComponentDetailPage() {
                       <TableRow key={row.id} className="border-border/40">
                         <TableCell className="h-9 px-3 text-sm font-medium text-foreground">
                           {row.quantity}
+                        </TableCell>
+                        <TableCell className="h-9 px-3 text-sm">
+                          {row.list_id ? (
+                            <Link to={`/store/list/${row.list_id}`} className="text-primary hover:underline">
+                              {row.list_name}
+                            </Link>
+                          ) : (
+                            "—"
+                          )}
                         </TableCell>
                         <TableCell className="h-9 px-3 text-sm text-muted-foreground">
                           {row.requested_by_name ?? "—"}
@@ -2853,7 +2869,7 @@ export function ComponentDetailPage() {
                         <TableCell className="h-9 px-3 text-sm">
                           <ActionButtonGroup>
                             <Button variant="ghost" size="sm" className="h-7 px-2" asChild>
-                              <Link to={`/store/purchase-requests/${row.id}`}>View request</Link>
+                              <Link to={`/store/list/${row.list_id}?item=${row.id}`}>View item</Link>
                             </Button>
                           </ActionButtonGroup>
                         </TableCell>

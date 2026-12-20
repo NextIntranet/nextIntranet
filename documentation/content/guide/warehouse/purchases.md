@@ -82,13 +82,14 @@ line is fully delivered and stocked.
 
 ## Purchase requests
 
-Purchase requests are wishes to buy something, filed independently of any order. When you build
-a purchase for a supplier, open requests can be attached to it so the wish is tracked through to
-delivery.
+Purchase requests are wishes to buy something, filed independently of any order. They are items
+of [lists](lists.md): the shared list **Requests** collects them, and any list marked *Counts as
+purchase demand* adds to them. When you build a purchase for a supplier, open requests can be
+attached to it, or you select items on a list and use **Create purchase**; either way the wish is
+tracked through to delivery.
 
 A request can name a **target location** — the warehouse or storage position where the parts
-should end up. The **Target** column of the request list shows it, and it can be changed in the
-request detail.
+should end up. It is shown under the item on the list and changed in the item detail.
 
 Requests can come straight from a production BOM: **Request** on a line that is short in the
 BOM's warehouse (or **Request missing** for the whole BOM) files a request for the missing

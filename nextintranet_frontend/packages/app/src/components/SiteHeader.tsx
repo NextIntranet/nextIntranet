@@ -25,6 +25,7 @@ const segmentTitleMap: Record<string, string> = {
   reservations: "Reservations",
   transfer: "Transfers",
   "purchase-requests": "Requests",
+  list: "Lists",
   categories: "Categories",
   component: "Component",
   production: "Production",

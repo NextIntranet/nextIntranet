@@ -110,7 +110,8 @@ without this key.
 - `get_component_document` — single document by ID
 - `list_print_queues` — print queues available to the token (`limit` default 50, max 200)
 - `list_print_queue_items` — items in a queue (`print_list_id` optional; uses default queue)
-- `list_purchase_requests` / `get_purchase_request` — purchase requests (filter by `assigned`, component, purchase)
+- `list_item_lists` — item lists the token sees: shared lists and the private lists of the user who created the token
+- `list_purchase_requests` / `get_purchase_request` — purchase requests (filter by `assigned`, component, purchase); with `list_id` (a list id, `requests` or `default`) the items of one list
 - `list_purchases` / `get_purchase` — supplier orders, with items, deliveries and attached requests
 - `get_purchase_export_csv` — supplier import CSV (Mouser style) for a purchase
 
@@ -154,7 +155,7 @@ Sales order tools (`nextintranet_invoicing`) are registered there too: `list_sel
 - `add_to_print_queue` — add a component, packet, or location label to a queue
 - `add_targets_to_print_queue` — add multiple labels in one call
 - `remove_print_queue_item` — remove an item from a queue
-- `create_purchase_request` / `update_purchase_request` / `delete_purchase_request` — purchase requests (`create_purchase_request` takes an optional `target_location_id`)
+- `create_purchase_request` / `update_purchase_request` / `delete_purchase_request` — purchase requests (`create_purchase_request` takes an optional `target_location_id`, and `list_id` to add to an item list instead of Requests; private lists only of the token's own user)
 - `assign_purchase_requests` — attach requests to a purchase
 - `list_transfer_requests` / `create_transfer_request` / `update_transfer_request` — stock transfers between warehouses (mark done or cancel via `status`)
 - `create_purchase` / `set_purchase_items` / `set_purchase_item_location` — build the order

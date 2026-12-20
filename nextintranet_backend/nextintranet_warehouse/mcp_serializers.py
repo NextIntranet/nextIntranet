@@ -292,6 +292,7 @@ class MCPPurchaseRequestSerializer(serializers.ModelSerializer):
     component_name = serializers.CharField(source="component.name", read_only=True, default=None)
     requested_by_name = serializers.SerializerMethodField()
     target_location_name = serializers.CharField(source="target_location.full_path", read_only=True, default=None)
+    list_name = serializers.CharField(source="item_list.name", read_only=True, default=None)
 
     class Meta:
         model = PurchaseRequest
@@ -299,6 +300,7 @@ class MCPPurchaseRequestSerializer(serializers.ModelSerializer):
             "id", "created_at", "quantity", "item_name", "description",
             "component", "component_name", "purchase", "requested_by_name",
             "target_location", "target_location_name", "source",
+            "item_list", "list_name", "state", "checked",
         ]
 
     def get_requested_by_name(self, obj):

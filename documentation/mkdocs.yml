@@ -59,6 +59,7 @@ nav:
       - Components: guide/warehouse/components.md
       - Categories: guide/warehouse/categories.md
       - Locations: guide/warehouse/locations.md
+      - Lists: guide/warehouse/lists.md
       - Packets & stock operations: guide/warehouse/packets.md
       - Pricing: guide/warehouse/pricing.md
       - Put-away check: guide/warehouse/put-away.md

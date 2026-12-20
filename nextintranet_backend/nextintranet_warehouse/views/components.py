@@ -292,7 +292,7 @@ class ComponentListSerializer(serializers.ModelSerializer):
             if home_location_ids and packet.location_id in home_location_ids:
                 home += packet.count or 0
         purch_qty = PurchaseRequest.objects.filter(
-            component=instance, purchase__isnull=True,
+            component=instance, purchase__isnull=True, item_list__counts_as_demand=True,
         ).aggregate(total_requested=Sum('quantity'))['total_requested'] or 0
         ord_qty = PurchaseRequest.objects.filter(
             component=instance, purchase__isnull=False,
@@ -407,6 +407,7 @@ class ComponentSerializer(serializers.ModelSerializer):
         purchase_quantity = PurchaseRequest.objects.filter(
             component=instance,
             purchase__isnull=True,
+            item_list__counts_as_demand=True,
         ).aggregate(total_requested=models.Sum('quantity'))['total_requested'] or 0
         ordered_quantity = PurchaseRequest.objects.filter(
             component=instance,
@@ -536,7 +537,7 @@ class ComponentListAPIView(generics.ListCreateAPIView):
             '_reserved_quantity': reserved_total_annotation(),
             '_purchase_requested_quantity': Coalesce(
                 Subquery(
-                    PurchaseRequest.objects.filter(component=OuterRef('pk'), purchase__isnull=True)
+                    PurchaseRequest.objects.filter(component=OuterRef('pk'), purchase__isnull=True, item_list__counts_as_demand=True)
                     .values('component')
                     .annotate(s=Sum('quantity'))
                     .values('s')[:1]

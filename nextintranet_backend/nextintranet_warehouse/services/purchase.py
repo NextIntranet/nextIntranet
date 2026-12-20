@@ -129,10 +129,18 @@ def transition_purchase(purchase: Purchase, target_status: str) -> Purchase:
     return purchase
 
 
-def assign_requests_to_purchase(purchase: Purchase, request_ids) -> int:
+def assign_requests_to_purchase(purchase: Purchase, request_ids, user=None) -> int:
     if not request_ids:
         return 0
-    return PurchaseRequest.objects.filter(id__in=list(request_ids)).update(purchase=purchase)
+    from nextintranet_warehouse.services.lists import log_purchase_assignment
+
+    request_ids = list(request_ids)
+    newly_assigned = list(
+        PurchaseRequest.objects.filter(id__in=request_ids).exclude(purchase=purchase).values_list('id', flat=True)
+    )
+    assigned = PurchaseRequest.objects.filter(id__in=request_ids).update(purchase=purchase)
+    log_purchase_assignment(purchase, newly_assigned, user)
+    return assigned
 
 
 def purchase_ready_for_completion(purchase: Purchase) -> bool:
