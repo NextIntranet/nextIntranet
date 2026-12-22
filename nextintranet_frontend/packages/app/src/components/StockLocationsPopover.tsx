@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { apiFetch } from "@nextintranet/core"
 import { ChevronRight, Warehouse } from "lucide-react"
@@ -7,6 +7,7 @@ import { Link } from "react-router-dom"
 import { SerialBadge, serialCodeFromPacket } from "@/components/packetSerial"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useHoverPopover } from "@/hooks/useHoverPopover"
 import { packetStateOf } from "@/lib/packetState"
 import { cn } from "@/lib/utils"
 
@@ -170,10 +171,6 @@ interface StockLocationsPopoverProps {
   openOnHover?: boolean
 }
 
-/** Delays keep a mouse passing over a table from opening (and fetching) every row. */
-const HOVER_OPEN_DELAY = 150
-const HOVER_CLOSE_DELAY = 150
-
 /**
  * Badge with a stock quantity; a click (or hover with `openOnHover`) opens the component's stock as
  * a location tree with sums per level, and under each position its bags, one row each with S-number
@@ -186,39 +183,7 @@ export function StockLocationsPopover({
   children,
   openOnHover = false,
 }: StockLocationsPopoverProps) {
-  const [open, setOpen] = useState(false)
-  const hoverTimer = useRef<number | undefined>(undefined)
-  const openedByHover = useRef(false)
-  useEffect(() => () => window.clearTimeout(hoverTimer.current), [])
-
-  const changeOpen = (next: boolean) => {
-    window.clearTimeout(hoverTimer.current)
-    openedByHover.current = false
-    setOpen(next)
-  }
-  // Touch also fires enter/leave around a tap; only a mouse hovers.
-  const hoverEnter = (event: PointerEvent) => {
-    if (event.pointerType !== "mouse") return
-    window.clearTimeout(hoverTimer.current)
-    if (open) return
-    hoverTimer.current = window.setTimeout(() => {
-      openedByHover.current = true
-      setOpen(true)
-    }, HOVER_OPEN_DELAY)
-  }
-  const hoverLeave = (event: PointerEvent) => {
-    if (event.pointerType !== "mouse") return
-    window.clearTimeout(hoverTimer.current)
-    if (!openedByHover.current) return
-    hoverTimer.current = window.setTimeout(() => changeOpen(false), HOVER_CLOSE_DELAY)
-  }
-  // A click on a hover-opened popover pins it instead of closing it.
-  const pinOnClick = (event: MouseEvent) => {
-    if (!open || !openedByHover.current) return
-    event.preventDefault()
-    changeOpen(true)
-  }
-
+  const { open, onOpenChange, triggerProps, contentProps } = useHoverPopover(openOnHover)
   // Same query key as ComponentInfoPopover / ComponentRef, so the detail is fetched once.
   const { data, isLoading } = useQuery<ComponentStock>({
     queryKey: ["component-ref", componentId],
@@ -232,13 +197,8 @@ export function StockLocationsPopover({
   const empty = quantity != null && quantity <= 0
 
   return (
-    <Popover open={open} onOpenChange={changeOpen}>
-      <PopoverTrigger
-        asChild
-        onPointerEnter={openOnHover ? hoverEnter : undefined}
-        onPointerLeave={openOnHover ? hoverLeave : undefined}
-        onClick={openOnHover ? pinOnClick : undefined}
-      >
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverTrigger asChild {...triggerProps}>
         {children ?? (
           <button
             type="button"
@@ -257,13 +217,7 @@ export function StockLocationsPopover({
           </button>
         )}
       </PopoverTrigger>
-      <PopoverContent
-        align="start"
-        className="w-96 p-2"
-        onOpenAutoFocus={openOnHover ? (event) => event.preventDefault() : undefined}
-        onPointerEnter={openOnHover ? hoverEnter : undefined}
-        onPointerLeave={openOnHover ? hoverLeave : undefined}
-      >
+      <PopoverContent align="start" className="w-96 p-2" {...contentProps}>
         <div className="mb-1 flex items-center justify-between px-1">
           <span className="text-xs font-semibold">Stock locations</span>
           {data && (
