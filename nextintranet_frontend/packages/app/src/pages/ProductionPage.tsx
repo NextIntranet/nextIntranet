@@ -48,6 +48,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { ComponentInfoPopover } from "@/components/ComponentInfoPopover"
+import { StockLocationsPopover } from "@/components/StockLocationsPopover"
 import { ComponentSearchSheet, type SearchComponentItem } from "@/components/ComponentSearchSheet"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import {
@@ -3961,23 +3962,31 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                                             <div className="space-y-0.5 text-[12px] leading-tight">
                                               <div className="grid grid-cols-[96px_1fr] gap-x-2">
                                                 <span className="font-semibold text-foreground">Component:</span>
-                                                <ComponentInfoPopover
-                                                  component={{
-                                                    id: line.component_detail?.id || line.component,
-                                                    name: line.component_detail?.name || line.component_name || line.component,
-                                                    description: line.component_detail?.description || null,
-                                                    primary_image_url: line.component_detail?.primary_image_url || null,
-                                                    category: line.component_detail?.category || null,
-                                                  }}
-                                                  openOnHover
-                                                >
-                                                  <Link
-                                                    to={`/store/component/${line.component}`}
-                                                    className="truncate text-primary hover:underline"
+                                                <div className="flex min-w-0 items-center gap-1.5">
+                                                  <ComponentInfoPopover
+                                                    component={{
+                                                      id: line.component_detail?.id || line.component,
+                                                      name: line.component_detail?.name || line.component_name || line.component,
+                                                      description: line.component_detail?.description || null,
+                                                      primary_image_url: line.component_detail?.primary_image_url || null,
+                                                      category: line.component_detail?.category || null,
+                                                    }}
+                                                    openOnHover
                                                   >
-                                                    {line.component_name || line.component}
-                                                  </Link>
-                                                </ComponentInfoPopover>
+                                                    <Link
+                                                      to={`/store/component/${line.component}`}
+                                                      className="truncate text-primary hover:underline"
+                                                    >
+                                                      {line.component_name || line.component}
+                                                    </Link>
+                                                  </ComponentInfoPopover>
+                                                  <StockLocationsPopover
+                                                    componentId={line.component}
+                                                    quantity={here?.on_hand}
+                                                    quantityLabel={`on hand in ${hereName}`}
+                                                    openOnHover
+                                                  />
+                                                </div>
                                               </div>
                                               <div className="grid grid-cols-[96px_1fr] gap-x-2">
                                                 <span className="font-semibold text-foreground">ID:</span>
