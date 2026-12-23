@@ -9,6 +9,20 @@ Service tokens are long-lived credentials for service-to-service access
 (e.g., printer drivers, barcode readers). They are separate from user JWT
 auth and are meant for system integrations.
 
+A token is a password for a program or a device. When it leaks or is no longer needed, you turn it off without
+changing anyone's password.
+
+## Create a token in the browser
+
+1. Open **Settings → Service tokens** and enter a name that says what it is for, e.g. *Label printer in the lab*.
+2. Tick only what it needs, e.g. **KiCad read-only**.
+3. Click **Create token** and copy it. It is shown only once.
+
+![Form for a new service token](../../img/service-token.webp)
+
+Under **Your tokens** you see when each was last used and can deactivate it. For KiCad and AI assistants use
+**Settings → Software**, which makes the token and the configuration together.
+
 ## Why
 
 - Provide stable authentication for devices/services without user login.
@@ -34,7 +48,7 @@ Use one of:
 - `X-Application-Key: <token>` — alias for clients that cannot set `X-Service-Token`
 - `Authorization: Service <token>`
 
-## Create a token
+## Create a token on the server
 
 ```bash
 python manage.py create_service_token "Printer A" \

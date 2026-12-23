@@ -286,7 +286,7 @@ export function InventoryCampaignsPage() {
         { headers: token ? { Authorization: `Bearer ${token}` } : {} },
       )
       if (!response.ok) {
-        toast.error("Nepodařilo se vygenerovat report.")
+        toast.error("Failed to generate the report.")
         return
       }
       const blob = await response.blob()
@@ -300,7 +300,7 @@ export function InventoryCampaignsPage() {
       URL.revokeObjectURL(objectUrl)
       setReportOpen(false)
     } catch {
-      toast.error("Chyba při stahování reportu.")
+      toast.error("Failed to download the report.")
     } finally {
       setReportLoading(false)
     }
@@ -554,50 +554,50 @@ export function InventoryCampaignsPage() {
                     onClick={() => setReportOpen((v) => !v)}
                   >
                     <FileDown className="h-4 w-4" />
-                    Stáhnout report
+                    Download report
                   </Button>
                   {reportOpen && (
                     <div className="space-y-3 rounded-lg border border-border/70 bg-muted/20 px-4 py-3">
                       <p className="text-xs font-semibold uppercase text-muted-foreground">
-                        Nastavení reportu
+                        Report settings
                       </p>
                       <label className="flex items-center justify-between text-sm text-foreground">
-                        <span>Zobrazit všechny položky (i nulové)</span>
+                        <span>Show all items, also with zero stock</span>
                         <Switch
                           checked={reportOpts.showAll}
                           onCheckedChange={(v) => setReportOpts({ ...reportOpts, showAll: v })}
                         />
                       </label>
                       <label className="flex items-center justify-between text-sm text-foreground">
-                        <span>Rozepsat sáčky pod každou součástkou</span>
+                        <span>List the bags under each component</span>
                         <Switch
                           checked={reportOpts.showPackets}
                           onCheckedChange={(v) => setReportOpts({ ...reportOpts, showPackets: v })}
                         />
                       </label>
                       <label className="flex items-center justify-between text-sm text-foreground">
-                        <span>Skrýt položky s nulovou celkovou cenou</span>
+                        <span>Hide items with zero total value</span>
                         <Switch
                           checked={reportOpts.hideZeroValue}
                           onCheckedChange={(v) => setReportOpts({ ...reportOpts, hideZeroValue: v })}
                         />
                       </label>
                       <label className="flex items-center justify-between text-sm text-foreground">
-                        <span>Zobrazit needinventarizované položky</span>
+                        <span>Show items that were not counted</span>
                         <Switch
                           checked={reportOpts.showUninventoried}
                           onCheckedChange={(v) => setReportOpts({ ...reportOpts, showUninventoried: v })}
                         />
                       </label>
                       <label className="flex items-center justify-between text-sm text-foreground">
-                        <span>Zobrazit upozornění (needinventarizované položky, nezjištěná cena)</span>
+                        <span>Show warnings (not counted, unknown price)</span>
                         <Switch
                           checked={reportOpts.showWarnings}
                           onCheckedChange={(v) => setReportOpts({ ...reportOpts, showWarnings: v })}
                         />
                       </label>
                       <label className="flex items-center justify-between text-sm text-foreground">
-                        <span>Prokliknout součástky a sáčky na odkazy</span>
+                        <span>Link components and bags to the intranet</span>
                         <Switch
                           checked={reportOpts.showLinks}
                           onCheckedChange={(v) => setReportOpts({ ...reportOpts, showLinks: v })}
@@ -609,7 +609,7 @@ export function InventoryCampaignsPage() {
                         disabled={reportLoading}
                       >
                         <FileDown className="h-4 w-4" />
-                        {reportLoading ? "Generuji..." : "Generovat PDF"}
+                        {reportLoading ? "Generating..." : "Generate PDF"}
                       </Button>
                     </div>
                   )}

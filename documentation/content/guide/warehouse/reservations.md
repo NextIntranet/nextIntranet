@@ -1,79 +1,57 @@
 ---
 title: Reservations
-description: Reserve stock for projects and orders.
+description: Hold parts for a project, and move stock between warehouses.
 ---
 
 # Reservations
 
-A reservation marks part of a component's stock as spoken for, so it is no longer
-counted as available. It does not move or lock any specific packet.
+A reservation says "these parts are mine". They stay where they are, but others no longer see them as available.
+Use it when you know that you will need parts for a project, a workshop or a repair.
 
-Stock is reserved in a **warehouse** — a [location flagged as warehouse](locations.md#warehouse).
-A reservation holds stock only in its own warehouse; stock in other warehouses is
-unaffected.
+A reservation holds a quantity, not a particular bag, and only in one [warehouse](locations.md#warehouse).
 
-Three things hold stock:
+![List of reservations](../../img/reservations.webp)
 
-- **Manual reservations** — rows on the Reservations page, described below.
-- **Reserved production BOMs** — a BOM that has been reserved holds what its lines still
-  need, computed live from the BOM. See [BOM availability](../production/boms.md#availability).
-- **Open transfers** — a [transfer](#transfers) holds its quantity in the source warehouse.
+## Make a reservation
 
-Both count the same way. Everywhere stock is shown there is a single *reserved* figure,
-and each reservation in the breakdown carries a label saying where it comes from.
+1. On the component page open **⋯ → Reserve**, or click **New reservation** in **Warehouse → Reservations**.
+2. Enter the **quantity**.
+3. Choose the **warehouse**. By default it is the one of your home location.
+4. Set the **priority** (1 is the highest) and write what it is for.
+5. Optionally choose when it **expires**. After that day the parts are available again, so nothing stays blocked by
+   mistake.
 
-## Fields
+Open a reservation in the list to change it, and delete it when you have taken the parts.
 
-- `component` — the reserved component.
-- `quantity` — how much is reserved (float, so continuous units like meters work too).
-- `warehouse` — where the stock is held. When omitted, the warehouse of your home
-  location is used, or the only warehouse if there is just one. Reservations created
-  before warehouses existed may have no warehouse; those hold stock in every warehouse
-  until one is assigned.
-- `reserved_by` — who made the reservation.
-- `priority` — 1 (highest) to 5 (lowest), default 3.
-- `expiration_date` — optional; after this date the reservation no longer holds stock.
-- `sources` — a structured JSON list recording *why* the reservation exists.
+## What else holds stock
 
-## Create reservation
+The *reserved* number on a component also includes:
 
-- **Warehouse → Reservations** (`/store/reservations`) → **New reservation**: pick the
-  component, quantity, warehouse, priority, optional expiry date and a note.
-- On a component page, **⋯ → Reserve** opens the same form with the component filled in.
-- Over the API (`POST /api/v1/store/reservations/`) or the [MCP server](../settings/mcp.md).
+- **productions** — a [BOM](../production/boms.md#reserving-a-bom) or an [assembly build](../production/assembly-guides.md#running-a-build)
+  that was reserved. It holds what it still needs, so the number goes down as parts are used;
+- **open transfers** — see below.
 
-If no warehouse is chosen, the warehouse of your home location is used (or the only
-warehouse, if there is just one).
-
-## View and update
-
-The list shows each reservation's warehouse and marks expired ones. Open a reservation
-(`/store/reservations/<id>`) to change its quantity, warehouse, priority, expiry or note.
-
-Creating, changing and deleting a reservation, as well as reserving and unreserving a BOM,
-is recorded in the component's activity log.
+On the component page you can see who holds how much, with a link.
 
 ## Transfers
 
-A transfer asks to move stock of a component from one warehouse to another warehouse or
-storage position. It is listed under **Warehouse → Transfers** (`/store/transfer`).
+A transfer asks to move parts from one warehouse to another, for example from Brno to Prague.
 
-- While **open**, it holds its quantity in the source warehouse, so nobody else counts on
-  those parts, and it shows as *incoming* in the target warehouse.
-- Move the packets with the usual packet tools, then mark the transfer **Done**. **Cancel**
-  releases the hold.
-- Transfers are usually created from a production BOM line (**Transfer N**), see
-  [BOMs](../production/boms.md#requesting-missing-parts).
+![Open transfer from Brno to Prague](../../img/transfers.webp)
+
+1. Create it from a short line of a [BOM](../production/boms.md#requesting-missing-parts) or from a [list](lists.md#bulk-actions). The
+   parts are now held in the first warehouse and shown as incoming in the second.
+2. Move the parts and change the location of the bags, see [Packets](packets.md#take-add-or-move-parts).
+3. In **Warehouse → Transfers** click **Done**. **Cancel** releases the parts.
+
+Marking a transfer as done does not move the bags by itself.
 
 ## Incoming stock
 
-Availability also shows what is on its way to a warehouse, without counting it as available:
-
-- ordered purchase items (purchase closed, exported, receiving or stocking) not yet stocked,
-  in the warehouse of their stock location;
-- open transfers into the warehouse.
+Availability also shows what is on its way: ordered purchases that are not in stock yet and open transfers. It is only information,
+incoming parts do not count as available.
 
 ## Permissions
 
-Requires at least **read** access to the *warehouse* area to view, and **write** to
-create or change a reservation.
+To open Reservations and Transfers you need access to the **warehouse-operations** area; to change them you also need **write** in the
+**warehouse** area. See [Permissions](../settings/permissions.md).

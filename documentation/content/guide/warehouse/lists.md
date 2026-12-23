@@ -10,6 +10,11 @@ project, a working parts list, a pick list for moving parts between warehouses. 
 **Warehouse → Lists**. The shared list **Requests** replaces the former request page: every
 purchase request lands there unless it names another list, including requests from production BOMs.
 
+![A shared list with parts to buy, their stock, notes and states](../../img/list.webp)
+
+**Example:** you prepare the January series. Create the list `Sensor/Parts for January`, add what is missing, let a colleague approve it,
+and turn the selected items into an order.
+
 ## Folders and sharing
 
 The name of a list is a path. `SpaceDOS/Purchase Rev B` shows as the list *Purchase Rev B* in the

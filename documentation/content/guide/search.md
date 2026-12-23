@@ -1,104 +1,53 @@
 ---
 title: Search
-description: Global search, component catalog search, and identifier resolution.
+description: Find components, bags, locations, purchases and productions by name or code.
 ---
 
 # Search
 
-NextIntranet has two independent search boxes with different goals:
+There are two searches. Use the first one when you look for a particular thing, the second one
+to browse the catalog.
 
-| | Global search | Component catalog search |
-| --- | --- | --- |
-| Where | Search dialog opened from the sidebar, available anywhere in the app | Search field above the component list in **Warehouse** |
-| API | `GET /api/v1/search/` | `GET /api/v1/store/components/?search=` |
-| Scope | Components, locations, packets, purchases, productions | Components only |
-| Result style | A few best matches per area for quick navigation | Full paginated component list, combinable with filters |
+| | Search | Catalog search |
+|---|---|---|
+| Where | **Search** above the menu, or the **/** key on any page | The field on the left in **Warehouse → Catalog** |
+| Finds | Components, bags, locations, purchases, productions | Components only |
+| Good for | Getting to one thing quickly | Going through many components, with filters |
 
-## Global search
+## Search from any page
 
-Endpoint: `GET /api/v1/search/` (also accepts `POST` with the same parameters).
+Press **/** , type a part of the name or a code and pick a result. The label on the right says
+what kind of thing it is.
 
-### Query parameters
+![Search window with two resistors found](../img/search.webp)
 
-- `q`: required search string or scanned code.
-- `context`: optional context hint (`store`, `purchases`, `production`).
-- `source`: optional filter (`components`, `locations`, `packets`, `purchases`, `productions`).
-- `limit`: optional max results (1-25).
+You can type:
 
-### Searched fields per source
+- a part of a **name** or **description**;
+- a **supplier's part number** or the supplier's name;
+- the **path of a location**, e.g. `Shelf A`;
+- the content of a **label** or another code. It opens the thing the code belongs to;
+- an **external identifier**: an EAN, an old inventory number or another code added on the page
+  of a component or a bag under *External identifiers*. It has to be typed whole.
 
-All matches are case-insensitive substring matches (`icontains`), unless noted otherwise.
+Only the best few matches of each kind are shown. When the thing you need is not among them,
+type more of its name.
 
-| Source | Fields |
-| --- | --- |
-| `components` | name, description, UUID, supplier part number, supplier name |
-| `locations` | name, location path, description, UUID |
-| `packets` | component name, location name, description, UUID |
-| `purchases` | UUID, note, supplier name |
-| `productions` | name, description, folder name, UUID |
+### Searching only one kind of thing
 
-Each source returns at most a few results (default limit 6), so the global
-search is broad but shallow — it is meant for jumping to an object, not for
-browsing.
+Write `source:` with the kind before the text: `source:packets sensor` looks only for bags.
+You can use `components`, `locations`, `packets`, `purchases` and `productions`.
 
-### External identifiers (e.g. legacy IDs such as UST_ID)
+## Catalog search
 
-Besides field matching, the global search resolves **external identifiers**
-attached to objects (component or packet detail page, section
-**External identifiers**; schemes: internal, EAN, SKU, supplier code, legacy,
-other). The query is compared against every identifier value with an exact,
-case-insensitive match and returns the linked object — no matter which source
-it belongs to.
+In **Warehouse → Catalog** the field on the left filters the list by name and description.
+Combine it with a **category** and a **location**, for example all capacitors in Shelf A.
+See [Components](warehouse/components.md#find-a-component).
 
-This is the only search that looks at external identifiers. An identifier such
-as `UST_ID` stored on a component is therefore found by the global search,
-but **not** by the component catalog search.
+Supplier part numbers and external identifiers are not searched here, use the search above the
+menu for them.
 
-### Source filters
+## Related topics
 
-You can add a filter in the query string using the syntax:
-
-- `source:store <value>`
-- `source:packets <value>`
-- `source:purchases <value>`
-- `source:orders <value>`
-- `source:productions <value>`
-
-Aliases supported: `store`, `warehouse`, `component(s)`, `location(s)`, `packet(s)`, `purchase(s)`, `order(s)`, `production(s)`, `all`.
-
-### Barcode payloads
-
-If the scanned value includes a query string, the handler will resolve supported keys:
-
-- `component=<uuid>`
-- `packet=<uuid>`
-- `location=<uuid>`
-- `purchase=<uuid>` (alias: `order`)
-
-### Defaults
-
-- No context: search across all sources.
-- `context=store`: search components only.
-- `context=purchases`: search orders only.
-- `context=production`: search productions only.
-
-## Component catalog search
-
-The search field on the **Warehouse** page is focused purely on browsing the
-component catalog:
-
-- matches components by **name, description, or UUID** (case-insensitive substring),
-- can be combined with the **category** and **location** filters,
-- returns the full paginated list of matching components.
-
-It intentionally does **not** search external identifiers, supplier part
-numbers, or other object types (packets, locations, orders, …). Use the global
-search for those.
-
-## Which search should I use?
-
-- A scanned code, a legacy or custom identifier (e.g. `UST_ID`), a supplier
-  part number, or any non-component object (packet, location, order,
-  production) → **global search**.
-- Browsing and filtering the component catalog by name or description →
-  **component catalog search**.
+- [Scanning barcodes](scanning.md) — scan a label instead of typing
+- [Components](warehouse/components.md)

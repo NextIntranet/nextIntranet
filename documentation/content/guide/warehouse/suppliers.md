@@ -1,42 +1,33 @@
 ---
 title: Suppliers
-description: Manage suppliers and link components to their supplier order codes.
+description: Where you buy components and under what order codes.
 ---
 
 # Suppliers
 
-A supplier is a vendor you buy components from. Manage them at
-**Warehouse → Suppliers** (`/store/supplier`).
+A supplier is a shop or company you buy from. When a component has its supplier and order code, you can open its
+page in the shop with one click and order it without looking the code up again.
 
-## Supplier fields
+Open **Warehouse → Suppliers** and click a supplier to see or edit it. New suppliers are added by an administrator (in the
+administration at `/admin/`) or by an [AI assistant over MCP](../settings/mcp.md).
 
-- `name`, `contact_info`, `website`.
-- `link_template` — a URL pattern used to build a link to a component's product page
-  on the supplier's site from its order code.
-- `min_order_quantity` — minimum order quantity enforced by the supplier (e.g. parts
-  sold in reels of 100).
-- `api_plugin_instance` / `api_config` / `api_mapping` — optional connection to a
-  supplier API plugin for fetching live price/stock/description data. See
-  [Supplier API mapping](../../developer/supplier-api-mapping.md) for the full
-  fetch/apply mechanics. `api_config.order_api` holds the separate order/cart API key
-  (currently Mouser), see [Purchases](purchases.md).
+## Order codes of a component
 
-## Linking a component to a supplier
+On the [component](components.md) page click **Assign supplier**, choose the supplier and enter or
+scan its order code (**Symbol**). A component can have more suppliers.
 
-A **supplier relation** connects one component to one supplier with:
+![Suppliers of a component with order codes and links to the shops](../../img/component-suppliers.webp)
 
-- `symbol` — the supplier's order code, used both as the display code and as the
-  lookup key for API fetches.
-- `custom_url` — overrides the supplier's `link_template` for this specific item.
-- `api_price` / `api_availability` — last known price and stock from the supplier
-  API, when one is configured.
+The link to the shop is made from the **link template** of the supplier, where `{symbol}` stands for the order
+code. If it does not work for one component, enter its own link.
 
-A component can have multiple supplier relations (e.g. the same part sourced from
-two distributors); [Purchases](purchases.md) can be built from either the component
-directly or from a specific supplier relation.
+## Data from the supplier
+
+A supplier can be connected to its online catalog. On the detail of the relation you then find **Sync data**, which
+loads the current price, stock and description, and **Apply mapping**, which copies them to the component.
+The connection is set up by an administrator, see [Supplier API mapping](../../developer/supplier-api-mapping.md).
 
 ## Related topics
 
-- [Purchases](purchases.md) — ordering from a supplier
-- [Supplier API mapping](../../developer/supplier-api-mapping.md) — declarative
-  field mapping from a supplier's API response into component fields
+- [Purchases](purchases.md)
+- [Components](components.md#add-a-component) — new component from the supplier's catalog

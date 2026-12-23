@@ -1,60 +1,72 @@
 ---
 title: Packets & stock operations
-description: Physical stock batches, their lifecycle states, and the operations that move quantity.
+description: Bags with parts — add one, take from it, move it and see its history.
 ---
 
 # Packets & stock operations
 
-A **packet** is one physical batch of a component at one location — the unit that
-carries a count, a location, and (via stock operations) a price. A component
-typically has many packets spread across different locations.
+A **packet** is one real bag, reel or box with parts of one component. In the intranet it is also
+called a bag. Each has a label, a place and a count, and an **S-number** (S001, S002, …) that
+tells apart the bags of the same component.
 
-## Packet fields
+The count changes only by recording what happened: you added, took or moved something. So you can
+always see who did what and when.
 
-- `component` — what it holds.
-- `location` — where it is. A packet can only be saved to a location with
-  **Can store items** enabled (see [Locations](locations.md)); saving to any other
-  location is rejected.
-- `count` — current quantity, kept in sync by stock operations.
-- `state` — the physical lifecycle (below); `is_active` is derived from it and kept
-  only for backwards compatibility with older integrations.
+![Page of a bag with its count, value, place and history](../../img/packet.webp)
 
-## Packet states
+## Add a bag
 
-| State | `is_active` | Meaning |
-|---|---|---|
-| `expected` | false | Created by exporting a purchase order; no stock yet, but has a location and can have a label printed ([Purchases](purchases.md)). |
-| `stocked` | true | Normal, countable stock. |
-| `in_transit` | true | Moving between locations; still counts as active stock. |
-| `retired` | false | No longer tracked as live stock. |
+On the [component](components.md) page click **New packet** and choose its location and count.
+Tick **Buy components** when you have just bought the parts, and enter the price and
+supplier. Then print its label with the printer button and stick it on.
 
-Only `stocked` and `in_transit` packets count toward inventory totals, location
-searches, and BOM availability.
+Bags from an order do not have to be added by hand, they are made by the
+[purchase](purchases.md).
 
-## Stock operations
+## Take, add or move parts
 
-Every quantity change is recorded as a `StockOperation` against a packet:
+1. Open the bag. The quickest way is to scan its label.
+2. Click **Add operation**.
+3. Choose the type, enter the quantity and optionally a note.
 
-| Type | Meaning |
+![Form for a stock operation](../../img/packet-operation.webp)
+
+| Operation | Use it when |
 |---|---|
-| `add` | Manual stock increase |
-| `remove` | Manual stock decrease |
-| `adjust` | Correction not tied to a physical count |
-| `trans_in` / `trans_out` | Transfer between locations (in/out side) |
-| `buy` | Received from a purchase, carries `unit_price` |
-| `sell` | Sold out of stock |
-| `service` | Withdrawn for internal service/repair use |
-| `inventory` | Recorded during a [stocktaking campaign](inventory.md) |
+| **Purchase** | You bought more parts and put them into this bag. Enter the price per piece. |
+| **Addition** | Parts came back or were found. |
+| **Service withdrawal** | You took parts for your own use, a repair or a prototype. Enter the quantity with a minus, see below. |
+| **Sale** | The parts were sold. |
+| **Transfer (move)** | You moved parts into another bag of the same component. |
+| **Transfer (separate)** | You split part of the bag into a new one. The new bag starts in the same location. |
 
-Each operation stores `quantity` (relative by default, or an absolute value when
-`relative_quantity` is false), an optional `unit_price` used for FIFO pricing, and a
-free-form `metadata` JSON blob. See [Packet pricing](pricing.md) for exactly how
-`unit_price` on `add` / `trans_in` / `buy` operations drives the packet's computed
-`itemValue`.
+For most types enter a plain number, the type says whether it is added or taken.
+**Service withdrawal is different:** `-5` takes five pieces out, `5` returns five, and `=10` says that ten
+are left in the bag. You can also calculate, e.g. `-3*4`.
+
+**Moving the whole bag:** click **Edit** and change its location.
+
+**The count is wrong:** count the parts in **Warehouse → [Inventory](inventory.md)**. The
+difference is recorded for you.
+
+Taking parts in production is recorded by [scanning there](../production/boms.md#sourcing-and-placing).
+
+## States of a bag
+
+| State | Meaning | Counts as stock |
+|---|---|---|
+| **Expected** | Ordered, has not arrived yet. It already has a place and you can print its label. | no |
+| **Stocked** | Normal bag in the warehouse. | yes |
+| **In transit** | Being moved. | yes |
+| **Retired** | Not used any more, kept for the history. | no |
+
+## Other codes on the bag
+
+Under **External identifiers** you can add a code already printed on the bag, for example an EAN or
+an old inventory number. You can scan it into the field. The bag is then found by it, too.
 
 ## Related topics
 
-- [Packet pricing](pricing.md) — FIFO valuation and the price source badge
-- [Purchases](purchases.md) — how `expected` packets are created and stocked
-- [Inventory](inventory.md) — counting campaigns, which write `inventory` operations
-- [Put-away check](put-away.md) — verifying a packet is on the right shelf
+- [Packet pricing](pricing.md) — where the value of a bag comes from
+- [Put-away check](put-away.md) — is this bag on the right shelf?
+- [Label printer](../printing/label-printer.md)

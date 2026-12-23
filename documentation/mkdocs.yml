@@ -75,6 +75,7 @@ nav:
       - Assembly guides: guide/production/assembly-guides.md
     - Sales:
       - Orders & documents: guide/sales/orders.md
+    - Accounting: guide/accounting.md
     - Printing:
       - Print queues: guide/printing/print-queues.md
       - Label templates: guide/printing/label-templates.md
@@ -88,4 +89,5 @@ nav:
       - KiCad HTTP library: guide/settings/kicad.md
   - Developer:
     - Plugin system: developer/plugin-system.md
+    - API reference: developer/api.md
     - Supplier API mapping: developer/supplier-api-mapping.md

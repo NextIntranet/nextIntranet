@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-23T14:44:11.187Z",
+  "generatedAt": "2026-12-23T15:03:47.224Z",
   "pages": [
     {
       "path": "",
@@ -25,6 +25,11 @@
         },
         {
           "level": 2,
+          "text": "Sales & accounting",
+          "id": "sales--accounting"
+        },
+        {
+          "level": 2,
           "text": "Printing",
           "id": "printing"
         },
@@ -42,6 +47,115 @@
           "level": 2,
           "text": "For developers",
           "id": "for-developers"
+        }
+      ]
+    },
+    {
+      "path": "developer/api",
+      "file": "developer/api.md",
+      "title": "API reference",
+      "description": "Endpoints, fields and formats behind the features of the user guide.",
+      "draft": false,
+      "headings": [
+        {
+          "level": 1,
+          "text": "API reference",
+          "id": "api-reference"
+        },
+        {
+          "level": 2,
+          "text": "Search",
+          "id": "search"
+        },
+        {
+          "level": 3,
+          "text": "Search query parameters",
+          "id": "search-query-parameters"
+        },
+        {
+          "level": 3,
+          "text": "Searched fields per source",
+          "id": "searched-fields-per-source"
+        },
+        {
+          "level": 3,
+          "text": "Source filters",
+          "id": "source-filters"
+        },
+        {
+          "level": 3,
+          "text": "Barcode payloads",
+          "id": "barcode-payloads"
+        },
+        {
+          "level": 3,
+          "text": "Search defaults",
+          "id": "search-defaults"
+        },
+        {
+          "level": 2,
+          "text": "Categories",
+          "id": "categories"
+        },
+        {
+          "level": 2,
+          "text": "Locations",
+          "id": "locations"
+        },
+        {
+          "level": 2,
+          "text": "Packets and stock operations",
+          "id": "packets-and-stock-operations"
+        },
+        {
+          "level": 3,
+          "text": "Packet price calculation",
+          "id": "packet-price-calculation"
+        },
+        {
+          "level": 4,
+          "text": "1. FIFO from priced inflow operations",
+          "id": "1-fifo-from-priced-inflow-operations"
+        },
+        {
+          "level": 4,
+          "text": "2. Average price for unaccounted units",
+          "id": "2-average-price-for-unaccounted-units"
+        },
+        {
+          "level": 4,
+          "text": "3. Internal price fallback",
+          "id": "3-internal-price-fallback"
+        },
+        {
+          "level": 2,
+          "text": "Inventory",
+          "id": "inventory"
+        },
+        {
+          "level": 2,
+          "text": "Reservations",
+          "id": "reservations"
+        },
+        {
+          "level": 2,
+          "text": "Mouser order API",
+          "id": "mouser-order-api"
+        },
+        {
+          "level": 2,
+          "text": "Production",
+          "id": "production"
+        },
+        {
+          "level": 2,
+          "text": "Print rendering",
+          "id": "print-rendering"
+        },
+        {
+          "level": 2,
+          "text": "Label template definition",
+          "id": "label-template-definition"
         }
       ]
     },
@@ -239,10 +353,54 @@
       ]
     },
     {
+      "path": "guide/accounting",
+      "file": "guide/accounting.md",
+      "title": "Accounting",
+      "description": "Record income and expenses and see what you earned.",
+      "draft": false,
+      "headings": [
+        {
+          "level": 1,
+          "text": "Accounting",
+          "id": "accounting"
+        },
+        {
+          "level": 2,
+          "text": "Set up",
+          "id": "set-up"
+        },
+        {
+          "level": 2,
+          "text": "Add income or an expense",
+          "id": "add-income-or-an-expense"
+        },
+        {
+          "level": 2,
+          "text": "Less typing",
+          "id": "less-typing"
+        },
+        {
+          "level": 2,
+          "text": "Read the overview",
+          "id": "read-the-overview"
+        },
+        {
+          "level": 2,
+          "text": "Access",
+          "id": "access"
+        },
+        {
+          "level": 2,
+          "text": "Related topics",
+          "id": "related-topics"
+        }
+      ]
+    },
+    {
       "path": "guide/getting-started",
       "file": "guide/getting-started.md",
       "title": "Getting started",
-      "description": "Run NextIntranet locally and sign in.",
+      "description": "Sign in, find your way around and do the first things in NextIntranet.",
       "draft": false,
       "headings": [
         {
@@ -252,28 +410,28 @@
         },
         {
           "level": 2,
-          "text": "Run with Docker",
-          "id": "run-with-docker"
-        },
-        {
-          "level": 2,
           "text": "Sign in",
           "id": "sign-in"
         },
         {
           "level": 2,
-          "text": "Explore the warehouse",
-          "id": "explore-the-warehouse"
+          "text": "Set your home location",
+          "id": "set-your-home-location"
         },
         {
           "level": 2,
-          "text": "Configure integrations",
-          "id": "configure-integrations"
+          "text": "The words you will meet",
+          "id": "the-words-you-will-meet"
         },
         {
           "level": 2,
-          "text": "Where to go next",
-          "id": "where-to-go-next"
+          "text": "What do you want to do?",
+          "id": "what-do-you-want-to-do"
+        },
+        {
+          "level": 2,
+          "text": "For administrators: running NextIntranet",
+          "id": "for-administrators-running-nextintranet"
         }
       ]
     },
@@ -330,7 +488,7 @@
       "path": "guide/printing/label-templates",
       "file": "guide/printing/label-templates.md",
       "title": "Label templates",
-      "description": "Design what a printed label looks like, per target type and paper format.",
+      "description": "Design what your labels look like.",
       "draft": false,
       "headings": [
         {
@@ -340,18 +498,8 @@
         },
         {
           "level": 2,
-          "text": "Definition",
-          "id": "definition"
-        },
-        {
-          "level": 2,
-          "text": "Template fields",
-          "id": "template-fields"
-        },
-        {
-          "level": 2,
-          "text": "Preview",
-          "id": "preview"
+          "text": "Make your own label",
+          "id": "make-your-own-label"
         },
         {
           "level": 2,
@@ -364,7 +512,7 @@
       "path": "guide/printing/print-queues",
       "file": "guide/printing/print-queues.md",
       "title": "Print queues",
-      "description": "Queue labels and documents for printing, and render them as PDFs.",
+      "description": "Collect labels and print them together, on a label printer or on A4 sheets.",
       "draft": false,
       "headings": [
         {
@@ -374,18 +522,13 @@
         },
         {
           "level": 2,
-          "text": "Queues",
-          "id": "queues"
+          "text": "Add labels",
+          "id": "add-labels"
         },
         {
           "level": 2,
-          "text": "Adding items",
-          "id": "adding-items"
-        },
-        {
-          "level": 2,
-          "text": "Rendering",
-          "id": "rendering"
+          "text": "Print",
+          "id": "print"
         },
         {
           "level": 3,
@@ -394,8 +537,8 @@
         },
         {
           "level": 2,
-          "text": "Automation",
-          "id": "automation"
+          "text": "Queues",
+          "id": "queues"
         },
         {
           "level": 2,
@@ -467,18 +610,18 @@
         },
         {
           "level": 2,
-          "text": "BOM lifecycle",
-          "id": "bom-lifecycle"
+          "text": "Status of a series",
+          "id": "status-of-a-series"
         },
         {
           "level": 2,
-          "text": "BOM lines",
-          "id": "bom-lines"
+          "text": "Import a BOM",
+          "id": "import-a-bom"
         },
         {
-          "level": 3,
-          "text": "Linking, splitting, and merging",
-          "id": "linking-splitting-and-merging"
+          "level": 2,
+          "text": "Link lines to the warehouse",
+          "id": "link-lines-to-the-warehouse"
         },
         {
           "level": 2,
@@ -512,13 +655,8 @@
         },
         {
           "level": 2,
-          "text": "Duplicating and re-importing",
-          "id": "duplicating-and-re-importing"
-        },
-        {
-          "level": 2,
-          "text": "API",
-          "id": "api"
+          "text": "For the next series",
+          "id": "for-the-next-series"
         },
         {
           "level": 2,
@@ -600,6 +738,11 @@
         },
         {
           "level": 2,
+          "text": "A series from start to finish",
+          "id": "a-series-from-start-to-finish"
+        },
+        {
+          "level": 2,
           "text": "Statistics",
           "id": "statistics"
         },
@@ -644,6 +787,11 @@
         },
         {
           "level": 2,
+          "text": "From a quote to a paid invoice",
+          "id": "from-a-quote-to-a-paid-invoice"
+        },
+        {
+          "level": 2,
           "text": "Setup",
           "id": "setup"
         },
@@ -676,6 +824,11 @@
           "level": 2,
           "text": "Expenses and profit",
           "id": "expenses-and-profit"
+        },
+        {
+          "level": 2,
+          "text": "Deliveries",
+          "id": "deliveries"
         },
         {
           "level": 2,
@@ -792,7 +945,7 @@
       "path": "guide/search",
       "file": "guide/search.md",
       "title": "Search",
-      "description": "Global search, component catalog search, and identifier resolution.",
+      "description": "Find components, bags, locations, purchases and productions by name or code.",
       "draft": false,
       "headings": [
         {
@@ -802,48 +955,23 @@
         },
         {
           "level": 2,
-          "text": "Global search",
-          "id": "global-search"
+          "text": "Search from any page",
+          "id": "search-from-any-page"
         },
         {
           "level": 3,
-          "text": "Query parameters",
-          "id": "query-parameters"
-        },
-        {
-          "level": 3,
-          "text": "Searched fields per source",
-          "id": "searched-fields-per-source"
-        },
-        {
-          "level": 3,
-          "text": "External identifiers (e.g. legacy IDs such as UST_ID)",
-          "id": "external-identifiers-eg-legacy-ids-such-as-ust_id"
-        },
-        {
-          "level": 3,
-          "text": "Source filters",
-          "id": "source-filters"
-        },
-        {
-          "level": 3,
-          "text": "Barcode payloads",
-          "id": "barcode-payloads"
-        },
-        {
-          "level": 3,
-          "text": "Defaults",
-          "id": "defaults"
+          "text": "Searching only one kind of thing",
+          "id": "searching-only-one-kind-of-thing"
         },
         {
           "level": 2,
-          "text": "Component catalog search",
-          "id": "component-catalog-search"
+          "text": "Catalog search",
+          "id": "catalog-search"
         },
         {
           "level": 2,
-          "text": "Which search should I use?",
-          "id": "which-search-should-i-use"
+          "text": "Related topics",
+          "id": "related-topics"
         }
       ]
     },
@@ -1003,7 +1131,7 @@
       "path": "guide/settings/permissions",
       "file": "guide/settings/permissions.md",
       "title": "Permissions & roles",
-      "description": "How area-based access levels control what a user can see and do.",
+      "description": "Add people and choose what they can see and change.",
       "draft": false,
       "headings": [
         {
@@ -1013,18 +1141,23 @@
         },
         {
           "level": 2,
-          "text": "Areas and levels",
-          "id": "areas-and-levels"
+          "text": "Areas",
+          "id": "areas"
         },
         {
           "level": 2,
-          "text": "Superuser bypass",
-          "id": "superuser-bypass"
+          "text": "Levels",
+          "id": "levels"
         },
         {
           "level": 2,
-          "text": "Managing permissions",
-          "id": "managing-permissions"
+          "text": "Add a person or change permissions",
+          "id": "add-a-person-or-change-permissions"
+        },
+        {
+          "level": 2,
+          "text": "Passwords",
+          "id": "passwords"
         },
         {
           "level": 2,
@@ -1047,6 +1180,11 @@
         },
         {
           "level": 2,
+          "text": "Create a token in the browser",
+          "id": "create-a-token-in-the-browser"
+        },
+        {
+          "level": 2,
           "text": "Why",
           "id": "why"
         },
@@ -1062,8 +1200,8 @@
         },
         {
           "level": 2,
-          "text": "Create a token",
-          "id": "create-a-token"
+          "text": "Create a token on the server",
+          "id": "create-a-token-on-the-server"
         },
         {
           "level": 2,
@@ -1160,7 +1298,7 @@
       "path": "guide/warehouse/categories",
       "file": "guide/warehouse/categories.md",
       "title": "Categories",
-      "description": "Hierarchical component categories, inherited color/icon, and parameter rules.",
+      "description": "Sort components into a tree and give a whole group the same parameters.",
       "draft": false,
       "headings": [
         {
@@ -1170,23 +1308,13 @@
         },
         {
           "level": 2,
-          "text": "Hierarchy",
-          "id": "hierarchy"
-        },
-        {
-          "level": 2,
-          "text": "Color and icon",
-          "id": "color-and-icon"
+          "text": "Browse and change",
+          "id": "browse-and-change"
         },
         {
           "level": 2,
           "text": "Parameter rules",
           "id": "parameter-rules"
-        },
-        {
-          "level": 2,
-          "text": "API",
-          "id": "api"
         },
         {
           "level": 2,
@@ -1199,7 +1327,7 @@
       "path": "guide/warehouse/components",
       "file": "guide/warehouse/components.md",
       "title": "Components",
-      "description": "Manage warehouse components, parameters, and stock.",
+      "description": "The catalog of everything you keep in stock — find a component, read its page, add a new one.",
       "draft": false,
       "headings": [
         {
@@ -1209,18 +1337,18 @@
         },
         {
           "level": 2,
-          "text": "Open a component",
-          "id": "open-a-component"
+          "text": "Find a component",
+          "id": "find-a-component"
         },
         {
           "level": 2,
-          "text": "Fields",
-          "id": "fields"
+          "text": "The component page",
+          "id": "the-component-page"
         },
         {
           "level": 2,
-          "text": "Stock and reservations",
-          "id": "stock-and-reservations"
+          "text": "Add a component",
+          "id": "add-a-component"
         },
         {
           "level": 2,
@@ -1231,6 +1359,16 @@
           "level": 2,
           "text": "Documents",
           "id": "documents"
+        },
+        {
+          "level": 2,
+          "text": "Suppliers",
+          "id": "suppliers"
+        },
+        {
+          "level": 2,
+          "text": "Prices",
+          "id": "prices"
         },
         {
           "level": 2,
@@ -1248,7 +1386,7 @@
       "path": "guide/warehouse/inventory",
       "file": "guide/warehouse/inventory.md",
       "title": "Inventory (stocktaking)",
-      "description": "Run stocktaking campaigns, count packets, and generate the valuation report.",
+      "description": "Count what is really in the warehouse and print a report with its value.",
       "draft": false,
       "headings": [
         {
@@ -1258,23 +1396,23 @@
         },
         {
           "level": 2,
-          "text": "Creating a campaign",
-          "id": "creating-a-campaign"
+          "text": "Start a campaign",
+          "id": "start-a-campaign"
         },
         {
           "level": 2,
-          "text": "Counting",
-          "id": "counting"
+          "text": "Count",
+          "id": "count"
         },
         {
           "level": 2,
-          "text": "Tracking progress",
-          "id": "tracking-progress"
+          "text": "See what is left",
+          "id": "see-what-is-left"
         },
         {
           "level": 2,
-          "text": "Finishing a campaign",
-          "id": "finishing-a-campaign"
+          "text": "Finish",
+          "id": "finish"
         },
         {
           "level": 2,
@@ -1341,7 +1479,7 @@
       "path": "guide/warehouse/locations",
       "file": "guide/warehouse/locations.md",
       "title": "Locations",
-      "description": "Hierarchical warehouse locations, storage flags, and location maps.",
+      "description": "Describe your buildings, rooms, shelves and drawers so that everything has its place.",
       "draft": false,
       "headings": [
         {
@@ -1351,8 +1489,8 @@
         },
         {
           "level": 2,
-          "text": "Hierarchy",
-          "id": "hierarchy"
+          "text": "Add a location",
+          "id": "add-a-location"
         },
         {
           "level": 2,
@@ -1361,23 +1499,13 @@
         },
         {
           "level": 2,
-          "text": "Picking a parent location",
-          "id": "picking-a-parent-location"
-        },
-        {
-          "level": 2,
           "text": "Warehouse",
           "id": "warehouse"
         },
         {
           "level": 2,
-          "text": "Location map",
-          "id": "location-map"
-        },
-        {
-          "level": 2,
-          "text": "API",
-          "id": "api"
+          "text": "Labels on shelves",
+          "id": "labels-on-shelves"
         },
         {
           "level": 2,
@@ -1390,7 +1518,7 @@
       "path": "guide/warehouse/packets",
       "file": "guide/warehouse/packets.md",
       "title": "Packets & stock operations",
-      "description": "Physical stock batches, their lifecycle states, and the operations that move quantity.",
+      "description": "Bags with parts — add one, take from it, move it and see its history.",
       "draft": false,
       "headings": [
         {
@@ -1400,18 +1528,23 @@
         },
         {
           "level": 2,
-          "text": "Packet fields",
-          "id": "packet-fields"
+          "text": "Add a bag",
+          "id": "add-a-bag"
         },
         {
           "level": 2,
-          "text": "Packet states",
-          "id": "packet-states"
+          "text": "Take, add or move parts",
+          "id": "take-add-or-move-parts"
         },
         {
           "level": 2,
-          "text": "Stock operations",
-          "id": "stock-operations"
+          "text": "States of a bag",
+          "id": "states-of-a-bag"
+        },
+        {
+          "level": 2,
+          "text": "Other codes on the bag",
+          "id": "other-codes-on-the-bag"
         },
         {
           "level": 2,
@@ -1424,7 +1557,7 @@
       "path": "guide/warehouse/pricing",
       "file": "guide/warehouse/pricing.md",
       "title": "Packet pricing",
-      "description": "How unit prices and total values are calculated for packets, including FIFO, internal price fallback, and inventory snapshots.",
+      "description": "Where the unit price and the total value of a bag come from.",
       "draft": false,
       "headings": [
         {
@@ -1434,43 +1567,23 @@
         },
         {
           "level": 2,
-          "text": "Calculation order (`Packet.calculate()`)",
-          "id": "calculation-order-packetcalculate"
-        },
-        {
-          "level": 3,
-          "text": "1. FIFO from priced inflow operations",
-          "id": "1-fifo-from-priced-inflow-operations"
-        },
-        {
-          "level": 3,
-          "text": "2. Average price for unaccounted units",
-          "id": "2-average-price-for-unaccounted-units"
-        },
-        {
-          "level": 3,
-          "text": "3. Internal price fallback",
-          "id": "3-internal-price-fallback"
+          "text": "How the value is found",
+          "id": "how-the-value-is-found"
         },
         {
           "level": 2,
-          "text": "Price source badge",
-          "id": "price-source-badge"
+          "text": "The badge",
+          "id": "the-badge"
         },
         {
           "level": 2,
-          "text": "Inventory operations",
-          "id": "inventory-operations"
+          "text": "Where the values are used",
+          "id": "where-the-values-are-used"
         },
         {
           "level": 2,
           "text": "Inventory PDF report",
           "id": "inventory-pdf-report"
-        },
-        {
-          "level": 2,
-          "text": "`component.internal_price`",
-          "id": "componentinternal_price"
         },
         {
           "level": 2,
@@ -1493,13 +1606,18 @@
         },
         {
           "level": 2,
-          "text": "Lifecycle",
-          "id": "lifecycle"
+          "text": "An order step by step",
+          "id": "an-order-step-by-step"
         },
         {
           "level": 2,
-          "text": "Supplier, currency and Mouser cart",
-          "id": "supplier-currency-and-mouser-cart"
+          "text": "Supplier and currency",
+          "id": "supplier-and-currency"
+        },
+        {
+          "level": 2,
+          "text": "Mouser cart",
+          "id": "mouser-cart"
         },
         {
           "level": 2,
@@ -1513,13 +1631,18 @@
         },
         {
           "level": 2,
+          "text": "Paying",
+          "id": "paying"
+        },
+        {
+          "level": 2,
           "text": "Purchase requests",
           "id": "purchase-requests"
         },
         {
           "level": 2,
-          "text": "Automation",
-          "id": "automation"
+          "text": "Permissions",
+          "id": "permissions"
         },
         {
           "level": 2,
@@ -1576,7 +1699,7 @@
       "path": "guide/warehouse/reservations",
       "file": "guide/warehouse/reservations.md",
       "title": "Reservations",
-      "description": "Reserve stock for projects and orders.",
+      "description": "Hold parts for a project, and move stock between warehouses.",
       "draft": false,
       "headings": [
         {
@@ -1586,18 +1709,13 @@
         },
         {
           "level": 2,
-          "text": "Fields",
-          "id": "fields"
+          "text": "Make a reservation",
+          "id": "make-a-reservation"
         },
         {
           "level": 2,
-          "text": "Create reservation",
-          "id": "create-reservation"
-        },
-        {
-          "level": 2,
-          "text": "View and update",
-          "id": "view-and-update"
+          "text": "What else holds stock",
+          "id": "what-else-holds-stock"
         },
         {
           "level": 2,
@@ -1620,7 +1738,7 @@
       "path": "guide/warehouse/suppliers",
       "file": "guide/warehouse/suppliers.md",
       "title": "Suppliers",
-      "description": "Manage suppliers and link components to their supplier order codes.",
+      "description": "Where you buy components and under what order codes.",
       "draft": false,
       "headings": [
         {
@@ -1630,13 +1748,13 @@
         },
         {
           "level": 2,
-          "text": "Supplier fields",
-          "id": "supplier-fields"
+          "text": "Order codes of a component",
+          "id": "order-codes-of-a-component"
         },
         {
           "level": 2,
-          "text": "Linking a component to a supplier",
-          "id": "linking-a-component-to-a-supplier"
+          "text": "Data from the supplier",
+          "id": "data-from-the-supplier"
         },
         {
           "level": 2,
@@ -1666,6 +1784,11 @@
           "level": 2,
           "text": "Production",
           "id": "production"
+        },
+        {
+          "level": 2,
+          "text": "Sales & accounting",
+          "id": "sales--accounting"
         },
         {
           "level": 2,

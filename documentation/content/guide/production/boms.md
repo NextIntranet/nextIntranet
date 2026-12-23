@@ -5,83 +5,54 @@ description: Manage BOM lines, link components, check stock availability, and lo
 
 # BOMs (production templates)
 
-**Production** (`/production`) is a manufacturing project — a product with a name,
-description, and an optional link back to a warehouse component. Under a production
-sit one or more **Templates**, called "BOMs" everywhere in the UI: versioned parts
-lists that describe what a production run of boards actually needs.
+A BOM is the list of parts needed for a series of boards. NextIntranet compares it with the warehouse, so you can see what you have,
+what is missing and where each part lies.
 
-## BOM lifecycle
+![BOM tab with lines, linked components and their stock](../../img/bom.webp)
 
-A BOM (`Template`) moves through:
+## Status of a series
 
 | Status | Meaning |
 |---|---|
-| `draft` | Being built or imported; freely editable. |
-| `in_progress` | Actively used to source and place parts. |
-| `locked` | Frozen — no more line edits, but reversible. |
-| `finished` | Finalized; a summary of what was and wasn't fully placed has been captured. |
+| **draft** | The list is being prepared. |
+| **in progress** | Boards are being built. |
+| **locked** | Nothing can be changed any more. |
+| **finished** | Done and closed, with a summary of what was placed. |
 
-`locked` and `finished` are both **closed**: every edit, scan, split/merge, or
-finalize action is rejected once a BOM is closed. The one exception is the series
-header: users with the `production` area at level `admin` (and superusers) can still
-change its **name**, **description** and **planned date**. Each such edit is recorded as
-a note on the series. See [Production overview](overview.md).
+A locked or finished series cannot be edited or scanned into. Only its name, description and planned date can still be changed by a production
+administrator, see [Production overview](overview.md#editing-a-locked-series).
 
-## BOM lines
+## Import a BOM
 
-Each BOM line (`TemplateComponent`) groups one or more physical designators (e.g.
-`R1`, `R2`, `R3`) that share the same part — `refs` lists the designators, and
-`qty_per_board` is how many of them exist on one board. A line can be:
+In the **BOM** tab import the netlist (XML) exported from KiCad: **Import file**, or its web address. The imported list is the **template**;
+for building, make a **working** copy of it with **Create working series**. When the board changes, import the new netlist into the template and
+make a new working series.
 
-- **linked** to a warehouse component, or
-- **unlinked** — common right after importing a netlist, before someone has matched
-  the imported `value` + `footprint` to a catalog component.
+You can also add single lines by hand with **Add manual line**.
 
-### Linking, splitting, and merging
+## Link lines to the warehouse
 
-- Assigning a component to **all** refs of a line links the whole line.
-- Assigning a component to a **subset** of refs splits them off into a new line,
-  leaving the rest on the original line.
-- Assigning a component that's already linked to another line in the same BOM
-  **merges** the refs (and their scan history) into that existing line instead of
-  creating a duplicate.
-- Unlinking a line clears its component, so a reserved BOM stops holding that
-  component for the line. Its sourced/placed progress is not reset.
+A line is one part with all its positions on the board, e.g. *R1, R2, R7 = 10k*. Before it can be compared with the stock, you have to say which
+warehouse component it is. Lines without a component are marked **Unlinked**.
+
+- Choose the component on the line and it is linked for all its positions.
+- Choose it only for **some positions** and they are split into a line of their own.
+- Choose a component that another line already has and the two lines are joined, with everything scanned so far.
+- Removing the link keeps the progress of the line.
 
 ## Reserving a BOM
 
-A BOM can be planned without holding any stock. **Reserve BOM** makes it hold, in its
-warehouse, what each line still needs:
+**Reserve BOM** holds the parts for this series, so that others do not count on them. It holds what still has to be placed: as you place
+parts, the hold gets smaller, and when you change the number of boards, it follows.
 
-`remaining = needed_total − placed_total` (zero for `dnp` lines).
-
-Nothing is copied when you reserve. The held quantity is recalculated from the BOM every
-time, so it follows changes to `qty_planned`, added or unlinked lines, and placed parts.
-A finished BOM holds nothing. **Unreserve BOM** releases the hold.
-
-- The BOM's warehouse (`stock_warehouse`) is chosen in the picker next to the button.
-  When it is not set, your home location's warehouse is used, or the only warehouse
-  if there is just one. Changing it moves the hold to the new warehouse.
-- Reserved BOMs carry a **Reserved** badge in the product's BOM list.
-- Only working series can be reserved; closed BOMs cannot be reserved.
+- Choose the warehouse in the picker next to the button. By default it is the one of your home location.
+- A reserved series has the **Reserved** badge. **Unreserve BOM** releases the parts, finishing the series does so too.
+- Only a working series that is not closed can be reserved.
 
 ## Availability
 
-Each line's availability is computed for the BOM's warehouse:
-
-- `needed_total` — `qty_per_board × qty_planned` (or a manual `qty_override_total`
-  when set). `remaining` is what is still to be placed.
-- `here` — in the BOM's warehouse: `on_hand` (stocked packets), `reserved_by_others`
-  (manual reservations, other BOMs, and other lines of this BOM) and `free`.
-  The line's own hold is not counted against it.
-- `in_stock` — what the line can use there (`free`, never below zero).
-- `elsewhere` — other warehouses with free stock. This is shown for information
-  only and never counted.
-- `incoming` (in `here`) — ordered purchases and open transfers on their way to the warehouse.
-- `status` — `ok` when the warehouse covers `remaining`, `incoming` when stock on its way
-  covers the rest, `elsewhere` when other warehouses could cover the shortage, `missing`
-  when nothing can, `unlinked` for lines without a component.
-- `shortage` — true when `remaining` exceeds `in_stock`.
+What is available is counted in the warehouse of the BOM: stock there, minus what is held by others. The hold of this series is not subtracted.
+Stock in other warehouses and parts on the way are shown, but not counted.
 
 In the BOM table the **Warehouse** column leads with the number available for the line
 (box icon) and the number still needed (target icon). Below are icons for the warehouse,
@@ -103,10 +74,6 @@ to see who else needs the part before you take the last bag.
 
 ![BOMs that use a component, grouped by product](../../img/used-in-boms.webp)
 
-The same computation can include `total_in_home`, stock scoped to the signed-in
-user's home location subtree, useful for "do I personally have enough on my bench"
-checks.
-
 ## Requesting missing parts
 
 When a line is short in the BOM's warehouse, its Warehouse cell offers **Request N**: it files a
@@ -124,15 +91,14 @@ warehouse. **Request missing** in the toolbar does this for every short line at 
 
 ## Sourcing and placing
 
-Scanning a barcode against a BOM line records a `TemplateComponentScan`, in one of
-two modes:
+Building has two steps and each is recorded by scanning the label of the bag:
 
-- **sourced** — the parts have been pulled and are ready to place.
-- **placed** — the parts have actually been soldered/assembled. Placing deducts
-  stock immediately via a linked stock operation — stock is not deducted at lock or
-  finalize time.
+- **Sourced** — you took the parts out of the shelf and they are ready.
+- **Placed** — the parts are on the board. **Only now are they taken from the stock.**
 
-Scans can be undone (`undo-last-scan`) or removed individually.
+A mistake is fixed by **Undo last scan**, or by removing a single scan on the line. Placed parts are then returned to the bag.
+
+![Production tab with the progress of each line](../../img/production-lines.webp)
 
 ### Production tab
 
@@ -166,42 +132,20 @@ Scans can be undone (`undo-last-scan`) or removed individually.
 
 ## Lock and finalize
 
-- **Lock** freezes the BOM (`status = locked`) without touching stock — use it to
-  stop further edits while still deciding whether to proceed.
-- **Finalize** (`status = finished`) computes a final per-line summary
-  (`needed_total`, `placed_total`, `deducted_total`) and returns the list of lines
-  that were never fully placed, so you can see at a glance what's still outstanding
-  before closing out the run.
+The **Finalize & Lock** tab shows what was needed, placed and taken from the stock. Lines that are not complete are highlighted.
 
-## Duplicating and re-importing
+![Finalize tab with incomplete lines highlighted](../../img/finalize.webp)
 
-- **Duplicate** copies a BOM (useful for starting a new revision without losing the
-  original).
-- BOMs can be **imported** from an uploaded netlist/XML file or from a URL, and later
-  **re-imported** to refresh from the original source — this is where the
-  `series_kind` distinction between a `template` (the imported reference copy) and a
-  `working` copy (the one actually used for production) comes in.
+- **Lock** stops all changes and scanning, also returning placed parts to stock. It cannot be unlocked in the app, so lock only when
+  you are sure.
+- **Finalize** closes the series. What was not placed stays in the warehouse.
+- **Finished product into the warehouse** books the finished boards as stock, see
+  [Assembly guides](assembly-guides.md#pcb-series-end-in-the-warehouse-too).
 
-## API
+## For the next series
 
-Endpoints live under `/api/v1/production/` (`folders`, `productions`, `templates`,
-`template-components`, `realizations`, `realization-components`), with actions such
-as `templates/<id>/lock/`, `templates/<id>/finalize/`, `templates/<id>/availability/`,
-`templates/<id>/scan/`, and `template-components/<id>/split/` /
-`.../merge/` / `.../set-component/`.
-
-The same read/write surface is available over MCP: `list_productions`,
-`get_production`, `list_boms`, `get_bom`, `get_bom_availability` (read),
-`update_bom`, `set_bom_line_component`, `unlink_bom_line_component`, `lock_bom`,
-`finalize_bom` (write) — see [MCP integration](../settings/mcp.md).
-
-Over MCP, a netlist and an iBOM are attached from an HTTPS link that the server downloads
-itself:
-
-- `import_bom_netlist_from_url` follows the same rules as **Import** in the app: it imports
-  into a template or empty series, creates a working copy, and makes no change when the file
-  is the same as the last import.
-- `set_bom_ibom_from_url` stores the iBOM page the same way as an upload.
+**Duplicate** a series to build the same board again. An assistant can prepare BOMs over [MCP](../settings/mcp.md); the API is described
+[for developers](../../developer/api.md#production).
 
 ## Related topics
 
