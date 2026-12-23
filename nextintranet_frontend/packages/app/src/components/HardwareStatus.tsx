@@ -1,4 +1,5 @@
 import { useState, useSyncExternalStore } from "react"
+import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu"
 import { useQueries } from "@tanstack/react-query"
 import { nextIO, type HardwareDeviceStatus, type ScannerDelivery } from "@nextintranet/core"
 import { Printer, ScanBarcode, Settings } from "lucide-react"
@@ -12,7 +13,6 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
@@ -20,10 +20,15 @@ import { scanTarget, setScannerMode, useScannerRouting, type ScannerMode, type S
 import { cn } from "@/lib/utils"
 
 const MODES: Array<{ value: ScannerMode; label: string; hint: string }> = [
-  { value: "auto", label: "Automatic", hint: "The page when it uses the scanner, otherwise lookup" },
-  { value: "page", label: "Page only", hint: "Never opens the scanned item" },
-  { value: "lookup", label: "Global lookup", hint: "Always opens the scanned item, on any page" },
-  { value: "off", label: "Off", hint: "Ignore scans in this browser tab" },
+  { value: "auto", label: "Auto", hint: "The page if it uses scans, else lookup" },
+  { value: "page", label: "Page", hint: "Only the page, never opens the item" },
+  { value: "lookup", label: "Lookup", hint: "Always opens the scanned item" },
+  { value: "off", label: "Off", hint: "Scans are ignored in this tab" },
+]
+
+const DELIVERIES: Array<{ value: ScannerDelivery; label: string; hint: string }> = [
+  { value: "fixed", label: "One tab", hint: "Stays in this tab, wherever you click" },
+  { value: "focused", label: "Follow focus", hint: "The tab or window you used last" },
 ]
 
 const targetLabel = (target: ScanTarget) => {
@@ -47,6 +52,49 @@ const isScannerTab = () => nextIO.isScannerTab()
 function Dot({ connected, className }: { connected: boolean; className?: string }) {
   return (
     <span className={cn("h-2 w-2 shrink-0 rounded-full", connected ? "bg-emerald-500" : "bg-muted-foreground/40", className)} />
+  )
+}
+
+/** One-line choice in the menu; the hint of the chosen option is below it, the others have a tooltip. */
+function SegmentedChoice<T extends string>({ label, value, options, hint, onChange }: {
+  label: string
+  value: T
+  options: Array<{ value: T; label: string; hint: string }>
+  hint?: string
+  onChange: (value: T) => void
+}) {
+  return (
+    <div className="px-2 py-1 text-xs">
+      <div className="flex items-center gap-2">
+        <span className="w-8 shrink-0 text-muted-foreground">{label}</span>
+        <DropdownMenuRadioGroup
+          aria-label={label}
+          value={value}
+          onValueChange={(next) => onChange(next as T)}
+          className="flex flex-1 rounded-md bg-muted p-0.5"
+        >
+          {options.map((option) => (
+            <DropdownMenuPrimitive.RadioItem
+              key={option.value}
+              value={option.value}
+              title={option.hint}
+              // Keep the menu open, so the result of the choice is visible.
+              onSelect={(event) => event.preventDefault()}
+              className={cn(
+                "flex-1 cursor-pointer select-none whitespace-nowrap rounded-sm px-2 py-1 text-center text-muted-foreground outline-none",
+                "focus:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
+                "data-[state=checked]:bg-background data-[state=checked]:font-medium data-[state=checked]:text-foreground data-[state=checked]:shadow-sm",
+              )}
+            >
+              {option.label}
+            </DropdownMenuPrimitive.RadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </div>
+      <div className="truncate pl-10 pt-0.5 text-[11px] text-muted-foreground">
+        {hint ?? options.find((option) => option.value === value)?.hint}
+      </div>
+    </div>
   )
 }
 
@@ -124,7 +172,7 @@ export function HardwareStatus() {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="max-h-[var(--radix-dropdown-menu-content-available-height)] w-80 overflow-y-auto">
         <DropdownMenuLabel>Devices</DropdownMenuLabel>
-        {devices.length === 0 && <p className="px-2 pb-1 text-xs text-muted-foreground">No station or scanner set up.</p>}
+        {devices.length === 0 && <div className="px-2 pb-1 text-xs text-muted-foreground">No station or scanner set up.</div>}
         {devices.map((device, index) => (
           <div key={device.id} className="px-2 pb-1 text-xs">
             <div className="flex min-h-6 items-center gap-2">
@@ -158,8 +206,8 @@ export function HardwareStatus() {
                     {printer.isDefault && <span className="shrink-0 text-[10px]">default</span>}
                   </div>
                 ))}
-                {printerQueries[index]?.isError && <p>Printers are not available.</p>}
-                {printerQueries[index]?.data?.length === 0 && <p>No printers.</p>}
+                {printerQueries[index]?.isError && <div>Printers are not available.</div>}
+                {printerQueries[index]?.data?.length === 0 && <div>No printers.</div>}
               </div>
             )}
           </div>
@@ -175,50 +223,21 @@ export function HardwareStatus() {
           )}
         </DropdownMenuLabel>
         {!active && (
-          <DropdownMenuItem className="text-primary" onSelect={() => nextIO.setScannerDelivery("fixed")}>
+          <DropdownMenuItem className="py-1 text-xs text-primary" onSelect={() => nextIO.setScannerDelivery("fixed")}>
             <ScanBarcode className="mr-2 h-4 w-4" />
             Use the scanner in this tab
           </DropdownMenuItem>
         )}
-        <DropdownMenuRadioGroup value={routing.mode} onValueChange={(value) => setScannerMode(value as ScannerMode)}>
-          {MODES.map((mode) => (
-            <DropdownMenuRadioItem key={mode.value} value={mode.value}>
-              <span>
-                {mode.label}
-                <span className="block text-xs text-muted-foreground">{mode.hint}</span>
-              </span>
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-          Which tab of this browser takes scans
-        </DropdownMenuLabel>
-        <DropdownMenuRadioGroup
+        <SegmentedChoice label="Mode" value={routing.mode} options={MODES} onChange={setScannerMode} />
+        <SegmentedChoice
+          label="Tab"
           value={delivery}
-          onValueChange={(value) => nextIO.setScannerDelivery(value as ScannerDelivery)}
-        >
-          <DropdownMenuRadioItem value="fixed">
-            <span>
-              One tab
-              <span className="block text-xs text-muted-foreground">
-                {fixedHere
-                  ? "This tab takes all scans"
-                  : delivery === "fixed" && !active
-                    ? "Another tab takes all scans"
-                    : "Stays in this tab, wherever you click"}
-              </span>
-            </span>
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="focused">
-            <span>
-              Follow focus
-              <span className="block text-xs text-muted-foreground">The tab or window you used last</span>
-            </span>
-          </DropdownMenuRadioItem>
-        </DropdownMenuRadioGroup>
+          options={DELIVERIES}
+          hint={delivery === "fixed" && fixedHere ? "This tab takes all scans" : delivery === "fixed" && !active ? "Another tab takes all scans" : undefined}
+          onChange={(value) => nextIO.setScannerDelivery(value)}
+        />
         <DropdownMenuSeparator />
-        <DropdownMenuItem asChild>
+        <DropdownMenuItem asChild className="py-1 text-xs">
           <Link to="/setting/hardware">
             <Settings className="mr-2 h-4 w-4" />
             Hardware settings

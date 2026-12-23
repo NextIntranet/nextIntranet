@@ -75,12 +75,12 @@ the last scan, and the scanner mode:
 
 | Mode | What a scan does |
 |---|---|
-| **Automatic** | The page takes it when it uses the scanner, otherwise the scanned item opens. |
-| **Page only** | Only the page takes it; the scanned item never opens. |
-| **Global lookup** | The scanned item always opens, even on pages that use the scanner. |
+| **Auto** | The page takes it when it uses the scanner, otherwise the scanned item opens. |
+| **Page** | Only the page takes it; the scanned item never opens. |
+| **Lookup** | The scanned item always opens, even on pages that use the scanner. |
 | **Off** | Scans are ignored. |
 
-The mode belongs to one browser tab and survives a reload; a mode other than Automatic is
+The mode belongs to one browser tab and survives a reload; a mode other than Auto is
 outlined in amber. A focused text field with a scanner icon takes the scan in every mode.
 
 ### Several tabs or windows
