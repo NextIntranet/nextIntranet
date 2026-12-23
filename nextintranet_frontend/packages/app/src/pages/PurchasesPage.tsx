@@ -9,6 +9,7 @@ import Select from "@/components/ui/react-select"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { ScanInput } from "@/components/ScanInput"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -1346,13 +1347,13 @@ export function PurchasesPage() {
                                       Open component
                                     </Link>
                                   )}
-                                  <input
+                                  <ScanInput
                                     value={draft.symbol}
                                     onChange={(event) =>
                                       setDraftValue(item.id, { symbol: event.target.value })
                                     }
                                     placeholder="Symbol"
-                                    className={compactCellInput}
+                                    className={`${compactCellInput} rounded-none focus-visible:ring-0 focus-visible:ring-offset-0`}
                                     disabled={!canEdit || mutationBusy}
                                   />
                                   {item.item_type === "non_stock" && (
@@ -1707,7 +1708,7 @@ export function PurchasesPage() {
                           <label className="text-xs font-semibold uppercase text-muted-foreground">
                             MFPN / symbol
                           </label>
-                          <Input
+                          <ScanInput
                             value={manualItemForm.symbol}
                             onChange={(event) =>
                               setManualItemForm((prev) => ({ ...prev, symbol: event.target.value }))

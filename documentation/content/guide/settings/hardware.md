@@ -68,9 +68,9 @@ does (opening the item, booking a part). Leave the field or click the icon again
 
 - A scan replaces the content of the field. In the note of a delivery line it is added after
   a comma, so you can scan several serial numbers in a row.
-- Available in: external identifier codes of components and packets, the order code of a
-  component's supplier, the symbol of a manually added purchase item, and parcel tracking
-  numbers and line notes of delivery notes.
+- Available in: external identifier codes of components and packets, the supplier's symbol
+  (order code) on a component, when creating a component from a supplier and on purchase
+  items, and parcel tracking numbers and line notes of delivery notes.
 - This works with scanners connected through a station or Web Serial. A scanner in keyboard
   mode types into any focused field by itself.
 

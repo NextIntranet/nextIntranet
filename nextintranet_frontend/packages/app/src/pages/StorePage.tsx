@@ -16,6 +16,7 @@ import { TreeFilter, type TreeExpandCommand } from '@/components/TreeFilter';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { ScanInput } from '@/components/ScanInput';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { toast } from 'sonner';
@@ -1204,7 +1205,7 @@ export function StorePage() {
             </div>
             <div className="space-y-2">
               <label className="text-sm font-medium text-foreground">Part number / symbol</label>
-              <Input
+              <ScanInput
                 value={fromSupplierForm.symbol}
                 onChange={(e) => setFromSupplierForm({ ...fromSupplierForm, symbol: e.target.value })}
                 placeholder="e.g. BCM2837"
