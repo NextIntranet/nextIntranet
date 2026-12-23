@@ -7,6 +7,7 @@ import { confirmAction } from "@/components/ConfirmDialog"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { ScanInput } from "@/components/ScanInput"
 import { cn } from "@/lib/utils"
 
 import { useOrderAction } from "./CommitField"
@@ -350,11 +351,13 @@ function DeliveryDialog({
                           </div>
                         )}
                         {draft && editable ? (
-                          <input
+                          <ScanInput
+                            scanMode="append"
                             aria-label={`Note to ${name}`}
                             value={notes[itemId] ?? ""}
                             placeholder="Note, e.g. serial numbers"
-                            className="mt-0.5 w-full rounded border border-transparent bg-transparent px-0 py-0.5 text-xs text-muted-foreground hover:border-input focus:border-input focus:px-1 focus:outline-none"
+                            wrapperClassName="mt-0.5"
+                            className="h-6 rounded border-transparent bg-transparent px-0 py-0.5 text-xs text-muted-foreground hover:border-input focus:border-input focus:pl-1 focus-visible:ring-0 focus-visible:ring-offset-0"
                             onChange={(event) => setNotes((previous) => ({ ...previous, [itemId]: event.target.value }))}
                           />
                         ) : (
@@ -442,12 +445,13 @@ function DeliveryDialog({
           {parcels.length === 0 && <p className="text-xs text-muted-foreground">No parcels yet.</p>}
           {parcels.map((row, index) => (
             <div key={row.id ?? `new-${index}`} className="flex items-center gap-2">
-              <Input
+              <ScanInput
                 aria-label={`Tracking number of parcel ${index + 1}`}
                 placeholder="Tracking number"
                 value={row.tracking_number}
                 disabled={!editable}
-                className="h-8 flex-1 font-mono text-xs"
+                wrapperClassName="flex-1"
+                className="h-8 font-mono text-xs"
                 onChange={(event) =>
                   setParcels((previous) =>
                     previous.map((item, at) => (at === index ? { ...item, tracking_number: event.target.value } : item)),

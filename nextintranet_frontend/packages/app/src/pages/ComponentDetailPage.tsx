@@ -62,6 +62,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
+import { ScanInput } from "@/components/ScanInput"
 import { Separator } from "@/components/ui/separator"
 import { Switch } from "@/components/ui/switch"
 import {
@@ -3314,7 +3315,7 @@ export function ComponentDetailPage() {
             </div>
             <div className="space-y-2">
               <label className="text-sm font-medium text-foreground">Code</label>
-              <Input
+              <ScanInput
                 ref={identifierInputRef}
                 value={identifierForm.identifier}
                 onChange={(e) =>
@@ -3411,7 +3412,7 @@ export function ComponentDetailPage() {
                   </button>
                 )}
               </div>
-              <Input
+              <ScanInput
                 value={supplierForm.symbol}
                 onChange={(e) => setSupplierForm({ ...supplierForm, symbol: e.target.value })}
                 placeholder="Order code"

@@ -17,6 +17,8 @@ import type {
 
 type EventHandler = (event: HwEvent) => void
 
+type ScanInterceptor = (text: string, event: HwEvent) => void
+
 type AgentStatus = Record<string, unknown>
 
 type AgentRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> }
@@ -121,6 +123,7 @@ export class NextIOClient {
   private profile: StationProfile
   private connections = new Map<string, AgentConnection>()
   private handlers = new Map<string, Set<EventHandler>>()
+  private scanInterceptor: ScanInterceptor | null = null
   private browserSerialManager = new BrowserSerialManager((event) => this.emit(event))
 
   constructor(initialProfile?: StationProfile) {
@@ -160,6 +163,17 @@ export class NextIOClient {
     this.handlers.set(eventType, existing)
     return () => {
       existing.delete(handler)
+    }
+  }
+
+  /**
+   * Take over all scans, e.g. while a text field is waiting for one: `scanner.data` handlers are
+   * skipped until the returned function is called. The latest interceptor wins.
+   */
+  interceptScans(interceptor: ScanInterceptor): () => void {
+    this.scanInterceptor = interceptor
+    return () => {
+      if (this.scanInterceptor === interceptor) this.scanInterceptor = null
     }
   }
 
@@ -278,9 +292,14 @@ export class NextIOClient {
   }
 
   private emit(event: HwEvent): void {
-    const directHandlers = this.handlers.get(event.type) ?? new Set<EventHandler>()
-    for (const handler of directHandlers) {
-      handler(event)
+    const scanText = event.type === "scanner.data" ? (event.payload as { text?: string } | undefined)?.text : undefined
+    if (this.scanInterceptor && scanText?.trim()) {
+      this.scanInterceptor(scanText, event)
+    } else {
+      const directHandlers = this.handlers.get(event.type) ?? new Set<EventHandler>()
+      for (const handler of directHandlers) {
+        handler(event)
+      }
     }
 
     const wildcardHandlers = this.handlers.get("*") ?? new Set<EventHandler>()
