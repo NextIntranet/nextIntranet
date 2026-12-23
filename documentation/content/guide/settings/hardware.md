@@ -68,6 +68,8 @@ does (opening the item, booking a part). Leave the field or click the icon again
 
 - A scan replaces the content of the field. In the note of a delivery line it is added after
   a comma, so you can scan several serial numbers in a row.
+- The code is written exactly as the scanner sent it. A 2D code from a distributor's bag is not
+  split, so the field gets its whole content.
 - Available in: external identifier codes of components and packets, the supplier's symbol
   (order code) on a component, when creating a component from a supplier and on purchase
   items, and parcel tracking numbers and line notes of delivery notes.

@@ -15,9 +15,6 @@ export interface ScanInputProps extends InputProps {
   wrapperClassName?: string
 }
 
-/** Barcodes such as ISO 15434 carry control characters that do not belong in a text field. */
-const cleanScan = (text: string) => text.replace(/[\u0000-\u001f\u007f]+/gu, " ").trim()
-
 /** Change the value the way typing does, so the field's own `onChange` runs. */
 function typeValue(input: HTMLInputElement, value: string) {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value)
@@ -26,7 +23,8 @@ function typeValue(input: HTMLInputElement, value: string) {
 
 /**
  * Text field that takes scans from the hardware barcode scanner. While it has focus (click into it
- * or on its scanner icon), a scanned code is written here and nothing else reacts to that scan.
+ * or on its scanner icon), a scanned code is written here as it was read, including the control
+ * characters of 2D codes, and nothing else reacts to that scan.
  * A drop-in replacement for `Input`.
  */
 export const ScanInput = forwardRef<HTMLInputElement, ScanInputProps>(function ScanInput(
@@ -44,7 +42,7 @@ export const ScanInput = forwardRef<HTMLInputElement, ScanInputProps>(function S
     let last: { text: string; ts: number } | null = null
     return nextIO.interceptScans((raw) => {
       const input = inputRef.current
-      const text = cleanScan(raw)
+      const text = raw.trim()
       if (!input || !text) return
       const now = Date.now()
       const repeated = last?.text === text && now - last.ts < DEDUPE_MS
