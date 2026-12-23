@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useRef } from "react"
+import { Link } from "react-router-dom"
 
 import { MarkdownView } from "@/components/MarkdownView"
 import { cn } from "@/lib/utils"
 import {
+  buildDocumentationHref,
   getDocumentationPage,
+  resolveDocumentationImage,
+  resolveDocumentationLink,
   scrollDocumentationToHash,
   type DocPagePath,
 } from "@/lib/documentation"
@@ -69,6 +73,35 @@ export function DocumentationArticle({
       <MarkdownView
         content={docPage.content}
         onDocumentationNavigate={onDocumentationNavigate}
+        renderLink={(href, children) => {
+          const target = href ? resolveDocumentationLink(resolvedPath, href) : null
+          if (!target) return undefined
+          return (
+            <Link
+              to={buildDocumentationHref(target.page, target.hash)}
+              onClick={(event) => {
+                // In the help sheet the page opens there.
+                if (!onDocumentationNavigate) return
+                event.preventDefault()
+                onDocumentationNavigate(target.page, target.hash)
+              }}
+            >
+              {children}
+            </Link>
+          )
+        }}
+        renderImage={(src, alt) => {
+          const url = src ? resolveDocumentationImage(resolvedPath, src) : null
+          if (!url) return undefined
+          return (
+            <img
+              src={url}
+              alt={alt}
+              loading="lazy"
+              className="block max-h-[32rem] max-w-full rounded-lg border border-border"
+            />
+          )
+        }}
       />
     </div>
   )

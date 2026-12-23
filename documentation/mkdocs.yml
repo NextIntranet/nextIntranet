@@ -55,6 +55,7 @@ nav:
   - Documentation:
     - Getting started: guide/getting-started.md
     - Search: guide/search.md
+    - Scanning barcodes: guide/scanning.md
     - Warehouse:
       - Components: guide/warehouse/components.md
       - Categories: guide/warehouse/categories.md

@@ -106,6 +106,7 @@ Commit `package.json` and `pnpm-lock.yaml` together, otherwise Docker build fail
 
 - Source: `documentation/content/**/*.md` (frontmatter: `title`, `description`, optional `draft: true`).
 - After adding or renaming pages: update `documentation/mkdocs.yml` nav **and** run `pnpm docs:manifest` from `nextintranet_frontend/`.
+- Screenshots: WebP in `documentation/content/img/`, linked relative to the page; made-up data only.
 - Internal design docs/plans: `docs/` (not published).
 - Use `DocLink` for deep links to docs pages; `DocHelpButton` for contextual help sheets.
 

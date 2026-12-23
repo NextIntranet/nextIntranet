@@ -40,4 +40,5 @@ user account.
 - [Components](warehouse/components.md), [Categories](warehouse/categories.md), [Locations](warehouse/locations.md) — the core warehouse catalog
 - [Purchases](warehouse/purchases.md), [Inventory](warehouse/inventory.md) — day-to-day warehouse operations
 - [BOMs](production/boms.md) — production BOM workflows
+- [Scanning barcodes](scanning.md) — working with a barcode scanner
 - [Print queues](printing/print-queues.md) — printing labels for components, packets, and locations

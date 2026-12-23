@@ -26,6 +26,7 @@ Catalog, stock, and day-to-day warehouse operations.
 - [Inventory (stocktaking)](guide/warehouse/inventory.md) — count campaigns and the valuation report
 - [Put-away check](guide/warehouse/put-away.md) — scan-and-verify shelving
 - [Search](guide/search.md) — find anything by name, code, or scanned label
+- [Scanning barcodes](guide/scanning.md) — use a barcode scanner, scan into fields, choose where scans go
 
 ## Production
 

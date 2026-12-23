@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-20T16:45:58.229Z",
+  "generatedAt": "2026-12-23T14:44:11.187Z",
   "pages": [
     {
       "path": "",
@@ -735,6 +735,60 @@
       ]
     },
     {
+      "path": "guide/scanning",
+      "file": "guide/scanning.md",
+      "title": "Scanning barcodes",
+      "description": "Use a barcode scanner in NextIntranet — see where a scan goes, scan into text fields, switch scanner modes and work in several tabs.",
+      "draft": false,
+      "headings": [
+        {
+          "level": 1,
+          "text": "Scanning barcodes",
+          "id": "scanning-barcodes"
+        },
+        {
+          "level": 2,
+          "text": "What happens after a scan",
+          "id": "what-happens-after-a-scan"
+        },
+        {
+          "level": 2,
+          "text": "The scanner icon in the top bar",
+          "id": "the-scanner-icon-in-the-top-bar"
+        },
+        {
+          "level": 2,
+          "text": "Scanning into a text field",
+          "id": "scanning-into-a-text-field"
+        },
+        {
+          "level": 2,
+          "text": "Pages that use the scanner",
+          "id": "pages-that-use-the-scanner"
+        },
+        {
+          "level": 2,
+          "text": "Changing what a scan does",
+          "id": "changing-what-a-scan-does"
+        },
+        {
+          "level": 2,
+          "text": "Working in several tabs or windows",
+          "id": "working-in-several-tabs-or-windows"
+        },
+        {
+          "level": 2,
+          "text": "When scanning does not work",
+          "id": "when-scanning-does-not-work"
+        },
+        {
+          "level": 2,
+          "text": "Related topics",
+          "id": "related-topics"
+        }
+      ]
+    },
+    {
       "path": "guide/search",
       "file": "guide/search.md",
       "title": "Search",
@@ -804,6 +858,11 @@
           "level": 1,
           "text": "Hardware",
           "id": "hardware"
+        },
+        {
+          "level": 2,
+          "text": "Which way to connect a scanner",
+          "id": "which-way-to-connect-a-scanner"
         },
         {
           "level": 2,
@@ -1057,13 +1116,13 @@
         },
         {
           "level": 2,
-          "text": "4. Try it",
-          "id": "4-try-it"
+          "text": "4. Write the configuration file",
+          "id": "4-write-the-configuration-file"
         },
         {
           "level": 3,
-          "text": "Options",
-          "id": "options"
+          "text": "Other ways to set it",
+          "id": "other-ways-to-set-it"
         },
         {
           "level": 2,
@@ -1079,6 +1138,11 @@
           "level": 2,
           "text": "Updating",
           "id": "updating"
+        },
+        {
+          "level": 3,
+          "text": "Moving the settings into the configuration file",
+          "id": "moving-the-settings-into-the-configuration-file"
         },
         {
           "level": 2,

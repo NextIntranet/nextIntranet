@@ -38,9 +38,12 @@ Two extra warnings can appear under a verdict:
 
 All three input paths work on this page:
 
-- **Hardware scanner** — any scanner connected through the hardware agent or a
-  browser serial port (see *Settings → Hardware*). While the put-away page is open,
-  scans are handled by the page instead of navigating to the packet detail page.
+- **Hardware scanner** — any scanner connected through a station or the browser
+  (see [Hardware](../settings/hardware.md)). While the put-away page is open, scans are
+  handled by the page instead of opening the bag. The top bar then shows *Put-away check*
+  next to the scanner icon, see [Scanning barcodes](../scanning.md).
+
+  ![Put-away check waiting for a scan](../../img/put-away-scanner.webp)
 - **Camera** — press *Camera* to scan with a phone or webcam. The camera stays open
   between scans so a whole shelf can be checked in one go.
 - **Manual entry** — type or paste a code into the input and press Enter. This also

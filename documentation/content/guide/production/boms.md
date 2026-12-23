@@ -93,10 +93,15 @@ missing.
 Next to each linked component, in both the BOM and the Production tab, a warehouse badge
 shows how many pieces are on hand in the BOM's warehouse. Hover it to see where the component
 is stored: a tree of locations across all warehouses with the bags in each. Click the badge to
-keep the list open.
+keep the list open. A bag or a position in the list is a link to its page.
+
+![Stock locations of a component: two bags on a shelf in Prague and one in Brno](../../img/stock-locations.webp)
 
 The list icon beside it works the same way and shows every BOM that uses the component,
-grouped by product, with its status, planned date and the quantity it still reserves.
+grouped by product, with its status, planned date and the quantity it still reserves. Use it
+to see who else needs the part before you take the last bag.
+
+![BOMs that use a component, grouped by product](../../img/used-in-boms.webp)
 
 The same computation can include `total_in_home`, stock scoped to the signed-in
 user's home location subtree, useful for "do I personally have enough on my bench"
@@ -131,6 +136,8 @@ Scans can be undone (`undo-last-scan`) or removed individually.
 
 ### Production tab
 
+- **Scanner** — while the tab is open it takes all scans, see
+  [Scanning barcodes](../scanning.md) for looking at a bag without leaving production.
 - **Scanner mode** — **Find** only locates the line, **Source** books parts as sourced,
   **Place** books them as placed.
 - **Source: Packets / Count** — in Source mode, choose how a scanned bag is booked:
