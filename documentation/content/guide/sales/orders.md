@@ -9,6 +9,21 @@ An order ("zakázka") is one job for one customer. It holds what you sell, what 
 cost you, and every document that went to the customer: quote, proforma invoice and
 invoice. You find it under **Sales** in the sidebar.
 
+![List of orders with their status, payments and deliveries](../../img/orders.webp)
+
+## From a quote to a paid invoice
+
+1. **New order** — choose the customer, currency and language.
+2. Add what you sell under [Items](#items).
+3. Issue a **Quote** and send its PDF to the customer.
+4. When the customer agrees, issue a **Proforma invoice** if you want money in advance, and record the [payment](#payments-in-parts).
+5. Send the goods and record a [delivery](#deliveries).
+6. Issue the **Invoice** and record its payment. The order is then **Paid**.
+
+You can skip what you do not need, for example go straight to the invoice.
+
+![Order with its steps, items and totals](../../img/order.webp)
+
 ## Setup
 
 The rarely changed setup lives in **Settings → Sales**:
@@ -21,6 +36,7 @@ The rarely changed setup lives in **Settings → Sales**:
   profiles, for example a company and a sole trader.
 - **Number series** (optional): how orders and documents are numbered, see
   [Numbering](#numbering).
+- **Carriers**: who delivers your parcels, see [Deliveries](#deliveries).
 - **Payment methods**: the forms of payment an order can have, see
   [Payment methods](#payment-methods).
 
@@ -42,17 +58,17 @@ orders. The orders list has a **Responsible** column and a **Mine only** filter.
 
 | Status | Meaning | Reached by |
 |--------|---------|------------|
-| `draft` | Being prepared, nothing sent yet. | Creating the order |
-| `quoted` | A quote was sent, waiting for the customer. | Issuing a quote |
-| `in_progress` | Accepted and being delivered. | Issuing a proforma invoice |
-| `awaiting_payment` | Invoiced, waiting for the payment. | Issuing an invoice |
-| `paid` | Invoiced and paid. | Paying the last open invoice in full |
-| `cancelled` | Cancelled or lost. | **Cancel order** in the order menu |
+| **Draft** | Being prepared, nothing sent yet. | Creating the order |
+| **Quote sent** | A quote was sent, waiting for the customer. | Issuing a quote |
+| **In progress** | Accepted and being delivered. | Issuing a proforma invoice |
+| **Awaiting payment** | Invoiced, waiting for the payment. | Issuing an invoice |
+| **Paid** | Invoiced and paid. | Paying the last open invoice in full |
+| **Cancelled** | Cancelled or lost. | **Cancel order** in the order menu |
 
 Documents only move an order forward. To correct the status, or to skip a step, click
 the step in the bar at the top of the order.
 
-Items can be changed in `draft`, `quoted` and `in_progress`. Later they are locked;
+Items can be changed until the order is invoiced. Later they are locked;
 move the order back to **In progress** to edit them.
 
 ### What the order page shows
@@ -87,16 +103,13 @@ button again, closes it.
 
 Every field in the table saves when you leave it; a decimal comma works.
 
-A price list item can have **options**: extras with their own price, for example a
-second sensor of a camera. Picking such an item opens a dialog where you tick the
-options this order includes; their prices are added to the unit price and the line's
-description lists each of them with what it adds, e.g. `+ Second sensor: 3 000,00 Kč`
-(a free option is listed by its name only). The description is printed on the documents
-and can be edited like any other. Options are managed under the item in
-**Sales → Price list**, where an option is added together with its price: it needs one
-in at least one currency (0 if it is free). In the dialog each option shows its price
-for the order's currency and you can change it for this order; an option without a
-price there has to get one before the item can be added.
+A price list item can have **sub-items**: extras with their own price, for example a calibration certificate.
+Picking such an item opens a dialog where you tick the ones this order includes. They are listed under the
+line with their prices, also on the documents, and are added to its unit price. You can change their price for
+this order. A sub-item without a price in the order's currency has to get one first. Sub-items are managed
+under the item in **Sales → Price list**.
+
+![Price list with an item, its sub-items and prices in more currencies](../../img/price-list.webp)
 
 The same dialog appears when the picked item has **no price in the order's currency**
 (a price list item priced only in CZK in a EUR order, or any warehouse component in a
@@ -115,7 +128,7 @@ currency of the customer's previous order, otherwise the seller's default. Every
 document issued from the order is in it. The currencies on offer are the
 installation-wide list in **Settings → Currencies**, the same one purchases use.
 
-A price list item, and each of its options, can have its own price in each of those
+A price list item, and each of its sub-items, can have its own price in each of those
 currencies. Adding it to an order takes the price entered for the order's currency;
 where there is none, the base-currency price is converted by the exchange rate from
 Settings (shown as `≈`) and the dialog asks you to confirm it. Warehouse prices and unit
@@ -135,12 +148,35 @@ currency.
 - **Show unit costs** reveals what one unit costs you. It is never printed and only
   feeds the profit overview.
 
-Adding a warehouse item does not reserve or remove stock.
+Adding a warehouse item does not reserve or remove stock. To hold the parts, make a [reservation](../warehouse/reservations.md).
 
 ## Expenses and profit
 
 Record what the job cost besides the items: shipping, subcontracts, material bought on
-the side. The **Profit** card shows revenue without VAT, minus item costs and expenses.
+the side. The **Profit** card shows revenue without VAT, minus item costs and expenses. With [accounting](../accounting.md) turned on,
+payments and expenses can be passed on to it.
+
+## Deliveries
+
+The **Deliveries** card records what you sent to the customer and prints delivery notes. An order can be sent in several deliveries,
+and one delivery in several parcels.
+
+![New delivery with units to send, address, carrier and parcels](../../img/delivery.webp)
+
+1. Click **New delivery**. Everything that has not been sent yet is filled in; lower the units if you send only a part. The note of a line is
+   the place for serial numbers, you can scan them.
+2. Check the address. It is taken from the customer and can be changed for this delivery.
+3. Choose the **carrier** and enter or scan the **tracking number** of each parcel. It can also be added later.
+4. **Dispatch** the delivery. It gets its number and the delivery note can be printed.
+5. When the customer has it, mark it **delivered**.
+
+Until it is dispatched, a delivery is a draft and does not count. On the order you then see how much of each line was sent, e.g. *6/10*.
+
+- Items marked as a **service**, such as shipping or installation, are not delivered.
+- What was already delivered cannot be removed from the order.
+- A delivery note has no prices. Sending goods does not change the stock.
+
+Carriers and the links to their tracking pages are kept in **Settings → Sales**.
 
 ## Files and notes
 
@@ -195,7 +231,7 @@ invoice, asks for the amount, the date and an optional note; from the card you a
 the document when more than one is open. Once the order is invoiced, payments go to the
 invoice. The amount is prefilled with everything that is left; type less for a payment
 in part. The document then stays **Partly paid** and shows what is left, and the order
-stays in `awaiting_payment` until the last part arrives. A single payment can be removed
+stays in **Awaiting payment** until the last part arrives. A single payment can be removed
 with the cross beside it in the Payments card; **Mark as unpaid** on a paid document
 removes all of them.
 
@@ -241,7 +277,7 @@ is printed on documents in a foreign currency.
 ### Numbering
 
 A **number series** ("číselník") says how an order and its documents are numbered. Each
-series has four formats made of text and these tokens:
+series has a format for the order, for each kind of document and for delivery notes, made of text and these tokens:
 
 | Token | Meaning |
 |-------|---------|

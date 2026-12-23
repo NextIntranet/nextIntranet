@@ -11,6 +11,10 @@ Add or change files under `content/`. Use YAML frontmatter for `title`, `descrip
 
 Register new pages in `mkdocs.yml` `nav` when they should appear on the public site.
 
+## Screenshots
+
+Put them in `content/img/` as WebP and link them relative to the page: `![What it shows](../img/name.webp)`. Take them in the light theme at double resolution, cropped to what the text is about, with made-up data only. The intranet UI shows WebP images only.
+
 ## Regenerate manifest
 
 The intranet sidebar and table of contents use `manifest.json`:

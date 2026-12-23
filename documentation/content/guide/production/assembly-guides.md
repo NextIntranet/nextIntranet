@@ -24,6 +24,8 @@ Assembly guides can be turned off for the whole installation in **Settings → P
 (production admin only). The page, its API and its MCP tools are then unavailable;
 nothing is deleted and PCB assembly is not affected.
 
+![Guide editor: text on the left, preview with material on the right](../../img/assembly-guide.webp)
+
 ## Writing a guide
 
 Every level-2 heading (`## …`) starts a step. The text before the first step is the
@@ -65,6 +67,8 @@ not uploaded.
 
 **New build** on a guide asks for the number of units and opens the build page. The build
 keeps a copy of the guide as it was when it started, so later edits do not change it.
+
+![Build with its material and steps, the first one done](../../img/assembly-build.webp)
 
 The **Material** card above the steps lists what the build needs, what it has taken and
 what is available. **Reserve** holds the parts of all pending steps in the chosen warehouse,

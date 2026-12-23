@@ -45,6 +45,19 @@ const markdownModules = {
   }),
 } as Record<string, string>
 
+const imageModules = {
+  ...import.meta.glob("../../../../documentation/content/**/*.webp", {
+    query: "?url",
+    import: "default",
+    eager: true,
+  }),
+  ...import.meta.glob("../../../../../documentation/content/**/*.webp", {
+    query: "?url",
+    import: "default",
+    eager: true,
+  }),
+} as Record<string, string>
+
 function filePathFromDocPath(docPath: string) {
   if (!docPath) {
     return "index.md"
@@ -98,6 +111,36 @@ export function getDocumentationPage(docPath: string) {
     content: parsed.content,
     headings: meta?.headings ?? [],
   }
+}
+
+/** Resolves a link written relative to a page's file ("../settings/hardware.md#stations"); null for other links. */
+function resolveRelativeToPage(docPath: string, href: string): { file: string; hash?: string } | null {
+  if (!href || /^([a-z][a-z\d+.-]*:|\/|#)/i.test(href)) {
+    return null
+  }
+  const url = new URL(href, `http://docs/${filePathFromDocPath(docPath)}`)
+  return {
+    file: decodeURIComponent(url.pathname.slice(1)),
+    hash: url.hash ? decodeURIComponent(url.hash.slice(1)) : undefined,
+  }
+}
+
+export function resolveDocumentationLink(docPath: string, href: string): { page: string; hash?: string } | null {
+  const target = resolveRelativeToPage(docPath, href)
+  if (!target?.file.endsWith(".md")) {
+    return null
+  }
+  return { page: target.file.replace(/(^|\/)index\.md$|\.md$/, ""), hash: target.hash }
+}
+
+export function resolveDocumentationImage(docPath: string, src: string): string | null {
+  const target = resolveRelativeToPage(docPath, src)
+  if (!target) {
+    return null
+  }
+  const suffix = `/documentation/content/${target.file}`
+  const key = Object.keys(imageModules).find((item) => item.endsWith(suffix))
+  return key ? imageModules[key] : null
 }
 
 export function getDefaultDocumentationPath() {

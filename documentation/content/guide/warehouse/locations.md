@@ -1,77 +1,53 @@
 ---
 title: Locations
-description: Hierarchical warehouse locations, storage flags, and location maps.
+description: Describe your buildings, rooms, shelves and drawers so that everything has its place.
 ---
 
 # Locations
 
-Locations model the physical structure of a warehouse — buildings, rooms, shelves,
-bins — as a tree. Internally the model is called `Warehouse`, but in the UI and API
-paths it is always called a **location** (`/store/location`).
+Locations describe where things are: a building, a room in it, a shelf, a drawer. They form a
+tree, so a place is written as a path: *Prague / Lab / Shelf A / A1*.
 
-## Hierarchy
+Open **Warehouse → Locations**.
 
-- Every location has an optional `parent`, building an unlimited-depth tree (backed
-  by MPTT for efficient subtree queries).
-- `full_path` joins the ancestor chain with `/`, e.g. `Building A / Room 2 / Shelf 4`.
-- There is no separate "location type" field — a location is either a structural node
-  (building, room) or a storage node, distinguished only by **Can store items**. A node
-  can additionally be flagged as a **Warehouse**.
+![Tree of locations with warehouses and storage places marked by icons](../../img/locations.webp)
+
+- **Tree view** shows everything at once, **Level view** one level at a time.
+- Click a location to see its details, change it or print its label.
+
+## Add a location
+
+Click **Create location** and fill in:
+
+- **Name** — only its own name, e.g. `A1`. The path is put together by itself.
+- **Parent** — the place it belongs to. Type to search in the tree.
+- **Can store items** — see below.
+- **Warehouse** — see below.
+- **Map (SVG)** — optionally a drawing of the place.
 
 ## Can store items
 
-A boolean flag, off by default, meaning "components can physically be placed here."
-
-- Packets can only be saved to a location where this flag is on — saving a packet to
-  a non-storage location is rejected at the model level.
-- The [put-away check](put-away.md) warns when a scanned shelf is not marked as able
-  to store items.
-- Structural nodes (buildings, rooms, cabinets) normally keep this off so they can't
-  accidentally receive stock directly — only their storage children can.
-
-## Picking a parent location
-
-The parent picker (`LocationParentSelect`, used when creating or editing a location)
-shows the whole tree as a single searchable dropdown, indented by depth, with a
-synthetic **No parent** option for roots. It excludes the location currently being
-edited so a location can't become its own ancestor. The same picker is reused
-wherever a location needs to be chosen (purchases, packets, reservations).
+Tick this for places where bags really lie, such as a drawer or a shelf position. Leave it off
+for buildings, rooms and cabinets. A bag cannot be put into a place without the tick, so nothing
+ends up just "somewhere in the lab".
 
 ## Warehouse
 
-A boolean flag marking a location as a warehouse. Stock and
-[reservations](reservations.md) are counted per warehouse:
+Tick this for a place whose stock should be counted on its own, usually a building or a site.
 
-- A location belongs to the nearest warehouse above it (or itself). Stock in locations
-  under no warehouse is shown as unassigned.
-- A reservation or a reserved BOM holds stock only in its own warehouse. Stock in another
-  warehouse is shown separately and never counted as available.
-- Warehouses can be nested. The inner warehouse owns its subtree.
+- Everything under it belongs to it.
+- [Reservations](reservations.md) and [production](../production/boms.md) take parts only from their own
+  warehouse. Stock in another one is shown, but does not count as available.
+- A warehouse can be inside another one; its places then belong to the inner one.
 
-When warehouses were introduced, all root locations were flagged automatically.
+To move parts between warehouses, use a [transfer](reservations.md#transfers).
 
-## Location map
+## Labels on shelves
 
-A location can have an SVG map file attached, useful for visually marking storage
-positions on a floor plan or shelf diagram.
-
-## API
-
-| Method & path | Purpose |
-|---|---|
-| `GET/POST /api/warehouse/location/` | List / create locations |
-| `GET/PUT/PATCH/DELETE /api/warehouse/location/<id>/` | Single location |
-| `GET /api/warehouse/location/tree/` | Full tree, all roots (cached) |
-| `GET /api/warehouse/location/<id>/tree/` | Subtree rooted at one location |
-| `GET /api/warehouse/locations/` | Flat paginated list |
-| `GET /api/warehouse/locations/tree/` | Top-level tree, roots only |
-
-The same tree is exposed read-only over MCP as `list_locations` / `get_location`, and
-writable as `create_location` / `update_location` / `delete_location` — see
-[MCP integration](../settings/mcp.md).
+Print a label for each storage place (**Print label** in its details) and stick it on the shelf.
+You can then scan it in the [put-away check](put-away.md) and during [inventory](inventory.md).
 
 ## Related topics
 
-- [Put-away check](put-away.md) — verify a bag belongs on a shelf
-- [Packets](packets.md) — stock batches that live at a location
-- [Categories](categories.md) — the equivalent hierarchy for classifying components
+- [Packets & stock operations](packets.md)
+- [Put-away check](put-away.md)

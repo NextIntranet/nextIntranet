@@ -181,7 +181,9 @@ Then run the station by hand; a mistake in the file is reported right away:
 
 Open `http://<IP of the Raspberry Pi>:9101` in a browser. The **welcome page** shows what
 the station can do, its scanners and whether they are connected, and its printers. It needs
-no token and does not show it. Stop the station with Ctrl+C.
+no token and does not show it, but anyone on the network can open it. Stop the station with Ctrl+C.
+
+![Welcome page of a station with its capabilities, a connected scanner and two printers](../../img/station-welcome.webp)
 
 After every change of the file restart the station.
 

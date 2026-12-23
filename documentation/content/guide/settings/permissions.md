@@ -1,56 +1,61 @@
 ---
 title: Permissions & roles
-description: How area-based access levels control what a user can see and do.
+description: Add people and choose what they can see and change.
 ---
 
 # Permissions & roles
 
-NextIntranet has no separate "roles" concept — access is granted per user, per
-functional **area**, as a single access **level**. There is no group/role table to
-manage; you assign areas directly on each user.
+Each person has an own account. For every area of the intranet you choose how much they can do there. There are no
+groups, permissions are set for each user.
 
-## Areas and levels
+## Areas
 
-Each user can have at most one permission row per area:
-
-| Area | Used for |
+| Area | What it covers |
 |---|---|
-| `warehouse` | Catalog browsing, reservations, purchase requests, component documents |
-| `warehouse-operations` | Purchases (viewing/building orders) |
-| `sales` | Sales orders, customers, seller profiles and issued documents; `admin` can change who is responsible for an order and turn the sales module on or off in Settings |
-| `user` | Managing other users' accounts and permissions |
-| `production` | `admin` lets a user edit the name, description and planned date of a locked or finished BOM series |
+| `warehouse` | Catalog, bags, locations, categories, suppliers, lists, inventory and put-away check |
+| `warehouse-operations` | Purchases, reservations, transfers and print queues |
+| `production` | With `admin`: changing the name, description and date of a locked series, and turning assembly guides on or off |
+| `sales` | Orders, customers, the price list and documents. With `admin`: handing an order to someone else and the sales settings |
+| `accounting` | Income and expenses. With `admin`: the accounting settings |
+| `user` | Accounts and permissions of other people |
 
-Levels, from lowest to highest:
+Production itself is open to everyone who can sign in, whatever their level.
 
-`hidden` < `guest` < `read` < `write` < `admin`
+## Levels
 
-A user with no row for an area is treated as having no access at all (equivalent to
-`hidden`) — areas are opt-in, not opt-out.
+| Level | The person can |
+|---|---|
+| no permission | not open the area |
+| `read` | look at everything in it |
+| `write` | also add and change things |
+| `admin` | also change its settings |
 
-Each API endpoint declares the area and minimum level it needs (most read endpoints
-need `read`; most writes need `write`). A user must have at least that level in that
-area to use the endpoint; the same check runs again in the UI so unavailable actions
-are hidden rather than merely rejected server-side.
+There are also the lowest levels `hidden` and `guest`; neither lets anyone in.
 
-## Superuser bypass
+A **superuser** can do everything, whatever the permissions say. Keep it for one or two administrators.
 
-A Django superuser bypasses **all** area/level checks entirely — this is the
-"superadmin" mentioned elsewhere in the docs (e.g. in the
-[plugin system](../../developer/plugin-system.md)). Use it sparingly; it is not
-scoped to any particular area.
+## Add a person or change permissions
 
-## Managing permissions
+Open **Users** at the bottom of the menu. Click **New user**, or a name and then **Edit profile**.
 
-Open **Users** (`/user`) and a specific user's detail page (`/user/<id>`) to add,
-change, or remove their area/level rows. A user editing their own profile can only
-change their own name and email — permission changes on your own account submitted
-through that form are silently ignored by the API. To change your own password, use
-the separate **Change password** card on your profile page instead. A superuser (or a
-user with `admin`/`write` access to the `user` area) can also set another user's
-password directly from that user's **Edit user** form.
+![Editing a user with access to production and warehouse](../../img/user-permissions.webp)
+
+1. Click **Add permission** and write the area exactly as in the table above.
+2. Choose the level.
+3. Click **Save**.
+
+**Example:** a warehouse worker gets `warehouse` = `write` and `warehouse-operations` = `write`; a colleague who only looks parts up
+gets `warehouse` = `read`.
+
+When someone leaves, switch **Active** off instead of deleting the account, so that the history stays readable.
+
+## Passwords
+
+You change your own password in **Profile → Change password**. A forgotten password is set by someone with access to users,
+under **Set new password** when editing the user.
+
+You cannot change your own permissions.
 
 ## Related topics
 
-- [Service tokens](service-tokens.md) — a separate, scope-based access mechanism for
-  devices and integrations (not tied to a user's area permissions)
+- [Service tokens](service-tokens.md) — access for devices and programs

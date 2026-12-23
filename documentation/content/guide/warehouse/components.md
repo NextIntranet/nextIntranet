@@ -1,74 +1,94 @@
 ---
 title: Components
-description: Manage warehouse components, parameters, and stock.
+description: The catalog of everything you keep in stock — find a component, read its page, add a new one.
 ---
 
 # Components
 
-Components are the central catalog entries in the warehouse. Each component
-can have a category, tags, parameters, linked documents, supplier relations,
-and stock packets.
+A component is one kind of thing you keep: a resistor of one type, a screw, an enclosure, a
+finished product. Its page brings together everything about it: how many you have and where,
+who holds them, who sells them and where they are used.
 
-## Open a component
+## Find a component
 
-From **Warehouse**, search or browse the component list and open a detail page.
-The URL pattern is `/store/component/<id>`.
+Open **Warehouse → Catalog**. Filter on the left by text, category and location; switch
+between cards, list and table at the top.
 
-## Fields
+![Catalog with filters on the left and components as cards](../../img/catalog.webp)
 
-- `name`, `description` — the description accepts Markdown and is rendered as such
-  on the component detail page. Prefer structured [documents](#documents) for URLs
-  and datasheets rather than pasting links into the description.
-- `category` — a single category from the [category tree](categories.md).
-- `tags` — free-form, many-to-many, independent of category.
-- `unit_type` — whether stock is tracked as whole pieces or a continuous quantity
-  (e.g. meters of wire/cable).
-- `selling_price` / `internal_price` — `internal_price` is the fallback used for
-  packet valuation when no purchase price history exists; see
-  [Packet pricing](pricing.md).
-- `primary_image` — URL of the thumbnail shown in lists and detail pages.
+The small numbers on a card are the stock in your home location (house), the stock everywhere
+(globe), the reserved quantity (lock) and the quantity asked to be bought (cart).
 
-## Stock and reservations
+You can also scan the label of a bag or use [Search](../search.md).
 
-The **Summary** shows total stock, everything reserved, and what is available. Only
-stocked packets count; expected (ordered) and retired packets do not.
+## The component page
 
-**By warehouse** breaks this down per [warehouse](locations.md#warehouse): on hand,
-reserved and free, and below each warehouse the reservations holding its stock. Each
-reservation is labeled with its source (`manual` or `production`) and links to the
-reservation or the BOM.
+![Page of a component with its stock, reservations and price](../../img/component.webp)
 
-**Used in manufacturing** lists the BOMs that use the component. A reserved BOM shows
-how many pieces it still holds and in which warehouse. **On reservation list** shows the
-manual reservations, with their warehouse and whether they have expired.
+- **Stock** — the total, how much is reserved and how much is available. Bags that were only
+  ordered or are retired do not count.
+- **By warehouse** — the same for each [warehouse](locations.md#warehouse), and under it who
+  holds the stock: a [reservation](reservations.md) or a production.
+- **Purchase** — how many pieces are ordered and how many are requested.
+- **Packets** — all bags with their S-number, place, count and price. Click one to open it.
+- **Parameters**, **Documents**, **Suppliers** — see below.
+- **Used in manufacturing** — the BOMs that need the component.
+
+At the top right, **Edit** changes the name, description, category, tags, unit and prices. The **⋯**
+menu has:
+
+| Action | What it does |
+|---|---|
+| **Duplicate** | Makes a copy, handy for a similar part. |
+| **Add packet** | Adds a bag, see [Packets](packets.md#add-a-bag). |
+| **Request component** | Notes that it should be bought, see [Lists](lists.md). |
+| **Reserve** | Holds some pieces for you, see [Reservations](reservations.md). |
+
+The clipboard button next to the print buttons puts the component on one of your
+[lists](lists.md).
+
+## Add a component
+
+Search first, so that the same part is not in the catalog twice. Then:
+
+- **New component** in the catalog — enter the name, category and description by hand.
+- **From supplier API** — shown when a supplier is connected. Choose the supplier and type or scan the part
+  number; the name, description and parameters are filled in from the supplier.
+
+Choose **Unit type** *Integer* for things counted in pieces and *Float* for things measured, such
+as metres of cable.
 
 ## Parameters
 
-Parameters are typed key/value attributes (e.g. `Resistance = 10k`,
-`Tolerance = 1%`). Each `ParameterType` defines a value type, optional unit, and
-optional validation (min/max, regex, or an allowed-values list). A parameter can be
-`is_inherited` from a [category parameter rule](categories.md#parameter-rules)
-rather than set directly on the component.
+Parameters are properties you can compare: *Resistance = 10k*, *Package = 0603*. Add one with
+**Add parameter**. Some may come from the [category](categories.md#parameter-rules).
+
+The kinds of parameters are kept in **Warehouse → Parameter types**, where each has a name, a
+unit and optionally the allowed values.
 
 ## Documents
 
-Documents attach files or links to a component: datasheets, manuals, product pages,
-and images. Each has a `doc_type`, a `name`, and either an uploaded `file` or an
-external `url`. Exactly one image document can be `is_primary` — it becomes the
-component's thumbnail. See [MCP integration → Component documents](../settings/mcp.md#component-documents)
-for the rules around image URLs when creating documents programmatically.
+**Add document** attaches a datasheet, manual, photo or a link. One image can be the default
+one; it is shown in lists. Put links here rather than into the description.
+
+## Suppliers
+
+**Assign supplier** says where the part can be bought and under what order code. You can scan
+the code. See [Suppliers](suppliers.md).
+
+## Prices
+
+- **Internal price** — what one piece is worth when no purchase price is known, see
+  [Pricing](pricing.md).
+- **Selling price** — offered when you add the component to a [sales order](../sales/orders.md).
 
 ## KiCad symbol
 
-A component becomes pickable from KiCad once it has a parameter whose name starts
-with `kicad:` — most importantly `kicad:symbol`, which is used as the symbol's
-`symbolIdStr`. See the [KiCad HTTP library](../settings/kicad.md).
+A component can be picked in KiCad once it has a parameter whose name starts with `kicad:`, most importantly `kicad:symbol` with the
+name of its symbol. See [KiCad HTTP library](../settings/kicad.md).
 
 ## Related topics
 
-- [Categories](categories.md) — classification and inherited parameter rules
-- [Packets & stock operations](packets.md) — physical stock for this component
-- [Suppliers](suppliers.md) — supplier order codes and API-sourced data
-- [Reservations](reservations.md) — hold stock for projects or orders
-- [Search](../search.md) — global search across objects (incl. external
-  identifiers) vs. the component catalog search above the list
+- [Packets & stock operations](packets.md)
+- [Categories](categories.md)
+- [Search](../search.md)

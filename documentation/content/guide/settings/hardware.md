@@ -12,6 +12,17 @@ program (**NextIntranet Station**) or directly via the browser.
 Device profiles are stored in the browser's `localStorage`, so they're per-browser,
 not per-user-account.
 
+## Which way to connect a scanner
+
+| | Browser scanner | Station |
+|---|---|---|
+| Plugged into | the computer you work on | a small computer at the workplace, e.g. a Raspberry Pi |
+| Used by | one browser on that computer | everyone at the workplace, also from tablets and phones |
+| Label printer | no | yes |
+| Set up | a few clicks here | installed once by an administrator |
+
+![Hardware page with one station online and one connected browser scanner](../../img/hardware.webp)
+
 ## Stations
 
 **NextIntranet Station** is a small program you run on the computer next to your
@@ -23,7 +34,9 @@ scanner/printer hardware — often a Raspberry Pi in production or the warehouse
 - **Printers** — via CUPS, either printing a fetched file (e.g. a rendered label
   PDF) or sending a raw payload (such as ZPL) directly to the printer.
 
-Add a station under **Stations** with:
+Click **Add station** and fill in:
+
+![Add station dialog](../../img/add-station.webp)
 
 - **Label** — a friendly name.
 - **Base URL** — where the station is reachable, e.g. `http://192.168.1.50:9101`
@@ -61,68 +74,12 @@ required:
 2. Set the baudrate (default `115200`) and save — the scanner connects immediately.
 
 Connected/disconnected status is shown per device, with **Connect** / **Disconnect**
-/ **Remove** actions. This path is not available in browsers without Web Serial
+/ **Remove** actions. After you reload the page or open a new one, connect the scanner again,
+here or in the scanner menu in the top bar. This path is not available in browsers without Web Serial
 support (e.g. Firefox, Safari).
 
-## Scanner in the header
-
-The scanner icon in the top bar shows, on every page:
-
-- **a dot** — green when a scanner of a station or a browser scanner is connected. An older
-  station (before 1.2) does not report its scanners, so there it only means the station is online.
-- **where the next scan goes** — *Lookup*, the page that uses the scanner (e.g. *Production*,
-  *Inventory*), or the text field you clicked into.
-- **a printer icon** — when an online station offers a printer.
-
-Click it for the list of stations with their scanners and printers, browser scanners (with **Connect**),
-the last scan, and the scanner mode:
-
-| Mode | What a scan does |
-|---|---|
-| **Auto** | The page takes it when it uses the scanner, otherwise the scanned item opens. |
-| **Page** | Only the page takes it; the scanned item never opens. |
-| **Lookup** | The scanned item always opens, even on pages that use the scanner. |
-| **Off** | Scans are ignored. |
-
-The mode belongs to one browser tab and survives a reload; a mode other than Auto is
-outlined in amber. A focused text field with a scanner icon takes the scan in every mode.
-
-### Several tabs or windows
-
-Each scan is handled in one tab or window; the others show *Other tab*. Choose which one in
-the scanner menu. The choice is shared by all tabs of the browser:
-
-- **This tab** — all scans go to this tab, wherever you click. Choose it in the tab that
-  should take the scanner over. Connecting a browser scanner chooses it too, unless scans
-  follow the focus. The choice survives a reload.
-- **Other tab** — shown when another tab has taken the scanner. It cannot be clicked; to
-  move the scanner, choose **This tab** in the tab that should have it.
-- **Follow focus** — scans go to the tab you used last. Click into another one and the next
-  scan is done there. It stays that way when you switch to another program.
-
-Until a tab is chosen, and after it is closed, scans go to the tab you used last.
-
-A browser scanner is connected in one tab only, which passes its scans on. When you close
-that tab, connect the scanner again from the header of another one.
-
-Tabs of other browsers and computers do not know about each other: a station's scan is
-handled in each of them.
-
-## Scanning into a text field
-
-Fields with a scanner icon take the scanned code as text. Click into the field, or on its
-icon: the icon lights up and every scan is written there instead of doing what it normally
-does (opening the item, booking a part). Leave the field or click the icon again to stop.
-
-- A scan replaces the content of the field. In the note of a delivery line it is added after
-  a comma, so you can scan several serial numbers in a row.
-- The code is written exactly as the scanner sent it. A 2D code from a distributor's bag is not
-  split, so the field gets its whole content.
-- Available in: external identifier codes of components and packets, the supplier's symbol
-  (order code) on a component, when creating a component from a supplier and on purchase
-  items, and parcel tracking numbers and line notes of delivery notes.
-- This works with scanners connected through a station or Web Serial. A scanner in keyboard
-  mode types into any focused field by itself.
+Once a scanner is connected, see [Scanning barcodes](../scanning.md) for how to use it: where
+a scan goes, scanning into text fields, scanner modes and several tabs.
 
 ## Scan replies
 
@@ -161,5 +118,6 @@ For a station-connected scanner put the same values in its configuration file:
 
 - [Print queues](../printing/print-queues.md) — queueing and rendering the labels a
   printer ultimately prints
+- [Scanning barcodes](../scanning.md) — using the scanner every day
 - [Put-away check](../warehouse/put-away.md) — a page that consumes scanner input
   from either a station or a browser-connected scanner

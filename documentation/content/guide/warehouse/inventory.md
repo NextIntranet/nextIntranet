@@ -1,68 +1,55 @@
 ---
 title: Inventory (stocktaking)
-description: Run stocktaking campaigns, count packets, and generate the valuation report.
+description: Count what is really in the warehouse and print a report with its value.
 ---
 
 # Inventory (stocktaking)
 
-A **stocktaking campaign** is a time-boxed effort to physically count stock. There is
-no separate "count line" model — every count is written as an `inventory` stock
-operation on the packet, tagged with the campaign.
+During inventory you go from shelf to shelf, count the bags and enter what you found. The intranet corrects the
+counts, shows what is left to do and makes a report with the value of the warehouse.
 
-## Creating a campaign
+## Start a campaign
 
-Open **Warehouse → Inventory campaigns** (`/store/inventory-campaign`) and create a
-campaign with a name, description, and an optional `open_from` / `open_until` /
-`target_date` window.
+A campaign is one inventory, for example *Year-end inventory 2026*. Open **Warehouse → Inventory**, where all
+campaigns are listed, and click **Add campaign**. Enter a name and target date, choose who takes part and switch **Open campaign** on.
 
-Only **one campaign can be active at a time** — activating a new one is rejected
-while another is already active. This keeps every count made in the counting UI
-unambiguous about which campaign it belongs to.
+Only one campaign can be open at a time. You can also count without a campaign, for example when you notice a wrong
+count; it is then saved as a one-off correction.
 
-## Counting
+## Count
 
-From **Warehouse → Inventory** (`/store/inventory`), scan or search for a packet and
-enter the physically counted quantity. Behind the scenes this posts an `inventory`
-stock operation with:
+In **Warehouse → Inventory** click **Do inventory**.
 
-- `counted_quantity` — what you physically counted.
-- `recorded_quantity` — what the system had before the count.
-- `counted_price` — a snapshot of the packet's `itemValue` at the moment of
-  counting, so later purchases don't retroactively change the valuation of a
-  completed count (see [Packet pricing](pricing.md)).
+![Counting page with the campaign progress, the scanned bag and its recorded count](../../img/inventory.webp)
 
-The operation's relative quantity is computed as `counted − recorded`, so the
-packet's `count` ends up matching what you entered, and a human-readable note
-("Physical count: X (recorded: Y)") is attached automatically.
+1. Scan the label of the **shelf**, or choose the location. The bags that still have to be counted there are listed.
+2. Scan a **bag** or pick it from the list.
+3. Count the parts, enter the number and click **Record inventory**.
+4. Go on with the next bag.
 
-## Tracking progress
+With **Check location on scan** on, you are warned when a scanned bag belongs to another shelf, and you can move it to
+this one right there.
 
-- `/store/inventory/status` shows per-location progress: how many packets at each
-  location are already inventoried versus still pending, for the active campaign.
-- `/store/inventory/packets` lists packets scoped to the campaign.
-- The campaign list itself shows an overall progress percentage (inventoried vs.
-  pending active packets).
+For many bags in one place, **Packet list** is faster: it is a table where you type the counts in a row.
 
-## Finishing a campaign
+## See what is left
 
-There is no explicit "finish" action — a campaign is wound down by setting it
-inactive (or letting `open_until` pass) once every location has been counted.
-Packets that were never inventoried during the campaign simply keep their previous
-`itemValue` in the report (see below).
+**Packet status** shows the progress for each room and shelf.
+
+![Progress of the inventory for each location](../../img/inventory-status.webp)
+
+## Finish
+
+When everything is counted, open the campaign, click **Edit** and switch **Open campaign** off. Bags you did not count
+keep their old counts.
 
 ## Valuation report
 
-`GET /api/warehouse/stocktaking/<id>/report/` renders a PDF (`inventura-<date>.pdf`)
-valuing every inventoried packet as `counted_quantity × counted_price` from the
-operation's metadata, with fallback to the packet's current `itemValue` for
-non-inventoried packets or legacy operations recorded before `counted_price`
-existed. See [Packet pricing → Inventory PDF report](pricing.md#inventory-pdf-report)
-for the exact formula.
-
-Query parameters let you tune what's included: `show_all`, `show_packets`,
-`hide_zero_value`, `show_uninventoried`, `show_warnings`, `show_links`.
+Open the campaign and click **Download report**. Choose what the PDF should contain, for example single bags, items
+that were not counted or items without a price, and click **Generate PDF**. The value of a bag is the counted quantity times its
+price at the time of counting, see [Pricing](pricing.md#inventory-pdf-report).
 
 ## Related topics
 
-- [Packets & stock operations](packets.md) — what an `inventory` operation changes
-- [Packet pricing](pricing.md) — how `counted_price` is captured and used
+- [Scanning barcodes](../scanning.md)
+- [Packets & stock operations](packets.md)
