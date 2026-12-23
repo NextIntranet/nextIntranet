@@ -1,29 +1,36 @@
 import { useEffect } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { nextIO } from "@nextintranet/core"
-import { resolveScannedIdentifier } from "@/lib/resolveScannedIdentifier"
 
+import { lookupScannedIdentifier } from "@/lib/resolveScannedIdentifier"
+import { getScannerRouting, noteScan, scanTarget } from "@/lib/scannerRouting"
+
+/** The only consumer of hardware scans; hands each one to the target shown in the header. */
 export function HardwareScannerListener() {
   const navigate = useNavigate()
-  const location = useLocation()
+  const { pathname } = useLocation()
 
   useEffect(() => {
-    const unsubscribe = nextIO.on("scanner.data", async (event) => {
-      const payload = event.payload as { text?: string } | undefined
-      const text = payload?.text?.trim()
-      if (!text) {
-        return
-      }
-
-      await resolveScannedIdentifier(text, location.pathname, navigate, {
+    return nextIO.on("scanner.data", (event) => {
+      const text = (event.payload as { text?: string } | undefined)?.text?.trim()
+      if (!text) return
+      noteScan(text)
+      const source = {
         stationId: event.stationId ?? null,
         agentId: event.agentId ?? null,
         deviceId: event.deviceId ?? null,
-      })
+      }
+      const target = scanTarget(getScannerRouting(), pathname)
+      if (target.kind === "page") {
+        target.handle(text, source, event)
+      } else if (target.kind === "lookup") {
+        void lookupScannedIdentifier(text, navigate, source)
+      } else if (target.kind === "off") {
+        event.feedbackClaimed = true
+        void nextIO.scannerFeedback(event, "bad")
+      }
     })
-
-    return unsubscribe
-  }, [location.pathname, navigate])
+  }, [navigate, pathname])
 
   return null
 }

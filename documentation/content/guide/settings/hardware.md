@@ -60,6 +60,50 @@ Connected/disconnected status is shown per device, with **Connect** / **Disconne
 / **Remove** actions. This path is not available in browsers without Web Serial
 support (e.g. Firefox, Safari).
 
+## Scanner in the header
+
+The scanner icon in the top bar shows, on every page:
+
+- **a dot** — green when a station is online or a browser scanner is connected. A station
+  only reports that it is online, not whether its scanner is plugged in.
+- **where the next scan goes** — *Lookup*, the page that uses the scanner (e.g. *Production*,
+  *Inventory*), or the text field you clicked into.
+- **a printer icon** — when an online station offers a printer.
+
+Click it for the list of stations with their printers, browser scanners (with **Connect**),
+the last scan, and the scanner mode:
+
+| Mode | What a scan does |
+|---|---|
+| **Auto** | The page takes it when it uses the scanner, otherwise the scanned item opens. |
+| **Page** | Only the page takes it; the scanned item never opens. |
+| **Lookup** | The scanned item always opens, even on pages that use the scanner. |
+| **Off** | Scans are ignored. |
+
+The mode belongs to one browser tab and survives a reload; a mode other than Auto is
+outlined in amber. A focused text field with a scanner icon takes the scan in every mode.
+
+### Several tabs or windows
+
+Each scan is handled in one tab or window; the others show *Other tab*. Choose which one in
+the scanner menu. The choice is shared by all tabs of the browser:
+
+- **This tab** — all scans go to this tab, wherever you click. Choose it in the tab that
+  should take the scanner over. Connecting a browser scanner chooses it too, unless scans
+  follow the focus. The choice survives a reload.
+- **Other tab** — shown when another tab has taken the scanner. It cannot be clicked; to
+  move the scanner, choose **This tab** in the tab that should have it.
+- **Follow focus** — scans go to the tab you used last. Click into another one and the next
+  scan is done there. It stays that way when you switch to another program.
+
+Until a tab is chosen, and after it is closed, scans go to the tab you used last.
+
+A browser scanner is connected in one tab only, which passes its scans on. When you close
+that tab, connect the scanner again from the header of another one.
+
+Tabs of other browsers and computers do not know about each other: a station's scan is
+handled in each of them.
+
 ## Scanning into a text field
 
 Fields with a scanner icon take the scanned code as text. Click into the field, or on its

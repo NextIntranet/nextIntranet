@@ -1,8 +1,8 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react"
-import { nextIO } from "@nextintranet/core"
 import { ScanBarcode } from "lucide-react"
 
 import { Input, type InputProps } from "@/components/ui/input"
+import { captureScansInField } from "@/lib/scannerRouting"
 import { cn } from "@/lib/utils"
 
 /** The same code read again this soon is one scan reported twice. */
@@ -36,11 +36,12 @@ export const ScanInput = forwardRef<HTMLInputElement, ScanInputProps>(function S
   const [focused, setFocused] = useState(false)
   const editable = !disabled && !readOnly
   const listening = focused && editable
+  const fieldName = props["aria-label"] || "Text field"
 
   useEffect(() => {
     if (!listening) return
     let last: { text: string; ts: number } | null = null
-    return nextIO.interceptScans((raw) => {
+    return captureScansInField(fieldName, (raw) => {
       const input = inputRef.current
       const text = raw.trim()
       if (!input || !text) return
@@ -51,7 +52,7 @@ export const ScanInput = forwardRef<HTMLInputElement, ScanInputProps>(function S
       const current = input.value.trim()
       typeValue(input, scanMode === "append" && current ? `${current.replace(/,$/u, "")}, ${text}` : text)
     })
-  }, [listening, scanMode])
+  }, [fieldName, listening, scanMode])
 
   const label = listening ? "Scanner writes here — click to stop" : "Scan into this field"
   return (

@@ -32,7 +32,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { ExtensionPoint } from "@/plugins/ExtensionPoint"
 import { PrintActions } from "@/components/PrintActions"
 import { ActivityLogTable, type PaginatedActivities } from "@/components/ActivityLogTable"
-import { setScannerCapture } from "@/lib/scannerCapture"
+import { usePageScanner } from "@/lib/scannerRouting"
 import { IDENTIFIER_SCHEME_OPTIONS } from "@/lib/identifierSchemes"
 import {
   packetStateLabel,
@@ -191,13 +191,11 @@ export function PacketDetailPage() {
     })
   }, [packet?.id])
 
-  useEffect(() => {
-    if (!identifierSheetOpen) return
-    setScannerCapture((text) => {
-      setIdentifierForm((prev) => ({ ...prev, identifier: text }))
-    })
-    return () => setScannerCapture(null)
-  }, [identifierSheetOpen])
+  usePageScanner(
+    "External identifier",
+    (text) => setIdentifierForm((prev) => ({ ...prev, identifier: text })),
+    { enabled: identifierSheetOpen },
+  )
 
   useEffect(() => {
     if (!identifierSheetOpen) return

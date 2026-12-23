@@ -95,7 +95,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { cn } from "@/lib/utils"
 import { isScanSoundMuted, playScanSound, setScanSoundMuted } from "@/lib/scanSound"
 import { toSameOriginS3Url } from "@/lib/s3"
-import type { ScanSourceContext } from "@/lib/resolveScannedIdentifier"
+import { usePageScanner, type ScanSourceContext } from "@/lib/scannerRouting"
 import { PCB_ASSEMBLY_ROOT, bomPath, guideListPath, productPath } from "@/lib/productionPaths"
 
 type Paginated<T> = {
@@ -2845,17 +2845,9 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
     [focusScannedLine, refreshScannerData, refocusScanInput, scanActionTarget, scanCommitMutation, signalScan],
   )
 
-  useEffect(() => {
-    const unsubscribe = nextIO.on("scanner.data", (event) => {
-      if (!isBomView || activeTab !== "production" || !bomId) {
-        return
-      }
-      const payload = event.payload as { text?: string } | undefined
-      const text = payload?.text?.trim()
-      if (!text) {
-        return
-      }
-
+  usePageScanner(
+    "Production",
+    (text, scanSource, event) => {
       const now = Date.now()
       const last = lastScannerEventRef.current
       if (last && last.text === text && now - last.ts < 800) {
@@ -2863,19 +2855,14 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
       }
       lastScannerEventRef.current = { text, ts: now }
       // This page answers the scanner itself (good/bad) once the scan is resolved.
-      event.feedbackClaimed = true
-      const source: ScanSourceContext = {
-        stationId: event.stationId ?? null,
-        agentId: event.agentId ?? null,
-        deviceId: event.deviceId ?? null,
-      }
+      if (event) event.feedbackClaimed = true
+      const source = scanSource ?? null
       lastScannerSourceRef.current = source
 
       void executeScan(scannerMode, text, { silentBlockedNotice: true, source })
-    })
-
-    return unsubscribe
-  }, [activeTab, bomId, executeScan, isBomView, scannerMode])
+    },
+    { enabled: isBomView && activeTab === "production" && Boolean(bomId), hardwareOnly: true },
+  )
 
   const netlistImportPending =
     importFileMutation.isPending || importUrlMutation.isPending || reImportMutation.isPending

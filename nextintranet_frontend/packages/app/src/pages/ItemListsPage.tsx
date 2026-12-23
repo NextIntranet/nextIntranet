@@ -53,8 +53,7 @@ import { Switch } from "@/components/ui/switch"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { hasAreaLevel, useMe } from "@/hooks/useMe"
 import { playAlertTone, playSuccessTone } from "@/lib/celebration"
-import { setScannerCapture } from "@/lib/scannerCapture"
-import type { ScanSourceContext } from "@/lib/resolveScannedIdentifier"
+import { usePageScanner, type ScanSourceContext } from "@/lib/scannerRouting"
 import { cn } from "@/lib/utils"
 
 type ScanMode = "off" | "add" | "check"
@@ -383,13 +382,11 @@ export function ItemListsPage() {
     [listId, scanMode, addItem, patchItem],
   )
 
-  useEffect(() => {
-    if (scanMode === "off" || !editable) return
-    setScannerCapture((text, source) => {
-      void handleScan(text, source)
-    })
-    return () => setScannerCapture(null)
-  }, [scanMode, editable, handleScan])
+  usePageScanner(
+    scanMode === "add" ? "List: add items" : "List: check items",
+    (text, source) => void handleScan(text, source),
+    { enabled: scanMode !== "off" && Boolean(editable) },
+  )
 
   // --- render -------------------------------------------------------------- //
 

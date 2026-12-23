@@ -57,6 +57,28 @@ export interface AgentProfile {
 
 export type BrowserDeviceType = "web-serial" | "keyboard-wedge" | string
 
+/**
+ * Which tab of this browser handles scans:
+ * - fixed: always the same one: where the scanner was connected, or the one that took it over since;
+ *   while there is none, the one the user used last
+ * - focused: the one the user used last
+ */
+export type ScannerDelivery = "fixed" | "focused"
+
+/** A configured station or browser scanner and whether it is reachable from this browser tab. */
+export interface HardwareDeviceStatus {
+  id: string
+  label: string
+  /** A station only tells that it is online, not whether its scanner is plugged in. */
+  kind: "station" | "browser"
+  connected: boolean
+  /** A browser scanner held open by another tab; its scans still come to the active tab. */
+  otherTab: boolean
+  /** What it may be used for (a station's capability filter in its settings). */
+  scanner: boolean
+  print: boolean
+}
+
 export interface BrowserSerialDeviceParams {
   [key: string]: unknown
   mode?: "scanner" | "serial"

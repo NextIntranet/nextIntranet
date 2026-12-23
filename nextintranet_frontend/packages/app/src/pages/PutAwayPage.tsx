@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useMemo, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Camera, PackageSearch, ScanBarcode } from "lucide-react"
 import { toast } from "sonner"
@@ -12,9 +12,8 @@ import {
   CameraScanDialog,
   type CameraScanOutcome,
 } from "@/components/CameraScanDialog"
-import { setScannerCapture } from "@/lib/scannerCapture"
+import { usePageScanner, type ScanSourceContext } from "@/lib/scannerRouting"
 import { useHotkeys } from "@/lib/hotkeys"
-import type { ScanSourceContext } from "@/lib/resolveScannedIdentifier"
 import { playAlertTone, playSuccessTone } from "@/lib/celebration"
 import { packetStateLabel, packetStateOf } from "@/lib/packetState"
 
@@ -267,14 +266,8 @@ export function PutAwayPage() {
     [evaluate, location, mode, packet, resolveLocation],
   )
 
-  // Hardware scanners and the global camera FAB both route through
-  // resolveScannedIdentifier, which hands the text here before it navigates away.
-  useEffect(() => {
-    setScannerCapture((text, source) => {
-      void handleScan(text, source)
-    })
-    return () => setScannerCapture(null)
-  }, [handleScan])
+  // Hardware scanners and the global camera button both hand their scans here.
+  usePageScanner("Put-away check", (text, source) => void handleScan(text, source))
 
   const handleManualSubmit = () => {
     const value = scanValue.trim()
