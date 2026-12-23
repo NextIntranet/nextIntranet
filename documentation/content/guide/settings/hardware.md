@@ -60,6 +60,30 @@ Connected/disconnected status is shown per device, with **Connect** / **Disconne
 / **Remove** actions. This path is not available in browsers without Web Serial
 support (e.g. Firefox, Safari).
 
+## Scanner in the header
+
+The scanner icon in the top bar shows, on every page:
+
+- **a dot** — green when a station is online or a browser scanner is connected. A station
+  only reports that it is online, not whether its scanner is plugged in.
+- **where the next scan goes** — *Lookup*, the page that uses the scanner (e.g. *Production*,
+  *Inventory*), or the text field you clicked into.
+- **a printer icon** — when an online station offers a printer.
+
+Click it for the list of stations with their printers, browser scanners (with **Connect**),
+the last scan, and the scanner mode:
+
+| Mode | What a scan does |
+|---|---|
+| **Automatic** | The page takes it when it uses the scanner, otherwise the scanned item opens. |
+| **Page only** | Only the page takes it; the scanned item never opens. |
+| **Global lookup** | The scanned item always opens, even on pages that use the scanner. |
+| **Off** | Scans are ignored. |
+
+The mode belongs to one browser tab and survives a reload; a mode other than Automatic is
+outlined in amber. Scans from a station reach every open tab, so set the tabs that should not
+react to **Off**. A focused text field with a scanner icon takes the scan in every mode.
+
 ## Scanning into a text field
 
 Fields with a scanner icon take the scanned code as text. Click into the field, or on its

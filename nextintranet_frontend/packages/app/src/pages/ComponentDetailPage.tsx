@@ -19,7 +19,7 @@ import {
 } from "recharts"
 import { apiFetch } from "@nextintranet/core"
 import { toast } from "sonner"
-import { setScannerCapture } from "@/lib/scannerCapture"
+import { usePageScanner } from "@/lib/scannerRouting"
 import { IDENTIFIER_SCHEME_OPTIONS } from "@/lib/identifierSchemes"
 import {
   Image as ImageIcon,
@@ -392,13 +392,11 @@ export function ComponentDetailPage() {
   })
   const identifierInputRef = useRef<HTMLInputElement>(null)
 
-  useEffect(() => {
-    if (!identifierSheetOpen) return
-    setScannerCapture((text) => {
-      setIdentifierForm((prev) => ({ ...prev, identifier: text }))
-    })
-    return () => setScannerCapture(null)
-  }, [identifierSheetOpen])
+  usePageScanner(
+    "External identifier",
+    (text) => setIdentifierForm((prev) => ({ ...prev, identifier: text })),
+    { enabled: identifierSheetOpen },
+  )
 
   useEffect(() => {
     if (!identifierSheetOpen) return

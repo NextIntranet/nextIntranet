@@ -8,6 +8,7 @@ import type {
   BrowserSerialDeviceParams,
   HwEvent,
   PrintJobRequest,
+  HardwareDeviceStatus,
   ScannerFeedbackResult,
   SerialCloseRequest,
   SerialOpenRequest,
@@ -76,11 +77,13 @@ async function agentFetch<T>(agent: AgentProfile, path: string, init?: AgentRequ
 class AgentConnection {
   private realtime?: RealtimeClient
   private unsubscribe?: () => void
+  private connected = false
 
   constructor(
     private profile: AgentProfile,
     private stationId: string | null,
     private emit: EventHandler,
+    private onStateChange: () => void,
   ) {}
 
   connect(): void {
@@ -93,6 +96,10 @@ class AgentConnection {
     }
     this.unsubscribe = this.realtime.onMessage((event) => {
       this.emit({ ...event, agentId: this.profile.id })
+    })
+    this.realtime.onConnectionState((state) => {
+      this.connected = state.events === "connected"
+      this.onStateChange()
     })
   }
 
@@ -110,6 +117,10 @@ class AgentConnection {
     this.realtime = undefined
   }
 
+  isConnected(): boolean {
+    return this.connected
+  }
+
   request<T>(path: string, init?: AgentRequestInit): Promise<T> {
     return agentFetch<T>(this.profile, path, init)
   }
@@ -124,7 +135,12 @@ export class NextIOClient {
   private connections = new Map<string, AgentConnection>()
   private handlers = new Map<string, Set<EventHandler>>()
   private scanInterceptor: ScanInterceptor | null = null
-  private browserSerialManager = new BrowserSerialManager((event) => this.emit(event))
+  private browserSerialManager = new BrowserSerialManager(
+    (event) => this.emit(event),
+    () => this.refreshDevices(),
+  )
+  private devices: HardwareDeviceStatus[] = []
+  private deviceListeners = new Set<() => void>()
 
   constructor(initialProfile?: StationProfile) {
     this.profile = initialProfile ?? loadStationProfile()
@@ -143,6 +159,7 @@ export class NextIOClient {
     this.browserSerialManager.setStationId(profile.stationId ?? null)
     const browserIds = new Set((profile.browserDevices ?? []).map((device) => device.id))
     this.browserSerialManager.syncDevices(browserIds)
+    this.refreshDevices()
   }
 
   setStationId(stationId: string | null): void {
@@ -174,6 +191,18 @@ export class NextIOClient {
     this.scanInterceptor = interceptor
     return () => {
       if (this.scanInterceptor === interceptor) this.scanInterceptor = null
+    }
+  }
+
+  /** Configured stations and browser scanners; the same array until something changes. */
+  getDevices(): HardwareDeviceStatus[] {
+    return this.devices
+  }
+
+  onDevices(listener: () => void): () => void {
+    this.deviceListeners.add(listener)
+    return () => {
+      this.deviceListeners.delete(listener)
     }
   }
 
@@ -282,13 +311,42 @@ export class NextIOClient {
     if (this.profile.agentsEnabled !== false) {
       const stationId = this.profile.stationId ?? null
       for (const agent of this.profile.agents) {
-        const connection = new AgentConnection(agent, stationId, (event) => this.emit(event))
+        const connection = new AgentConnection(agent, stationId, (event) => this.emit(event), () => this.refreshDevices())
         connection.connect()
         next.set(agent.id, connection)
       }
     }
 
     this.connections = next
+    this.refreshDevices()
+  }
+
+  private refreshDevices(): void {
+    const stations = this.profile.agentsEnabled === false ? [] : this.profile.agents
+    const connectedBrowserIds = this.browserSerialManager.getConnectedDeviceIds()
+    const devices: HardwareDeviceStatus[] = [
+      ...stations.map((agent) => ({
+        id: agent.id,
+        label: agent.label || agent.baseUrl,
+        kind: "station" as const,
+        connected: this.connections.get(agent.id)?.isConnected() ?? false,
+        scanner: !agent.capabilities?.length || agent.capabilities.includes("scanner"),
+        print: !agent.capabilities?.length || agent.capabilities.includes("print"),
+      })),
+      ...(this.profile.browserDevices ?? [])
+        .filter((device) => device.type === "web-serial")
+        .map((device) => ({
+          id: device.id,
+          label: device.label || "Browser scanner",
+          kind: "browser" as const,
+          connected: connectedBrowserIds.includes(device.id),
+          scanner: true,
+          print: false,
+        })),
+    ]
+    if (JSON.stringify(devices) === JSON.stringify(this.devices)) return
+    this.devices = devices
+    this.deviceListeners.forEach((listener) => listener())
   }
 
   private emit(event: HwEvent): void {

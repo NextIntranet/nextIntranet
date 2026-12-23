@@ -157,7 +157,9 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
   )
 
   useEffect(() => {
-    setBrowserConnectedIds(nextIO.browserSerial.getConnectedDeviceIds())
+    const refresh = () => setBrowserConnectedIds(nextIO.browserSerial.getConnectedDeviceIds())
+    refresh()
+    return nextIO.onDevices(refresh)
   }, [profile])
 
   const openAddScannerDialog = () => {

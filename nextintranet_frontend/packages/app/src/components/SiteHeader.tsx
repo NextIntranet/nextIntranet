@@ -3,6 +3,7 @@ import { Link, useLocation } from "react-router-dom"
 import { RotateCw } from "lucide-react"
 import { useQueryClient } from "@tanstack/react-query"
 
+import { HardwareStatus } from "@/components/HardwareStatus"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { SidebarTrigger } from "@/components/ui/sidebar"
@@ -132,6 +133,7 @@ export function SiteHeader() {
         </Breadcrumb>
       </div>
       <div className="flex items-center gap-2 px-4">
+        <HardwareStatus />
         <Button
           variant="ghost"
           size="sm"

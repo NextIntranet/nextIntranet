@@ -73,7 +73,10 @@ export class BrowserSerialManager {
   private connections = new Map<string, BrowserSerialConnection>()
   private stationId: string | null = null
 
-  constructor(private emit: (event: HwEvent) => void) {}
+  constructor(
+    private emit: (event: HwEvent) => void,
+    private onConnectionsChange: () => void = () => {},
+  ) {}
 
   isSupported(): boolean {
     return Boolean(getWebSerial())
@@ -131,6 +134,7 @@ export class BrowserSerialManager {
       active: true,
     }
     this.connections.set(device.id, connection)
+    this.onConnectionsChange()
     void this.startReadLoop(device.id, connection)
   }
 
@@ -154,6 +158,7 @@ export class BrowserSerialManager {
       // Ignore port close errors.
     }
     this.connections.delete(deviceId)
+    this.onConnectionsChange()
   }
 
   /** Write raw bytes to a connected device (e.g. a good/bad reply to a scanner). */

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { apiFetch, nextIO } from "@nextintranet/core"
+import { apiFetch } from "@nextintranet/core"
+import { usePageScanner } from "@/lib/scannerRouting"
 import { toast } from "sonner"
 
 import { CelebrationOverlay } from "@/components/CelebrationOverlay"
@@ -412,65 +413,56 @@ export function InventoryPage() {
     })
   }, [selectedPacket?.id])
 
-  useEffect(() => {
-    const unsubscribe = nextIO.on("scanner.data", async (event) => {
-      const payload = event.payload as { text?: string } | undefined
-      const text = payload?.text?.trim()
-      if (!text) {
-        return
-      }
+  const handleScannedPacket = async (text: string) => {
+    const now = Date.now()
+    const last = lastScanRef.current
+    if (last && last.text === text && now - last.ts < 800) {
+      return
+    }
+    lastScanRef.current = { text, ts: now }
 
-      const now = Date.now()
-      const last = lastScanRef.current
-      if (last && last.text === text && now - last.ts < 800) {
-        return
-      }
-      lastScanRef.current = { text, ts: now }
+    let packetId: string | null
+    try {
+      packetId = await resolvePacketIdFromScan(text)
+    } catch {
+      playAlertTone()
+      toast.error("Scanner lookup failed.")
+      return
+    }
+    if (!packetId) {
+      playAlertTone()
+      toast.error("Scanned code is not a packet.")
+      return
+    }
 
-      let packetId: string | null
-      try {
-        packetId = await resolvePacketIdFromScan(text)
-      } catch {
+    try {
+      const packet = await apiFetch<Packet>(`/api/v1/store/packet/${packetId}/`)
+      setSelectedPacketId(packet.id)
+      setSelectedPacketOverride(packet)
+      notePacketLoaded(packet.id, packet.component.name)
+      setPacketScanValue("")
+      if (
+        locationCheckEnabled &&
+        selectedLocationId &&
+        packet.location?.id !== selectedLocationId
+      ) {
         playAlertTone()
-        toast.error("Scanner lookup failed.")
+        setMovePromptPacket(packet)
         return
       }
-      if (!packetId) {
-        playAlertTone()
-        toast.error("Scanned code is not a packet.")
-        return
+      if (locationCheckEnabled && packet.location?.id && !selectedLocationId) {
+        setSelectedLocationId(packet.location.id)
       }
-
-      try {
-        const packet = await apiFetch<Packet>(`/api/v1/store/packet/${packetId}/`)
-        setSelectedPacketId(packet.id)
-        setSelectedPacketOverride(packet)
-        notePacketLoaded(packet.id, packet.component.name)
-        setPacketScanValue("")
-        if (
-          locationCheckEnabled &&
-          selectedLocationId &&
-          packet.location?.id !== selectedLocationId
-        ) {
-          playAlertTone()
-          setMovePromptPacket(packet)
-          return
-        }
-        if (locationCheckEnabled && packet.location?.id && !selectedLocationId) {
-          setSelectedLocationId(packet.location.id)
-        }
-        if (activeCampaign && inventoriedPacketIds.has(packet.id)) {
-          playAlertTone()
-          toast("Inventory already recorded for this packet in the campaign.")
-        }
-      } catch {
+      if (activeCampaign && inventoriedPacketIds.has(packet.id)) {
         playAlertTone()
-        toast.error("Packet not found.")
+        toast("Inventory already recorded for this packet in the campaign.")
       }
-    })
-
-    return unsubscribe
-  }, [activeCampaign, inventoriedPacketIds, locationCheckEnabled, selectedLocationId])
+    } catch {
+      playAlertTone()
+      toast.error("Packet not found.")
+    }
+  }
+  usePageScanner("Inventory", (text) => void handleScannedPacket(text), { hardwareOnly: true })
 
   const inventoryMutation = useMutation({
     mutationFn: (payload: {

@@ -1,7 +1,7 @@
 import type { NavigateFunction } from "react-router-dom"
 import { toast } from "sonner"
 import { apiFetch } from "@nextintranet/core"
-import { getScannerCapture } from "@/lib/scannerCapture"
+import { cameraPageHandler, isLookupBlocked, type ScanSourceContext } from "@/lib/scannerRouting"
 
 interface IdentifierResponse {
   action?: {
@@ -30,40 +30,36 @@ export type ResolveScannedIdentifierOutcome =
   /** API returned matches but no in-app link to follow (same as legacy silent success). */
   | "result_without_link"
 
-export interface ScanSourceContext {
-  stationId?: string | null
-  agentId?: string | null
-  deviceId?: string | null
-}
-
-/**
- * Shared path for barcode text: scanner capture, then identifier API + navigate
- * (same rules as the hardware scanner listener).
- */
+/** A code read by the camera: the page takes it when it can, otherwise identifier API + navigate. */
 export async function resolveScannedIdentifier(
   rawText: string,
   pathname: string,
   navigate: NavigateFunction,
-  sourceContext?: ScanSourceContext,
 ): Promise<ResolveScannedIdentifierOutcome> {
   const text = rawText.trim()
   if (!text) {
     return "empty"
   }
 
-  const capture = getScannerCapture()
-  if (capture) {
-    capture(text, sourceContext)
+  const pageHandler = cameraPageHandler()
+  if (pageHandler) {
+    pageHandler(text)
     return "capture"
   }
 
-  if (
-    pathname.startsWith("/store/inventory") ||
-    pathname.startsWith("/production")
-  ) {
+  if (isLookupBlocked(pathname)) {
     return "skipped_page"
   }
 
+  return lookupScannedIdentifier(text, navigate)
+}
+
+/** Global lookup: find the scanned code and open what it belongs to. */
+export async function lookupScannedIdentifier(
+  text: string,
+  navigate: NavigateFunction,
+  sourceContext?: ScanSourceContext,
+): Promise<ResolveScannedIdentifierOutcome> {
   const now = Date.now()
   const last = lastGlobalIdentifierScan
   if (last && last.text === text && now - last.ts < DEDUPE_MS) {
