@@ -34,22 +34,20 @@ worked example for the **TSC TE310** (installed as a Zebra-compatible printer).
 
 At **Settings → Hardware → Stations**, add the station: base URL (e.g.
 `http://192.168.1.50:9101`), the token, and capability `print` (or leave capabilities
-empty). The station config JSON can hold print defaults:
+empty). Do this in every browser that prints.
 
-```json
-{
-  "print": {
-    "defaultPrinter": "Brother_QL-820NWB",
-    "options": { "media": "Custom.62x29mm", "fit-to-page": "true" }
-  }
-}
+Print defaults are set once, in the `[print]` section of the station's
+[configuration file](../settings/station-install.md#4-write-the-configuration-file):
+
+```toml
+[print]
+default_printer = "Brother_QL-820NWB"
+options = { media = "Custom.62x29mm", fit-to-page = "true" }
 ```
 
-- `defaultPrinter` — the CUPS printer picked first.
+- `default_printer` — the CUPS printer picked first.
 - `options` — CUPS job options passed with every job (media, fit to page, …).
-- `format: "raw"` — only for printers fed raw data (e.g. ZPL); leave it out for PDF.
-
-Station settings are stored in the browser, so set them on every computer that prints.
+- `format = "raw"` — only for printers fed raw data (e.g. ZPL); leave it out for PDF.
 
 ### 3. The label template
 

@@ -114,46 +114,101 @@ Check it:
 /opt/nextintranet-station/bin/nextintranet-station --version
 ```
 
-## 4. Try it
+## 4. Write the configuration file
 
-Choose a token — any long random string, e.g. from `openssl rand -hex 16` — and run
-the station by hand with your NextIntranet address:
-
-```bash
-/opt/nextintranet-station/bin/nextintranet-station \
-  --token <token> \
-  --origin https://<your NextIntranet address>
-```
-
-In another terminal (`sudo apt install -y curl` if curl is missing):
+Everything about the station is set in one file on its computer. Let the station write
+one to start from; it contains a new random token and the serial ports it found:
 
 ```bash
-curl -H "X-Agent-Token: <token>" http://localhost:9101/v1/status
-curl -H "X-Agent-Token: <token>" http://localhost:9101/v1/print/printers
+/opt/nextintranet-station/bin/nextintranet-station example-config > /tmp/station.toml
+sudo install -m 600 -o $USER /tmp/station.toml /etc/nextintranet-station.toml
+rm /tmp/station.toml
+nano /etc/nextintranet-station.toml
 ```
 
-The second command should list your printer. Stop the station with Ctrl+C.
+`-m 600 -o $USER` makes the file, which holds the token, readable only by you, the user
+the station runs as. A complete file:
 
-### Options
+```toml
+token = "<long random text>"
+origins = ["https://sklad.example.com", "https://sklad.example.org"]
 
-| Option | Variable | Default | Meaning |
-|--------|----------|---------|---------|
-| `--token` | `NEXT_STATION_TOKEN` | none | Token the browser must send. Always set one. |
-| `--origin` | `NEXT_STATION_ALLOWED_ORIGINS` | none | NextIntranet address allowed to connect, e.g. `https://sklad.example.com`. Repeat `--origin` (or separate with commas) for more. **Without it the browser cannot connect.** |
-| `--port` | `NEXT_STATION_PORT` | `9101` | Port to listen on. |
-| `--host` | `NEXT_STATION_HOST` | `0.0.0.0` | Address to listen on; `127.0.0.1` lets only this computer in. |
-| `--id` | `NEXT_STATION_ID` | `station-local` | Name of this station. |
-| `--station-id` | `NEXT_STATION_STATION_ID` | none | Station that scanner events belong to. |
+[[scanner]]
+port = "/dev/serial/by-id/usb-Honeywell_Voyager_1472g-if00"
+name = "Packing table"
+baudrate = 9600
+feedback = { good = '\e1,\e7,', bad = '\e8,\e8,' }
+
+[print]
+default_printer = "TSC_TE310"
+```
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `token` | none | Token the browser must send. Always set one. |
+| `origins` | none | NextIntranet addresses allowed to connect; one station can serve several. **Without it the browser cannot connect.** |
+| `port` | `9101` | Port to listen on. |
+| `host` | `0.0.0.0` | Address to listen on; `127.0.0.1` lets only this computer in. |
+| `id` | `station-local` | Name of this station. |
+| `station_id` | none | Station that scanner events belong to. |
+
+**`[[scanner]]`** — a serial barcode scanner; repeat the section for more of them.
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `port` | required | Serial port. A path from `/dev/serial/by-id/` stays the same after replugging, `/dev/ttyACM0` may change. |
+| `name` | the port | Name shown in NextIntranet. |
+| `baudrate` | `9600` | Speed set in the scanner. |
+| `feedback` | none | [Replies](hardware.md#scan-replies) to a good and a bad read. Write them in single quotes, so backslashes stay as they are. |
+
+The scanner must be in a serial (USB COM) mode, not in keyboard mode. The station opens it
+on start and again whenever it is plugged back in. The user also needs access to serial
+ports: `sudo usermod -aG dialout $USER`, then log out and in.
+
+**`[print]`** — what NextIntranet offers when printing.
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `default_printer` | CUPS default | CUPS name of the printer picked first (`lpstat -p`). |
+| `format` | `pdf` | `pdf` or `raw`. |
+| `options` | none | CUPS options, e.g. `{ media = "Custom.66.04x38.1mm" }`. |
+
+Then run the station by hand; a mistake in the file is reported right away:
+
+```bash
+/opt/nextintranet-station/bin/nextintranet-station
+```
+
+Open `http://<IP of the Raspberry Pi>:9101` in a browser. The **welcome page** shows what
+the station can do, its scanners and whether they are connected, and its printers. It needs
+no token and does not show it. Stop the station with Ctrl+C.
+
+After every change of the file restart the station.
+
+### Other ways to set it
+
+The file is looked for in `~/.config/nextintranet-station.toml`, then in
+`/etc/nextintranet-station.toml`; `--config <file>` or `NEXT_STATION_CONFIG` picks another one.
+The basic settings can also be given as options or environment variables. Options override
+variables, and variables override the file:
+
+| Option | Variable |
+|--------|----------|
+| `--token` | `NEXT_STATION_TOKEN` |
+| `--origin` (repeat for more) | `NEXT_STATION_ALLOWED_ORIGINS` (separate with commas) |
+| `--port` | `NEXT_STATION_PORT` |
+| `--host` | `NEXT_STATION_HOST` |
+| `--id` | `NEXT_STATION_ID` |
+| `--station-id` | `NEXT_STATION_STATION_ID` |
 
 The older `NEXT_AGENT_*` variable names still work.
 
 ## 5. Start it automatically (systemd service)
 
-Let the station write its own service file, with your token and address filled in:
+Let the station write its own service file:
 
 ```bash
 /opt/nextintranet-station/bin/nextintranet-station systemd-unit \
-  --token <token> --origin https://<your NextIntranet address> \
   | sudo tee /etc/systemd/system/nextintranet-station.service
 ```
 
@@ -167,10 +222,7 @@ Wants=network-online.target
 
 [Service]
 User=pi
-Environment=NEXT_STATION_TOKEN=<token>
-Environment=NEXT_STATION_ALLOWED_ORIGINS=https://sklad.example.com
-Environment=NEXT_STATION_PORT=9101
-ExecStart=/opt/nextintranet-station/bin/nextintranet-station run
+ExecStart=/opt/nextintranet-station/bin/nextintranet-station run --config /etc/nextintranet-station.toml
 Restart=always
 RestartSec=5
 
@@ -188,27 +240,16 @@ systemctl status nextintranet-station            # should say "active (running)"
 sudo journalctl -u nextintranet-station -n 50    # the station's log
 ```
 
-For a serial barcode scanner the user also needs access to serial ports:
-`sudo usermod -aG dialout <user>`.
-
 ## 6. Connect NextIntranet
 
 In NextIntranet, go to [Settings → Hardware](hardware.md) → **Stations** → **Add
 station** (in every browser that prints — the setting is stored per browser):
 
-- **Base URL** — `http://<IP of the Raspberry Pi>:9101`, or `http://localhost:9101`
-  when the browser runs on the same computer.
-- **Token** — the token from above.
+- **Base URL** — `http://<IP of the Raspberry Pi>:9101`, or its name in the network, e.g.
+  `http://raspberrypi.local:9101`; `http://localhost:9101` when the browser runs on the same
+  computer.
+- **Token** — the token from the configuration file.
 - **Capabilities** — leave empty (everything), or e.g. `print`.
-- **Station config (JSON)** — the printer to use:
-
-  ```json
-  {
-    "print": {
-      "defaultPrinter": "TSC_TE310"
-    }
-  }
-  ```
 
 **Refresh status** should show the station **Online**. Then set up the label template
 and print as described in [Label printer](../printing/label-printer.md).
@@ -219,6 +260,14 @@ and print as described in [Label printer](../printing/label-printer.md).
 /opt/nextintranet-station/bin/pip install --upgrade "git+https://github.com/NextIntranet/nextIntranet.git#subdirectory=nextintranet_station"
 sudo systemctl restart nextintranet-station
 ```
+
+### Moving the settings into the configuration file
+
+Settings of an older installation keep working: the token and addresses in the service file,
+and the station config (JSON) stored in browsers. To move them, write the configuration file
+(step 4) with the same token, create the service file again (step 5) and restart. Then clear
+**Station config stored in this browser** in the station's settings in each browser; until
+then it overrides the file.
 
 ## Moving from the old HW agent
 
@@ -236,8 +285,10 @@ token, address and the settings in the browser stay the same.
   address does not match the NextIntranet address (scheme and host must match
   exactly).
 - **The print button stays grey** — no printer is selected: the station lists no
-  printers, or `defaultPrinter` is misspelled. Check
-  `curl -H "X-Agent-Token: <token>" http://localhost:9101/v1/print/printers`.
+  see its welcome page, `http://<IP>:9101`.
+- **"Configuration error" in the log** — the message names the setting to fix.
+- **The scanner is "Not connected"** — the welcome page says why: a wrong `port`, or
+  *Permission denied* when the user is not in the `dialout` group.
 - **"CUPS is not available"** — CUPS is not running: `sudo systemctl start cups`.
 - **`pip install` fails on pycups** — install the packages from step 1.
 - **Print job hangs, `rastertotspl` not available** — install the TSC printer as

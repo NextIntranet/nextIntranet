@@ -54,6 +54,10 @@ interface StationPrinter {
   isDefault?: boolean
 }
 
+/** Whether scans can come from it. A station without its list of scanners is an older one: only online is known. */
+const hasReadyScanner = (device: HardwareDeviceStatus) =>
+  device.scanner && device.connected && (device.scanners?.some((scanner) => scanner.connected) ?? true)
+
 const subscribeDevices = (listener: () => void) => nextIO.onDevices(listener)
 const getDevices = () => nextIO.getDevices()
 const getDelivery = () => nextIO.getScannerDelivery()
@@ -138,9 +142,15 @@ export function HardwareStatus() {
     const device = devices[index]
     return device.connected && device.print ? printerQueries[index]?.data ?? [] : []
   }
+  // The same choice as in the print dialogs.
+  const defaultPrinterOf = (index: number) => {
+    const printers = printersOf(index)
+    const configured = devices[index].config?.print?.defaultPrinter
+    return (printers.find((printer) => printer.name === configured) ?? printers.find((printer) => printer.isDefault))?.name
+  }
   const printerNames = devices.flatMap((_, index) => printersOf(index).map((printer) => printer.info || printer.name))
 
-  const ready = devices.some((device) => device.scanner && device.connected)
+  const ready = devices.some(hasReadyScanner)
   const target = scanTarget(routing, pathname)
   // Scans of this browser are handled in one tab, see the delivery setting.
   const label = active ? targetLabel(target) : "Other tab"
@@ -212,13 +222,26 @@ export function HardwareStatus() {
                 </span>
               )}
             </div>
+            {device.scanner && device.scanners && device.scanners.length > 0 && (
+              <div className="space-y-0.5 pl-4 text-muted-foreground">
+                {device.scanners.map((scanner) => (
+                  <div key={scanner.deviceId} className="flex items-center gap-1.5" title={scanner.error || scanner.path}>
+                    <ScanBarcode className="h-3 w-3 shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">{scanner.name || scanner.path}</span>
+                    <span className={cn("shrink-0", !scanner.connected && "text-destructive")}>
+                      {scanner.connected ? "Connected" : "Not connected"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
             {device.kind === "station" && device.connected && device.print && (
               <div className="space-y-0.5 pl-4 text-muted-foreground">
                 {printersOf(index).map((printer) => (
                   <div key={printer.name} className="flex items-center gap-1.5">
                     <Printer className="h-3 w-3 shrink-0" />
                     <span className="min-w-0 truncate" title={printer.name}>{printer.info || printer.name}</span>
-                    {printer.isDefault && <span className="shrink-0 text-[10px]">default</span>}
+                    {printer.name === defaultPrinterOf(index) && <span className="shrink-0 text-[10px]">default</span>}
                   </div>
                 ))}
                 {printerQueries[index]?.isError && <div>Printers are not available.</div>}

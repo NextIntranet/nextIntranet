@@ -129,6 +129,8 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editingAgentId, setEditingAgentId] = useState<string | null>(null)
   const [draft, setDraft] = useState<AgentDraft>(() => createEmptyDraft())
+  /** Settings from before stations had a configuration file; editable only so they can be removed. */
+  const hasStoredConfig = Boolean(profile.agents.find((agent) => agent.id === editingAgentId)?.config)
   const browserSupported = nextIO.browserSerial.isSupported()
   const [scannerDialogOpen, setScannerDialogOpen] = useState(false)
   const [scannerDraft, setScannerDraft] = useState<BrowserScannerDraft>(() =>
@@ -820,23 +822,28 @@ export function HardwarePage({ embedded = false }: { embedded?: boolean } = {}) 
                 Optional comma-separated list. Leave empty to allow all.
               </p>
             </div>
-            <div className="grid gap-2">
-              <label className="text-sm font-medium text-foreground" htmlFor="agent-config">
-                Station config (JSON)
-              </label>
-              <textarea
-                id="agent-config"
-                rows={6}
-                placeholder='{"print":{"defaultPrinter":"Zebra","options":{"media":"Custom.63.5x38.1mm"}}}'
-                value={draft.config}
-                onChange={(event) => setDraft((prev) => ({ ...prev, config: event.target.value }))}
-                className="flex min-h-[120px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-              />
+            {hasStoredConfig ? (
+              <div className="grid gap-2">
+                <label className="text-sm font-medium text-foreground" htmlFor="agent-config">
+                  Station config stored in this browser (JSON)
+                </label>
+                <textarea
+                  id="agent-config"
+                  rows={6}
+                  placeholder='{"print":{"defaultPrinter":"Zebra","options":{"media":"Custom.63.5x38.1mm"}}}'
+                  value={draft.config}
+                  onChange={(event) => setDraft((prev) => ({ ...prev, config: event.target.value }))}
+                  className="flex min-h-[120px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Overrides the station&apos;s own settings. Move it to the configuration file on the station and clear this field.
+                </p>
+              </div>
+            ) : (
               <p className="text-xs text-muted-foreground">
-                Stored locally and synced later. Use JSON for defaults like printer, port, or options. Scanner
-                replies after a production scan: {"{"}&quot;scanner&quot;:{"{"}&quot;feedback&quot;:{"{"}&quot;good&quot;:&quot;\\x06&quot;,&quot;bad&quot;:&quot;\\x15&quot;{"}}}"}.
+                Scanners, the default printer and print options are set in the configuration file on the station.
               </p>
-            </div>
+            )}
           </div>
           <DialogFooter className="gap-2">
             <Button variant="outline" onClick={() => setDialogOpen(false)}>

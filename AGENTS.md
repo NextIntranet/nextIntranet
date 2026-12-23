@@ -73,7 +73,7 @@ Source-of-truth companion: `CLAUDE.md` covers the same stack in more detail.
 
 ## NextIntranet Station & KiCad
 
-- NextIntranet Station runs locally, not in Docker. See `nextintranet_station/README.md` for options and env vars (`NEXT_STATION_TOKEN`, `NEXT_STATION_ALLOWED_ORIGINS`, etc.; old `NEXT_AGENT_*` names still work). Its HTTP API keeps the old wire names (`X-Agent-Token`, `agentId`), and the browser profile still stores stations under `agents`.
+- NextIntranet Station runs locally, not in Docker. It is set up by a TOML file on its computer (`config.py`: scanners, print defaults), not from the web UI; see `nextintranet_station/README.md` for it, options and env vars (`NEXT_STATION_TOKEN`, `NEXT_STATION_ALLOWED_ORIGINS`, etc.; old `NEXT_AGENT_*` names still work). Its HTTP API keeps the old wire names (`X-Agent-Token`, `agentId`), and the browser profile still stores stations under `agents`.
 - KiCad HTTP library config is served at `/api/kicad/nextIntranet.kicad_httplib`; `root_url` comes from `SITE_URL` (`.env` / settings).
 
 ## Testing & CI

@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { apiFetch, nextIO } from "@nextintranet/core"
-import type { AgentConfig } from "@nextintranet/core"
+import { useStationConfig } from "@/lib/stationConfig"
 import { toast } from "sonner"
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -94,11 +94,9 @@ export function PrintQueuePage() {
   const [printStatus, setPrintStatus] = useState<string | null>(null)
   const [pdfDialogOpen, setPdfDialogOpen] = useState(false)
 
-  const selectedAgent = useMemo(
-    () => agents.find((agent) => agent.id === selectedAgentId) ?? null,
-    [agents, selectedAgentId],
-  )
-  const agentConfig = selectedAgent?.config as AgentConfig | undefined
+  const agentConfig = useStationConfig(selectedAgentId)
+  // The station's default printer may arrive after the printers; only a choice of the user stays.
+  const printerChosen = useRef(false)
 
   const { data: queues = [], isLoading: queuesLoading } = useQuery<PrintQueue[]>({
     queryKey: ["print-queues"],
@@ -177,7 +175,7 @@ export function PrintQueuePage() {
           || printerList[0]?.name
           || ""
         setSelectedPrinter((current) =>
-          current && printerList.some((printer) => printer.name === current)
+          printerChosen.current && printerList.some((printer) => printer.name === current)
             ? current
             : preferred,
         )
@@ -431,7 +429,10 @@ export function PrintQueuePage() {
                 <select
                   id="printer-select"
                   value={selectedPrinter}
-                  onChange={(event) => setSelectedPrinter(event.target.value)}
+                  onChange={(event) => {
+                    printerChosen.current = true
+                    setSelectedPrinter(event.target.value)
+                  }}
                   disabled={!printers.length || printersLoading}
                   className={cn(
                     "flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm",

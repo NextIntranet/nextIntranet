@@ -52,6 +52,7 @@ export interface AgentProfile {
   baseUrl: string
   token?: string
   capabilities?: string[]
+  /** Overrides the settings of the station; from before stations had a configuration file. */
   config?: AgentConfig
 }
 
@@ -65,15 +66,38 @@ export type BrowserDeviceType = "web-serial" | "keyboard-wedge" | string
  */
 export type ScannerDelivery = "fixed" | "focused"
 
+export interface StationScanner {
+  deviceId: string
+  name?: string | null
+  path: string
+  connected: boolean
+  /** Why it is not connected. */
+  error?: string | null
+  /** Scan results the station has a reply configured for. */
+  feedback: ScannerFeedbackResult[]
+}
+
+/** `/v1/status` of a station; one older than its configuration file has neither scanners nor print. */
+export interface AgentStatus {
+  [key: string]: unknown
+  agentId?: string
+  version?: string
+  scanners?: StationScanner[]
+  print?: { defaultPrinter?: string | null; format?: "pdf" | "raw" | null; options?: Record<string, string> }
+}
+
 /** A configured station or browser scanner and whether it is reachable from this browser tab. */
 export interface HardwareDeviceStatus {
   id: string
   label: string
-  /** A station only tells that it is online, not whether its scanner is plugged in. */
   kind: "station" | "browser"
   connected: boolean
   /** A browser scanner held open by another tab; its scans still come to the active tab. */
   otherTab: boolean
+  /** Scanners of a station; undefined when it is offline or too old to report them. */
+  scanners?: StationScanner[]
+  /** Print and scanner settings of a station: its own, overridden by those stored in this browser. */
+  config?: AgentConfig
   /** What it may be used for (a station's capability filter in its settings). */
   scanner: boolean
   print: boolean

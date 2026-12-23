@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { apiFetch, nextIO } from "@nextintranet/core"
 import { ChevronDown, FileText, ListPlus, Printer } from "lucide-react"
@@ -25,7 +25,7 @@ import {
   templatesForFormat,
 } from "@/lib/printing"
 
-import type { AgentConfig } from "@nextintranet/core"
+import { useStationConfig } from "@/lib/stationConfig"
 
 interface AgentPrinter {
   name: string
@@ -131,12 +131,9 @@ export function PrintActions({
     }
   }, [printAgents, selectedAgentId])
 
-  const selectedAgent = useMemo(
-    () => printAgents.find((agent) => agent.id === selectedAgentId) ?? null,
-    [printAgents, selectedAgentId],
-  )
-
-  const agentConfig = selectedAgent?.config as AgentConfig | undefined
+  const agentConfig = useStationConfig(selectedAgentId)
+  // The station's default printer may arrive after the printers; only a choice of the user stays.
+  const printerChosen = useRef(false)
 
   const { data: printers = [], isLoading: printersLoading } = useQuery<AgentPrinter[]>({
     queryKey: ["agent-printers", selectedAgentId],
@@ -207,7 +204,7 @@ export function PrintActions({
       || printers[0]?.name
       || ""
     setSelectedPrinter((current) =>
-      current && printers.some((printer) => printer.name === current)
+      printerChosen.current && printers.some((printer) => printer.name === current)
         ? current
         : preferred,
     )
@@ -447,7 +444,10 @@ export function PrintActions({
           ) : printers.length ? (
             <DropdownMenuRadioGroup
               value={selectedPrinter}
-              onValueChange={(value) => setSelectedPrinter(value)}
+              onValueChange={(value) => {
+                printerChosen.current = true
+                setSelectedPrinter(value)
+              }}
             >
               {printers.map((printer) => (
                 <DropdownMenuRadioItem key={printer.name} value={printer.name}>

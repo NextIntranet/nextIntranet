@@ -11,6 +11,7 @@ requires-python = ">=3.9"
 dependencies = [
     "aiohttp>=3.9.5",
     "pyserial>=3.5",
+    "tomli>=2.0; python_version < '3.11'",
     "pycups>=2.0.4; platform_system == 'Linux'",
 ]
 

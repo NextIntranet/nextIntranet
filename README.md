@@ -122,7 +122,7 @@ python3 -m venv ~/nextintranet-station
 ~/nextintranet-station/bin/nextintranet-station --token your-secret-token --origin http://localhost:9000
 ```
 
-`nextintranet-station systemd-unit …` prints a service file to start it automatically. Options, CUPS setup (including the TSC TE310) and the service are described in the user guide, *Installing NextIntranet Station*, and in `nextintranet_station/README.md`.
+Scanners, printer defaults and everything else can be set in a configuration file (`nextintranet-station example-config` prints one to start from); `nextintranet-station systemd-unit` prints a service file to start it automatically. The settings, CUPS setup (including the TSC TE310) and the service are described in the user guide, *Installing NextIntranet Station*, and in `nextintranet_station/README.md`.
 
 Then add the station in NextIntranet UI → **Hardware** → **Stations** → **Add station** with the base URL and token.
 

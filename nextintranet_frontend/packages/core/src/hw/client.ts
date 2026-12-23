@@ -4,7 +4,9 @@ import { loadStationProfile, saveStationProfile } from "./profile"
 import { bytesToBase64, feedbackBytes } from "./scannerFeedback"
 import { ScannerTabs } from "./scannerTabs"
 import type {
+  AgentConfig,
   AgentProfile,
+  AgentStatus,
   BrowserDeviceProfile,
   BrowserSerialDeviceParams,
   HwEvent,
@@ -22,7 +24,6 @@ type EventHandler = (event: HwEvent) => void
 
 type ScanInterceptor = (text: string, event: HwEvent) => void
 
-type AgentStatus = Record<string, unknown>
 
 type AgentRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> }
 
@@ -80,6 +81,8 @@ class AgentConnection {
   private realtime?: RealtimeClient
   private unsubscribe?: () => void
   private connected = false
+  /** Last `/v1/status` while connected. */
+  private status: AgentStatus | null = null
 
   constructor(
     private profile: AgentProfile,
@@ -97,12 +100,45 @@ class AgentConnection {
       this.realtime.setStation(this.stationId)
     }
     this.unsubscribe = this.realtime.onMessage((event) => {
+      if (event.type === "scanner.state") void this.loadStatus()
       this.emit({ ...event, agentId: this.profile.id })
     })
     this.realtime.onConnectionState((state) => {
-      this.connected = state.events === "connected"
+      const connected = state.events === "connected"
+      if (connected && !this.connected) void this.loadStatus()
+      if (!connected) this.status = null
+      this.connected = connected
       this.onStateChange()
     })
+  }
+
+  private async loadStatus(): Promise<void> {
+    try {
+      const status = await this.request<AgentStatus>("/v1/status")
+      if (!this.connected) return
+      this.status = status
+      this.onStateChange()
+    } catch {
+      // Keep what is known; the station is asked again on the next change or connection.
+    }
+  }
+
+  getStatus(): AgentStatus | null {
+    return this.status
+  }
+
+  /** Settings of the station, overridden by those stored in this browser. */
+  getConfig(): AgentConfig {
+    const { print } = this.status ?? {}
+    const own = this.profile.config
+    return {
+      ...own,
+      print: {
+        defaultPrinter: own?.print?.defaultPrinter ?? print?.defaultPrinter ?? undefined,
+        format: own?.print?.format ?? print?.format ?? undefined,
+        options: own?.print?.options ?? print?.options,
+      },
+    }
   }
 
   updateStation(stationId: string | null): void {
@@ -282,7 +318,8 @@ export class NextIOClient {
 
   /**
    * Tell the scanner that produced `source` whether its scan was accepted, by writing the reply
-   * configured for it (agent `config.scanner.feedback` or browser device `params.feedback`).
+   * configured for it (in the station's configuration file, agent `config.scanner.feedback` or
+   * browser device `params.feedback`).
    * Resolves to true when something was sent; never throws — a missing reply must not break scanning.
    */
   async scannerFeedback(
@@ -305,8 +342,19 @@ export class NextIOClient {
         return true
       }
       const agent = this.profile.agents.find((item) => item.id === agentId)
-      const bytes = feedbackBytes(agent?.config?.scanner?.feedback, result)
-      if (!agent || !bytes.length) return false
+      if (!agent) return false
+      if (!agent.config?.scanner?.feedback) {
+        const connection = this.getConnection(agentId)
+        const scanner = connection.getStatus()?.scanners?.find((item) => item.deviceId === deviceId)
+        if (!scanner?.feedback.includes(result)) return false
+        const reply = await connection.request<{ sent: boolean }>("/v1/scanner/feedback", {
+          method: "POST",
+          body: JSON.stringify({ deviceId, result }),
+        })
+        return reply.sent
+      }
+      const bytes = feedbackBytes(agent.config.scanner.feedback, result)
+      if (!bytes.length) return false
       await this.serial.write({ agentId, deviceId, dataBase64: bytesToBase64(bytes) })
       return true
     } catch {
@@ -377,6 +425,8 @@ export class NextIOClient {
         kind: "station" as const,
         connected: this.connections.get(agent.id)?.isConnected() ?? false,
         otherTab: false,
+        scanners: this.connections.get(agent.id)?.getStatus()?.scanners,
+        config: this.connections.get(agent.id)?.getConfig(),
         scanner: !agent.capabilities?.length || agent.capabilities.includes("scanner"),
         print: !agent.capabilities?.length || agent.capabilities.includes("print"),
       })),
