@@ -1,17 +1,21 @@
 import asyncio
 import base64
+import errno
+import glob
 import json
 import os
 import tempfile
 import threading
 import time
 import uuid
-from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 from aiohttp import ClientSession, web, WSMsgType
 
 from . import __version__
+from .config import AgentConfig, load_config
+from .feedback import decode_feedback
+from .welcome import render_welcome
 
 try:
     import serial
@@ -24,40 +28,6 @@ try:
     import cups
 except Exception:  # pragma: no cover - optional dependency
     cups = None
-
-
-@dataclass(frozen=True)
-class AgentConfig:
-    agent_id: str
-    token: Optional[str]
-    allowed_origins: set
-    station_id: Optional[str]
-    host: str
-    port: int
-
-
-def _env(name: str, default: Optional[str] = None) -> Optional[str]:
-    """NEXT_STATION_<name>, falling back to the old NEXT_AGENT_<name>."""
-    value = os.getenv(f"NEXT_STATION_{name}")
-    if value is None:
-        value = os.getenv(f"NEXT_AGENT_{name}")
-    return default if value is None else value
-
-
-def parse_origins(value: str) -> set:
-    # Browsers send Origin without a trailing slash; accept one in the config.
-    return {origin.strip().rstrip("/") for origin in (value or "").split(",") if origin.strip()}
-
-
-def _load_config() -> AgentConfig:
-    return AgentConfig(
-        agent_id=_env("ID", "station-local"),
-        token=_env("TOKEN") or None,
-        allowed_origins=parse_origins(_env("ALLOWED_ORIGINS", "")),
-        station_id=_env("STATION_ID") or None,
-        host=_env("HOST", "0.0.0.0"),
-        port=int(_env("PORT", "9101")),
-    )
 
 
 def _normalize_event(event: Dict[str, Any]) -> Dict[str, Any]:
@@ -116,88 +86,208 @@ class EventHub:
         asyncio.run_coroutine_threadsafe(self.broadcast(event, station_id), self._loop)
 
 
+def serial_port_paths() -> list:
+    """Serial ports of this computer, as stable /dev/serial/by-id paths where there are any."""
+    if not list_ports:
+        return []
+    by_id = {os.path.realpath(path): path for path in glob.glob("/dev/serial/by-id/*")}
+    return [by_id.get(os.path.realpath(entry.device), entry.device) for entry in list_ports.comports()]
+
+
 class SerialConnection:
+    """
+    Reads one serial port in its own thread. With `reopen` (a scanner from the configuration file)
+    the port may be missing: it is opened as soon as it appears, and again after it was unplugged.
+    """
+
+    REOPEN_SECONDS = 3
+    # Without a line end, a code is complete when nothing more comes for this long.
+    READ_TIMEOUT = 0.1
+
     def __init__(
         self,
-        device_id: str,
-        port: Any,
         path: str,
         baudrate: int,
         mode: str,
         hub: EventHub,
         agent_id: str,
         station_id: Optional[str],
+        name: Optional[str] = None,
+        feedback: Optional[Dict[str, str]] = None,
+        reopen: bool = False,
     ) -> None:
-        self.device_id = device_id
-        self.port = port
+        self.device_id = str(uuid.uuid4())
+        self.port: Any = None
         self.path = path
         self.baudrate = baudrate
         self.mode = mode
+        self.name = name
+        self.feedback = feedback or {}
+        self.reopen = reopen
+        self.error: Optional[str] = None
         self.hub = hub
         self.agent_id = agent_id
         self.station_id = station_id
         self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._reader_loop, daemon=True)
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    @property
+    def connected(self) -> bool:
+        return self.port is not None
+
+    @property
+    def finished(self) -> bool:
+        """The port was lost and will not be opened again."""
+        return not self.reopen and not self._thread.is_alive()
+
+    def open(self) -> None:
+        if not serial:
+            raise RuntimeError("pyserial is not available")
+        try:
+            self.port = serial.Serial(self.path, baudrate=self.baudrate, timeout=self.READ_TIMEOUT)
+        except Exception as exc:
+            reason = {
+                errno.ENOENT: "port not found, is it plugged in?",
+                errno.EACCES: "permission denied, is the user in the dialout group?",
+            }.get(getattr(exc, "errno", None), str(exc))
+            raise RuntimeError(reason) from exc
 
     def start(self) -> None:
         self._thread.start()
 
     def close(self) -> None:
         self._stop.set()
+        self._close_port()
+
+    def write(self, data: bytes) -> None:
+        port = self.port
+        if port is None:
+            raise RuntimeError(f"{self.path} is not connected")
         try:
-            self.port.close()
-        except Exception:
-            pass
+            port.write(data)
+        except Exception as exc:
+            raise RuntimeError(str(exc)) from exc
 
-    def _reader_loop(self) -> None:
-        while not self._stop.is_set():
+    def describe(self) -> Dict[str, Any]:
+        return {
+            "deviceId": self.device_id,
+            "name": self.name,
+            "path": self.path,
+            "baudrate": self.baudrate,
+            "connected": self.connected,
+            "error": self.error,
+            "feedback": sorted(kind for kind, reply in self.feedback.items() if reply),
+        }
+
+    def _close_port(self) -> None:
+        port, self.port = self.port, None
+        if port is not None:
             try:
-                data = self.port.readline()
+                port.close()
             except Exception:
-                break
+                pass
 
+    def _set_state(self, error: Optional[str]) -> None:
+        """Report a change; a repeated failure of the same kind stays quiet."""
+        if self._stop.is_set():
+            return
+        self.error = error
+        label = f"{self.name} ({self.path})" if self.name else self.path
+        print(f"Scanner {label}: {error or 'connected'}", flush=True)
+        self._publish("scanner.state", self.describe())
+
+    def _publish(self, event_type: str, payload: Dict[str, Any]) -> None:
+        self.hub.publish(
+            {"type": event_type, "deviceId": self.device_id, "payload": payload},
+            station_id=self.station_id,
+        )
+
+    def _run(self) -> None:
+        if self.port is not None:
+            self._read_until_lost()
+        while self.reopen and not self._stop.is_set():
+            try:
+                self.open()
+            except RuntimeError as exc:
+                if self.error != str(exc):
+                    self._set_state(str(exc))
+            else:
+                if self._stop.is_set():
+                    self._close_port()
+                    return
+                self._set_state(None)
+                self._read_until_lost()
+            self._stop.wait(self.REOPEN_SECONDS)
+
+    def _read_until_lost(self) -> None:
+        buffer = b""
+        while not self._stop.is_set():
+            port = self.port
+            if port is None:
+                return
+            try:
+                data = port.read(port.in_waiting or 1)
+            except Exception:
+                self._close_port()
+                self._set_state("disconnected")
+                return
             if not data:
+                if buffer:
+                    self._emit(buffer)
+                    buffer = b""
                 continue
+            # Scanners end a code with CR, LF or both.
+            *lines, buffer = (buffer + data).replace(b"\r", b"\n").split(b"\n")
+            for line in lines:
+                if line:
+                    self._emit(line)
 
-            ts = int(time.time() * 1000)
-            source = f"agent:{self.agent_id}:serial:{self.path}"
-            self.hub.publish(
-                {
-                    "type": "serial.data",
-                    "deviceId": self.device_id,
-                    "payload": {
-                        "bytesBase64": base64.b64encode(data).decode("ascii"),
-                        "ts": ts,
-                        "source": source,
-                    },
-                },
-                station_id=self.station_id,
-            )
-
-            if self.mode == "scanner":
-                text = data.decode("utf-8", errors="replace").strip()
-                if not text:
-                    continue
-                self.hub.publish(
-                    {
-                        "type": "scanner.data",
-                        "deviceId": self.device_id,
-                        "payload": {
-                            "text": text,
-                            "ts": ts,
-                            "source": source,
-                        },
-                    },
-                    station_id=self.station_id,
-                )
+    def _emit(self, data: bytes) -> None:
+        ts = int(time.time() * 1000)
+        source = f"agent:{self.agent_id}:serial:{self.path}"
+        self._publish(
+            "serial.data", {"bytesBase64": base64.b64encode(data).decode("ascii"), "ts": ts, "source": source}
+        )
+        text = data.decode("utf-8", errors="replace").strip()
+        if self.mode == "scanner" and text:
+            self._publish("scanner.data", {"text": text, "ts": ts, "source": source})
 
 
 class SerialManager:
-    def __init__(self, hub: EventHub, agent_id: str, station_id: Optional[str]) -> None:
+    def __init__(self, hub: EventHub, config: AgentConfig) -> None:
         self._hub = hub
-        self._agent_id = agent_id
-        self._station_id = station_id
+        self._config = config
         self._connections: Dict[str, SerialConnection] = {}
+
+    def _add(self, **kwargs: Any) -> SerialConnection:
+        return SerialConnection(
+            hub=self._hub, agent_id=self._config.agent_id, station_id=self._config.station_id, **kwargs
+        )
+
+    def start_configured(self) -> None:
+        for scanner in self._config.scanners:
+            connection = self._add(
+                path=scanner.port,
+                baudrate=scanner.baudrate,
+                mode="scanner",
+                name=scanner.name,
+                feedback=scanner.feedback,
+                reopen=True,
+            )
+            self._connections[connection.device_id] = connection
+            connection.start()
+
+    def close_all(self) -> None:
+        for connection in self._connections.values():
+            connection.close()
+        self._connections.clear()
+
+    def scanners(self) -> list:
+        return [
+            connection.describe()
+            for connection in self._connections.values()
+            if connection.mode == "scanner" and not connection.finished
+        ]
 
     def list_ports(self) -> list:
         if not list_ports:
@@ -216,48 +306,41 @@ class SerialManager:
         return ports
 
     def open_port(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        if not serial:
-            raise RuntimeError("pyserial is not available")
-
         path = payload.get("path")
         if not path:
             raise ValueError("Missing serial path")
+        # A second reader on the same port would steal parts of the codes.
+        for connection in self._connections.values():
+            if not connection.finished and os.path.realpath(connection.path) == os.path.realpath(path):
+                raise ValueError(f"{path} is already open")
 
-        baudrate = int(payload.get("baudrate", 9600))
-        mode = payload.get("mode", "scanner")
-
-        try:
-            port = serial.Serial(path, baudrate=baudrate, timeout=1)
-        except Exception as exc:
-            raise RuntimeError(str(exc)) from exc
-        device_id = str(uuid.uuid4())
-        connection = SerialConnection(
-            device_id=device_id,
-            port=port,
-            path=path,
-            baudrate=baudrate,
-            mode=mode,
-            hub=self._hub,
-            agent_id=self._agent_id,
-            station_id=self._station_id,
+        connection = self._add(
+            path=path, baudrate=int(payload.get("baudrate", 9600)), mode=payload.get("mode", "scanner")
         )
-        self._connections[device_id] = connection
+        connection.open()
+        self._connections = {
+            device_id: other for device_id, other in self._connections.items() if not other.finished
+        }
+        self._connections[connection.device_id] = connection
         connection.start()
         return {
-            "deviceId": device_id,
+            "deviceId": connection.device_id,
             "path": path,
-            "baudrate": baudrate,
-            "mode": mode,
+            "baudrate": connection.baudrate,
+            "mode": connection.mode,
         }
 
-    def write(self, payload: Dict[str, Any]) -> None:
+    def _get(self, payload: Dict[str, Any]) -> SerialConnection:
         device_id = payload.get("deviceId")
         if not device_id:
             raise ValueError("Missing deviceId")
         connection = self._connections.get(device_id)
         if not connection:
             raise ValueError("Unknown deviceId")
+        return connection
 
+    def write(self, payload: Dict[str, Any]) -> None:
+        connection = self._get(payload)
         if payload.get("dataBase64"):
             data = base64.b64decode(payload["dataBase64"])
         else:
@@ -265,19 +348,23 @@ class SerialManager:
             if payload.get("appendNewline", False):
                 text += "\n"
             data = text.encode(payload.get("encoding", "utf-8"))
+        connection.write(data)
 
-        try:
-            connection.port.write(data)
-        except Exception as exc:
-            raise RuntimeError(str(exc)) from exc
+    def feedback(self, payload: Dict[str, Any]) -> bool:
+        """Send the configured good / bad reply; False when the scanner has none."""
+        connection = self._get(payload)
+        result = payload.get("result")
+        if result not in {"good", "bad"}:
+            raise ValueError("result must be good or bad")
+        data = decode_feedback(connection.feedback.get(result, ""))
+        if not data:
+            return False
+        connection.write(data)
+        return True
 
     def close(self, payload: Dict[str, Any]) -> None:
-        device_id = payload.get("deviceId")
-        if not device_id:
-            raise ValueError("Missing deviceId")
-        connection = self._connections.pop(device_id, None)
-        if not connection:
-            raise ValueError("Unknown deviceId")
+        connection = self._get(payload)
+        del self._connections[connection.device_id]
         connection.close()
 
 
@@ -403,14 +490,51 @@ def _origin_allowed(origin: Optional[str], config: AgentConfig) -> bool:
     return origin in config.allowed_origins
 
 
+def _capabilities() -> Dict[str, bool]:
+    return {"serial": serial is not None, "scanner": serial is not None, "print": cups is not None}
+
+
+async def _handle_welcome(request: web.Request) -> web.Response:
+    """Shown without the token, so it must not contain anything secret."""
+    config: AgentConfig = request.app["config"]
+    printers, printers_error = [], None if cups else "Printing is not available: pycups is not installed."
+    try:
+        printers = request.app["print_manager"].list_printers()
+    except RuntimeError as exc:
+        printers_error = f"CUPS is not available: {exc}"
+    available = _capabilities()
+    page = render_welcome(
+        name=config.agent_id,
+        version=__version__,
+        capabilities={
+            "Barcode scanners": available["scanner"],
+            "Serial ports": available["serial"],
+            "Printing": available["print"],
+        },
+        scanners=request.app["serial_manager"].scanners(),
+        printers=printers,
+        printers_error=printers_error,
+        default_printer=config.printing.default_printer,
+        origins=sorted(config.allowed_origins),
+        has_token=bool(config.token),
+    )
+    return web.Response(text=page, content_type="text/html", headers={"Cache-Control": "no-store"})
+
+
 async def _handle_status(request: web.Request) -> web.Response:
     config: AgentConfig = request.app["config"]
     start_ts: float = request.app["start_ts"]
     payload = {
         "agentId": config.agent_id,
         "version": __version__,
-        "capabilities": ["serial", "scanner", "print"],
+        "capabilities": [name for name, available in _capabilities().items() if available],
         "stationId": config.station_id,
+        "scanners": request.app["serial_manager"].scanners(),
+        "print": {
+            "defaultPrinter": config.printing.default_printer,
+            "format": config.printing.format,
+            "options": config.printing.options,
+        },
         "uptimeSec": int(time.time() - start_ts),
         "ts": int(time.time() * 1000),
     }
@@ -450,6 +574,16 @@ async def _handle_serial_close(request: web.Request) -> web.Response:
     except (ValueError, RuntimeError) as exc:
         return web.json_response({"error": str(exc)}, status=400)
     return web.json_response({"ok": True})
+
+
+async def _handle_scanner_feedback(request: web.Request) -> web.Response:
+    manager: SerialManager = request.app["serial_manager"]
+    payload = await request.json()
+    try:
+        sent = manager.feedback(payload)
+    except (ValueError, RuntimeError) as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+    return web.json_response({"sent": sent})
 
 
 async def _handle_printers(request: web.Request) -> web.Response:
@@ -555,7 +689,7 @@ def _make_cors_middleware(config: AgentConfig):
 def _make_auth_middleware(config: AgentConfig):
     @web.middleware
     async def auth_middleware(request: web.Request, handler):
-        if request.path.startswith("/ws/"):
+        if request.path == "/" or request.path.startswith("/ws/"):
             return await handler(request)
         if not _authorize_request(request, config):
             return web.json_response({"error": "Unauthorized"}, status=401)
@@ -565,21 +699,23 @@ def _make_auth_middleware(config: AgentConfig):
 
 
 def create_app(config: Optional[AgentConfig] = None) -> web.Application:
-    config = config or _load_config()
+    config = config or load_config()
     hub = EventHub(station_id=config.station_id)
 
     app = web.Application(middlewares=[_make_cors_middleware(config), _make_auth_middleware(config)])
     app["config"] = config
     app["event_hub"] = hub
-    app["serial_manager"] = SerialManager(hub, config.agent_id, config.station_id)
+    app["serial_manager"] = SerialManager(hub, config)
     app["print_manager"] = PrintManager(hub, config.agent_id, config.station_id)
     app["start_ts"] = time.time()
 
+    app.router.add_get("/", _handle_welcome)
     app.router.add_get("/v1/status", _handle_status)
     app.router.add_get("/v1/serial/ports", _handle_serial_ports)
     app.router.add_post("/v1/serial/open", _handle_serial_open)
     app.router.add_post("/v1/serial/write", _handle_serial_write)
     app.router.add_post("/v1/serial/close", _handle_serial_close)
+    app.router.add_post("/v1/scanner/feedback", _handle_scanner_feedback)
     app.router.add_get("/v1/print/printers", _handle_printers)
     app.router.add_post("/v1/print/job", _handle_print_job)
 
@@ -588,13 +724,20 @@ def create_app(config: Optional[AgentConfig] = None) -> web.Application:
 
     async def _on_startup(app: web.Application) -> None:
         hub.set_loop(asyncio.get_running_loop())
+        app["serial_manager"].start_configured()
+
+    async def _on_cleanup(app: web.Application) -> None:
+        app["serial_manager"].close_all()
 
     app.on_startup.append(_on_startup)
+    app.on_cleanup.append(_on_cleanup)
 
     return app
 
 
 def run(config: AgentConfig) -> None:
+    if config.path:
+        print(f"Settings: {config.path}")
     if not config.allowed_origins:
         print("Warning: no allowed origins set; browsers will not be able to connect.")
     if not config.token:

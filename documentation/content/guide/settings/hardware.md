@@ -31,8 +31,12 @@ Add a station under **Stations** with:
 - **Token** — the token set on the station (`--token`), sent with every request.
 - **Capabilities** — optional comma-separated filter (`serial`, `scanner`, `print`);
   leave empty to allow all.
-- **Station config** — optional JSON of defaults (e.g. default printer or serial
-  options) passed through to the station.
+
+The station's scanners, default printer and print options are not set here but in the
+[configuration file](station-install.md#4-write-the-configuration-file) on its computer, so
+they are the same for every browser. Open the station's address in a browser to see its
+welcome page with capabilities, scanners and printers. A config stored in this browser by an
+older version is still used, overrides the file and can be cleared in the station's **Edit**.
 
 The browser talks to the station directly over HTTP for one-off calls (`/v1/status`,
 `/v1/serial/*`, `/v1/print/*`) and keeps a WebSocket open to it for realtime
@@ -64,13 +68,13 @@ support (e.g. Firefox, Safari).
 
 The scanner icon in the top bar shows, on every page:
 
-- **a dot** — green when a station is online or a browser scanner is connected. A station
-  only reports that it is online, not whether its scanner is plugged in.
+- **a dot** — green when a scanner of a station or a browser scanner is connected. An older
+  station (before 1.2) does not report its scanners, so there it only means the station is online.
 - **where the next scan goes** — *Lookup*, the page that uses the scanner (e.g. *Production*,
   *Inventory*), or the text field you clicked into.
 - **a printer icon** — when an online station offers a printer.
 
-Click it for the list of stations with their printers, browser scanners (with **Connect**),
+Click it for the list of stations with their scanners and printers, browser scanners (with **Connect**),
 the last scan, and the scanner mode:
 
 | Mode | What a scan does |
@@ -128,9 +132,8 @@ configured **good-read** or **bad-read** reply back to the scanner that produced
 
 - **Browser scanners** — set *Good-read reply* and *Bad-read reply* when adding the
   scanner or with **Edit**. **Test good** / **Test bad** send them right away.
-- **Station scanners** — add them to the station config JSON:
-  `{"scanner": {"feedback": {"good": "\\x06", "bad": "\\x15"}}}`
-  (in JSON the backslash itself must be escaped).
+- **Station scanners** — add them to the scanner in the station's configuration file, in
+  single quotes: `feedback = { good = '\x06', bad = '\x15' }`.
 
 Replies are text with escapes: `\xHH` (any byte), `\r`, `\n`, `\t`, `\e` (ESC),
 `\0`, `\\`. Which bytes your scanner expects depends on its model and setup —
@@ -151,8 +154,8 @@ LED, good-read beep), bad `\e8,\e8,` (error tone). On the scanner:
 
 With Host ACK on, the scanner stays silent after a read and is blocked until the reply
 arrives; if none comes before the timeout it sounds an error tone. Use at least 9600 baud.
-For a station-connected scanner put the same values in the station config:
-`{"scanner": {"feedback": {"good": "\\e1,\\e7,", "bad": "\\e8,\\e8,"}}}`.
+For a station-connected scanner put the same values in its configuration file:
+`feedback = { good = '\e1,\e7,', bad = '\e8,\e8,' }`.
 
 ## Related topics
 

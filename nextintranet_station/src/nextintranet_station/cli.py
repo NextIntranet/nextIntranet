@@ -1,6 +1,7 @@
 """Command line entry point: ``nextintranet-station``."""
 
 import argparse
+import secrets
 import shlex
 import shutil
 import sys
@@ -8,7 +9,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from . import __version__
-from .server import _load_config, parse_origins, run
+from .config import EXAMPLE_CONFIG, ConfigError, load_config, parse_origins
+from .server import run, serial_port_paths
 
 SYSTEMD_UNIT = """[Unit]
 Description=NextIntranet Station (label printers and scanners for NextIntranet)
@@ -17,10 +19,7 @@ Wants=network-online.target
 
 [Service]
 User={user}
-Environment=NEXT_STATION_TOKEN={token}
-Environment=NEXT_STATION_ALLOWED_ORIGINS={origins}
-Environment=NEXT_STATION_PORT={port}
-ExecStart={exe} run
+{settings}
 Restart=always
 RestartSec=5
 
@@ -33,12 +32,17 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="nextintranet-station",
         description="Lets NextIntranet in the browser print labels and read barcode scanners "
-        "on this computer. Options override NEXT_STATION_* environment variables.",
+        "on this computer. Options override NEXT_STATION_* environment variables, which override the configuration file.",
     )
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command")
 
     def common(p):
+        p.add_argument(
+            "--config",
+            help="configuration file (NEXT_STATION_CONFIG); default ~/.config/nextintranet-station.toml, "
+            "then /etc/nextintranet-station.toml",
+        )
         p.add_argument("--token", help="token the browser must send (NEXT_STATION_TOKEN)")
         p.add_argument(
             "--origin",
@@ -55,11 +59,12 @@ def _parser() -> argparse.ArgumentParser:
     unit = sub.add_parser("systemd-unit", help="print a systemd service file for this installation")
     common(unit)
     unit.add_argument("--user", help="user the service runs as (default: current user)")
+    sub.add_parser("example-config", help="print a configuration file to start from, with a new token")
     return parser
 
 
 def _config(args):
-    config = _load_config()
+    config = load_config(args.config)
     changes = {}
     if args.token:
         changes["token"] = args.token
@@ -88,25 +93,41 @@ def _print_unit(args) -> None:
         if beside.exists()
         else shutil.which("nextintranet-station") or f"{shlex.quote(sys.executable)} -m nextintranet_station"
     )
-    print(
-        SYSTEMD_UNIT.format(
-            user=args.user or getpass.getuser(),
-            token=config.token or "<choose a long random token>",
-            origins=",".join(sorted(config.allowed_origins)) or "https://<your NextIntranet address>",
-            port=config.port,
-            exe=exe,
-        ),
-        end="",
-    )
+    if config.path:
+        # Everything is in the file; the unit must not keep a second copy that would override it.
+        settings = f"ExecStart={exe} run --config {shlex.quote(str(config.path))}"
+    else:
+        settings = "\n".join(
+            [
+                f"Environment=NEXT_STATION_TOKEN={config.token or '<choose a long random token>'}",
+                "Environment=NEXT_STATION_ALLOWED_ORIGINS="
+                + (",".join(sorted(config.allowed_origins)) or "https://<your NextIntranet address>"),
+                f"Environment=NEXT_STATION_PORT={config.port}",
+                f"ExecStart={exe} run",
+            ]
+        )
+    print(SYSTEMD_UNIT.format(user=args.user or getpass.getuser(), settings=settings), end="")
+
+
+def _print_example_config() -> None:
+    ports = "\n".join(f"#   {path}" for path in serial_port_paths()) or "#   (none found)"
+    print(EXAMPLE_CONFIG.format(token=secrets.token_hex(16), ports=ports), end="")
 
 
 def main(argv=None) -> None:
     argv = list(sys.argv[1:] if argv is None else argv)
     # "run" is the default command: `nextintranet-station --port 9101` runs it.
-    if not argv or argv[0] not in {"run", "systemd-unit", "-h", "--help", "--version"}:
+    if not argv or argv[0] not in {"run", "systemd-unit", "example-config", "-h", "--help", "--version"}:
         argv = ["run", *argv]
     args = _parser().parse_args(argv)
-    if args.command == "systemd-unit":
-        _print_unit(args)
+    if args.command == "example-config":
+        _print_example_config()
         return
-    run(_config(args))
+    try:
+        if args.command == "systemd-unit":
+            _print_unit(args)
+            return
+        config = _config(args)
+    except ConfigError as exc:
+        sys.exit(f"Configuration error: {exc}")
+    run(config)
