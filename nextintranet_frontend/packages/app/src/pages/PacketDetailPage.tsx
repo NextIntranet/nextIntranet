@@ -40,7 +40,7 @@ import {
   packetStateOf,
   type PacketStateValue,
 } from "@/lib/packetState"
-import { Input } from "@/components/ui/input"
+import { ScanInput } from "@/components/ScanInput"
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 
 interface PacketComponent {
@@ -860,7 +860,7 @@ export function PacketDetailPage() {
             </div>
             <div className="space-y-2">
               <label className="text-sm font-medium text-foreground">Code</label>
-              <Input
+              <ScanInput
                 ref={identifierInputRef}
                 value={identifierForm.identifier}
                 onChange={(e) =>

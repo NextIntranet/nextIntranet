@@ -7,6 +7,7 @@ import { Link } from "react-router-dom"
 import { SerialBadge, serialCodeFromPacket } from "@/components/packetSerial"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useHoverPopover } from "@/hooks/useHoverPopover"
 import { packetStateOf } from "@/lib/packetState"
 import { cn } from "@/lib/utils"
 
@@ -166,14 +167,23 @@ interface StockLocationsPopoverProps {
   quantityLabel?: string
   /** Custom trigger instead of the badge. */
   children?: ReactNode
+  /** Open when the mouse rests on the trigger; a click or tap still works. */
+  openOnHover?: boolean
 }
 
 /**
- * Badge with a stock quantity; a click opens the component's stock as a location tree with sums per
- * level, and under each position its bags, one row each with S-number and count.
+ * Badge with a stock quantity; a click (or hover with `openOnHover`) opens the component's stock as
+ * a location tree with sums per level, and under each position its bags, one row each with S-number
+ * and count.
  */
-export function StockLocationsPopover({ componentId, quantity, quantityLabel, children }: StockLocationsPopoverProps) {
-  const [open, setOpen] = useState(false)
+export function StockLocationsPopover({
+  componentId,
+  quantity,
+  quantityLabel,
+  children,
+  openOnHover = false,
+}: StockLocationsPopoverProps) {
+  const { open, onOpenChange, triggerProps, contentProps } = useHoverPopover(openOnHover)
   // Same query key as ComponentInfoPopover / ComponentRef, so the detail is fetched once.
   const { data, isLoading } = useQuery<ComponentStock>({
     queryKey: ["component-ref", componentId],
@@ -187,8 +197,8 @@ export function StockLocationsPopover({ componentId, quantity, quantityLabel, ch
   const empty = quantity != null && quantity <= 0
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverTrigger asChild {...triggerProps}>
         {children ?? (
           <button
             type="button"
@@ -207,7 +217,7 @@ export function StockLocationsPopover({ componentId, quantity, quantityLabel, ch
           </button>
         )}
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-96 p-2">
+      <PopoverContent align="start" className="w-96 p-2" {...contentProps}>
         <div className="mb-1 flex items-center justify-between px-1">
           <span className="text-xs font-semibold">Stock locations</span>
           {data && (

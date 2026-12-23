@@ -17,6 +17,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { ScanInput } from "@/components/ScanInput"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -1598,13 +1599,14 @@ export function PurchaseDetailPage() {
                                 )}
                               </div>
                               <div className="flex min-w-0 items-center gap-1.5">
-                              <input
+                              <ScanInput
                                 value={draft.symbol}
                                 onChange={(event) =>
                                   setDraftValue(item.id, { symbol: event.target.value })
                                 }
                                 placeholder="Supplier symbol"
-                                className="min-w-0 flex-1 border-0 border-b border-transparent bg-transparent px-0 py-0 text-xs text-muted-foreground placeholder:text-muted-foreground/60 focus:border-border focus:outline-none disabled:border-transparent"
+                                wrapperClassName="min-w-0 flex-1"
+                                className="h-6 rounded-none border-0 border-b border-transparent bg-transparent px-0 py-0 text-xs text-muted-foreground placeholder:text-muted-foreground/60 focus:border-border focus-visible:ring-0 focus-visible:ring-offset-0 disabled:cursor-default disabled:border-transparent disabled:opacity-100"
                                 disabled={!canEdit || mutationBusy}
                               />
                               {item.supplier_url && (
@@ -1992,7 +1994,7 @@ export function PurchaseDetailPage() {
                                   <label className="text-xs font-semibold uppercase text-muted-foreground">
                                     MFPN / symbol
                                   </label>
-                                  <Input
+                                  <ScanInput
                                     value={manualItemForm.symbol}
                                     onChange={(event) =>
                                       setManualItemForm((prev) => ({ ...prev, symbol: event.target.value }))

@@ -48,6 +48,9 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { ComponentInfoPopover } from "@/components/ComponentInfoPopover"
+import { StockLocationsPopover } from "@/components/StockLocationsPopover"
+import { UsedInBomsPopover } from "@/components/production/UsedInBomsPopover"
+import { bomStatusBadgeClass } from "@/lib/bomStatus"
 import { ComponentSearchSheet, type SearchComponentItem } from "@/components/ComponentSearchSheet"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import {
@@ -369,13 +372,6 @@ type PendingNotInBomConfirmation = {
 const unwrap = <T,>(data: T[] | Paginated<T> | undefined): T[] => {
   if (!data) return []
   return Array.isArray(data) ? data : data.results || []
-}
-
-const statusBadgeClass = (status: string) => {
-  if (status === "locked") return "bg-rose-100 text-rose-800"
-  if (status === "in_progress") return "bg-amber-100 text-amber-800"
-  if (status === "finished") return "bg-emerald-100 text-emerald-800"
-  return "bg-zinc-100 text-zinc-800"
 }
 
 // BOM statuses that close the BOM for editing/scanning/finalize.
@@ -3084,7 +3080,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
           </span>
         </TableCell>
         <TableCell className="align-top">
-          <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", statusBadgeClass(bom.status))}>
+          <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", bomStatusBadgeClass(bom.status))}>
             {bom.status}
           </span>
           {bom.reserved ? (
@@ -3172,7 +3168,7 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
               <span
                 className={cn(
                   "ml-2 rounded-full px-2 py-0.5 align-middle text-xs font-semibold",
-                  statusBadgeClass(selectedBom.status),
+                  bomStatusBadgeClass(selectedBom.status),
                 )}
               >
                 {selectedBom.status.replace("_", " ")}
@@ -3961,23 +3957,36 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                                             <div className="space-y-0.5 text-[12px] leading-tight">
                                               <div className="grid grid-cols-[96px_1fr] gap-x-2">
                                                 <span className="font-semibold text-foreground">Component:</span>
-                                                <ComponentInfoPopover
-                                                  component={{
-                                                    id: line.component_detail?.id || line.component,
-                                                    name: line.component_detail?.name || line.component_name || line.component,
-                                                    description: line.component_detail?.description || null,
-                                                    primary_image_url: line.component_detail?.primary_image_url || null,
-                                                    category: line.component_detail?.category || null,
-                                                  }}
-                                                  openOnHover
-                                                >
-                                                  <Link
-                                                    to={`/store/component/${line.component}`}
-                                                    className="truncate text-primary hover:underline"
+                                                <div className="flex min-w-0 items-center gap-1.5">
+                                                  <ComponentInfoPopover
+                                                    component={{
+                                                      id: line.component_detail?.id || line.component,
+                                                      name: line.component_detail?.name || line.component_name || line.component,
+                                                      description: line.component_detail?.description || null,
+                                                      primary_image_url: line.component_detail?.primary_image_url || null,
+                                                      category: line.component_detail?.category || null,
+                                                    }}
+                                                    openOnHover
                                                   >
-                                                    {line.component_name || line.component}
-                                                  </Link>
-                                                </ComponentInfoPopover>
+                                                    <Link
+                                                      to={`/store/component/${line.component}`}
+                                                      className="truncate text-primary hover:underline"
+                                                    >
+                                                      {line.component_name || line.component}
+                                                    </Link>
+                                                  </ComponentInfoPopover>
+                                                  <StockLocationsPopover
+                                                    componentId={line.component}
+                                                    quantity={here?.on_hand}
+                                                    quantityLabel={`on hand in ${hereName}`}
+                                                    openOnHover
+                                                  />
+                                                  <UsedInBomsPopover
+                                                    componentId={line.component}
+                                                    currentBomId={selectedBom.id}
+                                                    openOnHover
+                                                  />
+                                                </div>
                                               </div>
                                               <div className="grid grid-cols-[96px_1fr] gap-x-2">
                                                 <span className="font-semibold text-foreground">ID:</span>
@@ -4817,23 +4826,36 @@ export function ProductionPage({ mode = "overview" }: ProductionPageProps) {
                                           </TableCell>
                                           <TableCell>
                                             {row.component ? (
-                                              <ComponentInfoPopover
-                                                component={{
-                                                  id: row.component_detail?.id || row.component,
-                                                  name: row.component_detail?.name || row.component_name || row.component,
-                                                  description: row.component_detail?.description || null,
-                                                  primary_image_url: row.component_detail?.primary_image_url || null,
-                                                  category: row.component_detail?.category || null,
-                                                }}
-                                                openOnHover
-                                              >
-                                                <Link
-                                                  to={`/store/component/${row.component}`}
-                                                  className="text-primary hover:underline"
+                                              <div className="flex items-center gap-1.5">
+                                                <ComponentInfoPopover
+                                                  component={{
+                                                    id: row.component_detail?.id || row.component,
+                                                    name: row.component_detail?.name || row.component_name || row.component,
+                                                    description: row.component_detail?.description || null,
+                                                    primary_image_url: row.component_detail?.primary_image_url || null,
+                                                    category: row.component_detail?.category || null,
+                                                  }}
+                                                  openOnHover
                                                 >
-                                                  {row.component_name || row.component}
-                                                </Link>
-                                              </ComponentInfoPopover>
+                                                  <Link
+                                                    to={`/store/component/${row.component}`}
+                                                    className="text-primary hover:underline"
+                                                  >
+                                                    {row.component_name || row.component}
+                                                  </Link>
+                                                </ComponentInfoPopover>
+                                                <StockLocationsPopover
+                                                  componentId={row.component}
+                                                  quantity={availabilityByLineId.get(row.id)?.here?.on_hand}
+                                                  quantityLabel={`on hand in ${stockWarehousePath || "all warehouses"}`}
+                                                  openOnHover
+                                                />
+                                                <UsedInBomsPopover
+                                                  componentId={row.component}
+                                                  currentBomId={selectedBom.id}
+                                                  openOnHover
+                                                />
+                                              </div>
                                             ) : (
                                               <span className="text-muted-foreground">Unlinked</span>
                                             )}

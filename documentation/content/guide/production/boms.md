@@ -90,6 +90,14 @@ warehouses, open transfers and purchase requests. Hover an icon for its meaning.
 green available, amber exact, orange covered by incoming stock or another warehouse, red
 missing.
 
+Next to each linked component, in both the BOM and the Production tab, a warehouse badge
+shows how many pieces are on hand in the BOM's warehouse. Hover it to see where the component
+is stored: a tree of locations across all warehouses with the bags in each. Click the badge to
+keep the list open.
+
+The list icon beside it works the same way and shows every BOM that uses the component,
+grouped by product, with its status, planned date and the quantity it still reserves.
+
 The same computation can include `total_in_home`, stock scoped to the signed-in
 user's home location subtree, useful for "do I personally have enough on my bench"
 checks.

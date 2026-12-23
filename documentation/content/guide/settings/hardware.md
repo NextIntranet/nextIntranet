@@ -60,6 +60,22 @@ Connected/disconnected status is shown per device, with **Connect** / **Disconne
 / **Remove** actions. This path is not available in browsers without Web Serial
 support (e.g. Firefox, Safari).
 
+## Scanning into a text field
+
+Fields with a scanner icon take the scanned code as text. Click into the field, or on its
+icon: the icon lights up and every scan is written there instead of doing what it normally
+does (opening the item, booking a part). Leave the field or click the icon again to stop.
+
+- A scan replaces the content of the field. In the note of a delivery line it is added after
+  a comma, so you can scan several serial numbers in a row.
+- The code is written exactly as the scanner sent it. A 2D code from a distributor's bag is not
+  split, so the field gets its whole content.
+- Available in: external identifier codes of components and packets, the supplier's symbol
+  (order code) on a component, when creating a component from a supplier and on purchase
+  items, and parcel tracking numbers and line notes of delivery notes.
+- This works with scanners connected through a station or Web Serial. A scanner in keyboard
+  mode types into any focused field by itself.
+
 ## Scan replies
 
 Many serial scanners can wait for a reply from the host after each read and pick

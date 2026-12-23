@@ -88,6 +88,7 @@ Commit `package.json` and `pnpm-lock.yaml` together, otherwise Docker build fail
 - Shared UI components live in `packages/ui`; shared logic/hooks in `packages/core`.
 - Notifications via `sonner` (success and error).
 - **PDFs open in the in-app viewer, not in a new tab.** Wherever the user asks to see a PDF (a generated document, a report, an uploaded file), call `usePdfViewer().viewPdf({ title, path | url })` from `packages/app/src/components/pdf/PdfViewer.tsx`. The modal shows the PDF inline and offers Print, Download and New tab itself, so a feature needs no separate buttons for those. `path` is an authenticated API endpoint, `url` a stored file; `isPdfFile()` tells whether an attachment qualifies.
+- Text fields that hold a code (serial number, order code, tracking number) use `ScanInput` (`packages/app/src/components/ScanInput.tsx`) instead of `Input`: while focused it takes hardware scanner input through `nextIO.interceptScans`, so no page reacts to that scan.
 - Use `LocationParentSelect` (`packages/app/src/components/LocationParentSelect.tsx`) for hierarchical location picking.
 - URL paths use singular nouns (`/store/category`, not `/store/categories`).
 
