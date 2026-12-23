@@ -26,10 +26,8 @@ export function HardwareScannerListener() {
       } else if (target.kind === "lookup") {
         void lookupScannedIdentifier(text, navigate, source)
       } else if (target.kind === "off") {
-        // A station's scan may be handled, and answered, by another tab. A scanner connected to
-        // this tab has nobody else to answer it.
         event.feedbackClaimed = true
-        if (event.agentId.startsWith("browser:")) void nextIO.scannerFeedback(event, "bad")
+        void nextIO.scannerFeedback(event, "bad")
       }
     })
   }, [navigate, pathname])

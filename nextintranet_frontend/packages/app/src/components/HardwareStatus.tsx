@@ -1,6 +1,6 @@
 import { useState, useSyncExternalStore } from "react"
 import { useQueries } from "@tanstack/react-query"
-import { nextIO, type HardwareDeviceStatus } from "@nextintranet/core"
+import { nextIO, type HardwareDeviceStatus, type ScannerDelivery } from "@nextintranet/core"
 import { Printer, ScanBarcode, Settings } from "lucide-react"
 import { Link, useLocation } from "react-router-dom"
 import { toast } from "sonner"
@@ -40,6 +40,9 @@ interface StationPrinter {
 
 const subscribeDevices = (listener: () => void) => nextIO.onDevices(listener)
 const getDevices = () => nextIO.getDevices()
+const getDelivery = () => nextIO.getScannerDelivery()
+const isFixedTab = () => nextIO.isFixedScannerTab()
+const isScannerTab = () => nextIO.isScannerTab()
 
 function Dot({ connected, className }: { connected: boolean; className?: string }) {
   return (
@@ -55,6 +58,9 @@ export function HardwareStatus() {
   const { pathname } = useLocation()
   const routing = useScannerRouting()
   const devices = useSyncExternalStore(subscribeDevices, getDevices)
+  const active = useSyncExternalStore(subscribeDevices, isScannerTab)
+  const delivery = useSyncExternalStore(subscribeDevices, getDelivery)
+  const fixedHere = useSyncExternalStore(subscribeDevices, isFixedTab)
   const [connecting, setConnecting] = useState<string | null>(null)
 
   // Same query as the print dialogs. A station without CUPS answers with an error.
@@ -75,7 +81,8 @@ export function HardwareStatus() {
 
   const ready = devices.some((device) => device.scanner && device.connected)
   const target = scanTarget(routing, pathname)
-  const label = targetLabel(target)
+  // Scans of this browser are handled in one tab, see the delivery setting.
+  const label = active ? targetLabel(target) : "Other tab"
   const status = ready ? "Scanner ready" : devices.some((device) => device.scanner) ? "Scanner not connected" : "No scanner set up"
 
   const connect = async (device: HardwareDeviceStatus) => {
@@ -100,8 +107,8 @@ export function HardwareStatus() {
           size="sm"
           className={cn(
             "gap-2",
-            !ready && "text-muted-foreground",
-            ready && target.kind === "field" && "bg-primary/10 text-primary",
+            (!ready || !active) && "text-muted-foreground",
+            ready && active && target.kind === "field" && "bg-primary/10 text-primary",
             routing.mode !== "auto" && "ring-1 ring-inset ring-amber-400",
           )}
           title={`${status}. Scans go to: ${label}${printerNames.length ? `. Printers: ${printerNames.join(", ")}` : ""}`}
@@ -115,7 +122,7 @@ export function HardwareStatus() {
           <span className="sr-only">{status}</span>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-80">
+      <DropdownMenuContent align="end" className="max-h-[var(--radix-dropdown-menu-content-available-height)] w-80 overflow-y-auto">
         <DropdownMenuLabel>Devices</DropdownMenuLabel>
         {devices.length === 0 && <p className="px-2 pb-1 text-xs text-muted-foreground">No station or scanner set up.</p>}
         {devices.map((device, index) => (
@@ -138,7 +145,7 @@ export function HardwareStatus() {
                 <span className="text-muted-foreground">
                   {device.kind === "station"
                     ? device.connected ? "Station online" : "Station offline"
-                    : "Scanner connected"}
+                    : device.otherTab ? "Connected in another tab" : "Scanner connected"}
                 </span>
               )}
             </div>
@@ -159,7 +166,7 @@ export function HardwareStatus() {
         ))}
         <DropdownMenuSeparator />
         <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-          Scans go to <span className="font-medium text-foreground">{label}</span>
+          Scans go to <span className="font-medium text-foreground">{active ? label : "another tab"}</span>
           {routing.lastScan && (
             <span className="block truncate" title={routing.lastScan.text}>
               Last scan {new Date(routing.lastScan.ts).toLocaleTimeString()}:{" "}
@@ -167,6 +174,12 @@ export function HardwareStatus() {
             </span>
           )}
         </DropdownMenuLabel>
+        {!active && (
+          <DropdownMenuItem className="text-primary" onSelect={() => nextIO.setScannerDelivery("fixed")}>
+            <ScanBarcode className="mr-2 h-4 w-4" />
+            Use the scanner in this tab
+          </DropdownMenuItem>
+        )}
         <DropdownMenuRadioGroup value={routing.mode} onValueChange={(value) => setScannerMode(value as ScannerMode)}>
           {MODES.map((mode) => (
             <DropdownMenuRadioItem key={mode.value} value={mode.value}>
@@ -176,6 +189,33 @@ export function HardwareStatus() {
               </span>
             </DropdownMenuRadioItem>
           ))}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+          Which tab of this browser takes scans
+        </DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={delivery}
+          onValueChange={(value) => nextIO.setScannerDelivery(value as ScannerDelivery)}
+        >
+          <DropdownMenuRadioItem value="fixed">
+            <span>
+              One tab
+              <span className="block text-xs text-muted-foreground">
+                {fixedHere
+                  ? "This tab takes all scans"
+                  : delivery === "fixed" && !active
+                    ? "Another tab takes all scans"
+                    : "Stays in this tab, wherever you click"}
+              </span>
+            </span>
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="focused">
+            <span>
+              Follow focus
+              <span className="block text-xs text-muted-foreground">The tab or window you used last</span>
+            </span>
+          </DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild>

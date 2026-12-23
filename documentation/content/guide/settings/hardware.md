@@ -81,8 +81,25 @@ the last scan, and the scanner mode:
 | **Off** | Scans are ignored. |
 
 The mode belongs to one browser tab and survives a reload; a mode other than Automatic is
-outlined in amber. Scans from a station reach every open tab, so set the tabs that should not
-react to **Off**. A focused text field with a scanner icon takes the scan in every mode.
+outlined in amber. A focused text field with a scanner icon takes the scan in every mode.
+
+### Several tabs or windows
+
+Each scan is handled in one tab or window; the others show *Other tab*. Choose which one in
+the scanner menu. The choice is shared by all tabs of the browser:
+
+- **One tab** (default) — scans always go to the same tab, wherever you click. Connecting a
+  browser scanner makes that tab the one. To move the scanner to another tab for good, open
+  the menu there and choose **Use the scanner in this tab**. The choice survives a reload.
+  Until a tab is chosen, and after it is closed, scans go to the tab you used last.
+- **Follow focus** — scans go to the tab you used last. Click into another one and the next
+  scan is done there. It stays that way when you switch to another program.
+
+A browser scanner is connected in one tab only, which passes its scans on. When you close
+that tab, connect the scanner again from the header of another one.
+
+Tabs of other browsers and computers do not know about each other: a station's scan is
+handled in each of them.
 
 ## Scanning into a text field
 
