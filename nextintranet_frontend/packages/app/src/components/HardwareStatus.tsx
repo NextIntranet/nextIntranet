@@ -1,7 +1,7 @@
 import { useState, useSyncExternalStore } from "react"
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu"
 import { useQueries } from "@tanstack/react-query"
-import { nextIO, type HardwareDeviceStatus, type ScannerDelivery } from "@nextintranet/core"
+import { nextIO, type HardwareDeviceStatus } from "@nextintranet/core"
 import { Printer, ScanBarcode, Settings } from "lucide-react"
 import { Link, useLocation } from "react-router-dom"
 import { toast } from "sonner"
@@ -19,15 +19,26 @@ import {
 import { scanTarget, setScannerMode, useScannerRouting, type ScannerMode, type ScanTarget } from "@/lib/scannerRouting"
 import { cn } from "@/lib/utils"
 
-const MODES: Array<{ value: ScannerMode; label: string; hint: string }> = [
+interface ChoiceOption<T extends string> {
+  value: T
+  label: string
+  hint: string
+  /** Set for an option that only shows a state and cannot be chosen; the tooltip says why. */
+  disabledHint?: string
+}
+
+const MODES: Array<ChoiceOption<ScannerMode>> = [
   { value: "auto", label: "Auto", hint: "The page if it uses scans, else lookup" },
   { value: "page", label: "Page", hint: "Only the page, never opens the item" },
   { value: "lookup", label: "Lookup", hint: "Always opens the scanned item" },
   { value: "off", label: "Off", hint: "Scans are ignored in this tab" },
 ]
 
-const DELIVERIES: Array<{ value: ScannerDelivery; label: string; hint: string }> = [
-  { value: "fixed", label: "One tab", hint: "Stays in this tab, wherever you click" },
+type TabChoice = "this" | "other" | "focused"
+
+const TAB_CHOICES: Array<ChoiceOption<TabChoice>> = [
+  { value: "this", label: "This tab", hint: "This tab takes all scans" },
+  { value: "other", label: "Other tab", hint: "Another tab takes all scans", disabledHint: "To move the scanner, choose This tab in the other tab" },
   { value: "focused", label: "Follow focus", hint: "The tab or window you used last" },
 ]
 
@@ -56,11 +67,11 @@ function Dot({ connected, className }: { connected: boolean; className?: string 
 }
 
 /** One-line choice in the menu; the hint of the chosen option is below it, the others have a tooltip. */
-function SegmentedChoice<T extends string>({ label, value, options, hint, onChange }: {
+function SegmentedChoice<T extends string>({ label, value, options, onChange }: {
   label: string
-  value: T
-  options: Array<{ value: T; label: string; hint: string }>
-  hint?: string
+  /** Null when none is chosen yet. */
+  value: T | null
+  options: Array<ChoiceOption<T>>
   onChange: (value: T) => void
 }) {
   return (
@@ -69,7 +80,7 @@ function SegmentedChoice<T extends string>({ label, value, options, hint, onChan
         <span className="w-8 shrink-0 text-muted-foreground">{label}</span>
         <DropdownMenuRadioGroup
           aria-label={label}
-          value={value}
+          value={value ?? ""}
           onValueChange={(next) => onChange(next as T)}
           className="flex flex-1 rounded-md bg-muted p-0.5"
         >
@@ -77,12 +88,14 @@ function SegmentedChoice<T extends string>({ label, value, options, hint, onChan
             <DropdownMenuPrimitive.RadioItem
               key={option.value}
               value={option.value}
-              title={option.hint}
+              disabled={!!option.disabledHint}
+              title={option.value === value ? option.hint : option.disabledHint ?? option.hint}
               // Keep the menu open, so the result of the choice is visible.
               onSelect={(event) => event.preventDefault()}
               className={cn(
                 "flex-1 cursor-pointer select-none whitespace-nowrap rounded-sm px-2 py-1 text-center text-muted-foreground outline-none",
                 "focus:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
+                "data-[disabled]:cursor-default data-[disabled]:data-[state=unchecked]:opacity-50",
                 "data-[state=checked]:bg-background data-[state=checked]:font-medium data-[state=checked]:text-foreground data-[state=checked]:shadow-sm",
               )}
             >
@@ -92,7 +105,7 @@ function SegmentedChoice<T extends string>({ label, value, options, hint, onChan
         </DropdownMenuRadioGroup>
       </div>
       <div className="truncate pl-10 pt-0.5 text-[11px] text-muted-foreground">
-        {hint ?? options.find((option) => option.value === value)?.hint}
+        {options.find((option) => option.value === value)?.hint ?? "Not chosen yet, the one you used last"}
       </div>
     </div>
   )
@@ -131,6 +144,8 @@ export function HardwareStatus() {
   const target = scanTarget(routing, pathname)
   // Scans of this browser are handled in one tab, see the delivery setting.
   const label = active ? targetLabel(target) : "Other tab"
+  const tabChoice: TabChoice | null =
+    delivery === "focused" ? "focused" : fixedHere ? "this" : active ? null : "other"
   const status = ready ? "Scanner ready" : devices.some((device) => device.scanner) ? "Scanner not connected" : "No scanner set up"
 
   const connect = async (device: HardwareDeviceStatus) => {
@@ -222,19 +237,12 @@ export function HardwareStatus() {
             </span>
           )}
         </DropdownMenuLabel>
-        {!active && (
-          <DropdownMenuItem className="py-1 text-xs text-primary" onSelect={() => nextIO.setScannerDelivery("fixed")}>
-            <ScanBarcode className="mr-2 h-4 w-4" />
-            Use the scanner in this tab
-          </DropdownMenuItem>
-        )}
         <SegmentedChoice label="Mode" value={routing.mode} options={MODES} onChange={setScannerMode} />
         <SegmentedChoice
           label="Tab"
-          value={delivery}
-          options={DELIVERIES}
-          hint={delivery === "fixed" && fixedHere ? "This tab takes all scans" : delivery === "fixed" && !active ? "Another tab takes all scans" : undefined}
-          onChange={(value) => nextIO.setScannerDelivery(value)}
+          value={tabChoice}
+          options={TAB_CHOICES}
+          onChange={(value) => nextIO.setScannerDelivery(value === "focused" ? "focused" : "fixed")}
         />
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild className="py-1 text-xs">

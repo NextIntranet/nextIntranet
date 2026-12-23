@@ -88,12 +88,15 @@ outlined in amber. A focused text field with a scanner icon takes the scan in ev
 Each scan is handled in one tab or window; the others show *Other tab*. Choose which one in
 the scanner menu. The choice is shared by all tabs of the browser:
 
-- **One tab** (default) — scans always go to the same tab, wherever you click. Connecting a
-  browser scanner makes that tab the one. To move the scanner to another tab for good, open
-  the menu there and choose **Use the scanner in this tab**. The choice survives a reload.
-  Until a tab is chosen, and after it is closed, scans go to the tab you used last.
+- **This tab** — all scans go to this tab, wherever you click. Choose it in the tab that
+  should take the scanner over. Connecting a browser scanner chooses it too, unless scans
+  follow the focus. The choice survives a reload.
+- **Other tab** — shown when another tab has taken the scanner. It cannot be clicked; to
+  move the scanner, choose **This tab** in the tab that should have it.
 - **Follow focus** — scans go to the tab you used last. Click into another one and the next
   scan is done there. It stays that way when you switch to another program.
+
+Until a tab is chosen, and after it is closed, scans go to the tab you used last.
 
 A browser scanner is connected in one tab only, which passes its scans on. When you close
 that tab, connect the scanner again from the header of another one.
